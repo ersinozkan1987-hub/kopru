@@ -1,0 +1,385 @@
+import type {
+  AramaSonucu,
+  Basvurum,
+  CihazIstegi,
+  Cihazim,
+  DosyaBilgisi,
+  Duyuru,
+  DuyuruDegisimi,
+  DuyuruEk,
+  DuyuruHedefi,
+  DuyuruOkuma,
+  Grup,
+  GrupAyrinti,
+  BasvuruBilgi,
+  Durum,
+  Kisi,
+  KisiBilgi,
+  ListeKisi,
+  Unvan,
+  UnvanGrubu,
+  VakifSecenegi,
+  Yetki,
+  YoneticiOzeti,
+  YoneticiSablonu,
+  YoneticilerOzeti,
+  YonetimOzeti,
+} from '@sydv/shared';
+import type { Hatirlatici, HatirlaticiGirdi } from './hatirlatma';
+
+/** Ana süreç ile pencereler arasındaki tipler. */
+
+/** gonderildi: sunucuya ulaştı; teslim: alıcının cihazına ulaştı; okundu: alıcı sohbeti açtı. */
+export type MesajDurumu = 'gonderiliyor' | 'gonderildi' | 'teslim' | 'okundu' | 'hata';
+
+export interface GecmisKayit {
+  mesaj_id: string;
+  yon: 'gelen' | 'giden' | 'bilgi';
+  zaman: string;
+  durum: MesajDurumu;
+  metin?: string;
+  dosya?: Omit<DosyaBilgisi, 'anahtar' | 'sha256'>;
+  /** Grup sohbetinde gelen mesajı yazan üye. */
+  gonderen?: number;
+  /** Yanıtlanan mesajın alıntısı; kimden: alıntılanan mesajı kim yazdı (grupta başkasıysa kimden_id). */
+  yanit?: { mesaj_id: string; ozet: string; kimden: 'ben' | 'karsi'; kimden_id?: number };
+  /** Mesaja bırakılan ifadeler (kişi başına bir tane). */
+  ifadeler?: Ifadeler;
+  /** Mesaj düzenlendiyse son düzenlemenin zamanı. */
+  duzenlendi?: string;
+  /** Gruba gönderdiğim mesaj kime ulaştı, kim okudu (üye kimliği → durum). */
+  uyeler?: UyeDurumlari;
+  /** Yazan herkesten sildi: içerik silinmiştir, yerinde "Bu mesaj silindi" yazar. */
+  silindi?: boolean;
+  /** Başka bir sohbetten iletildi. */
+  iletildi?: boolean;
+}
+
+/** Bir mesaj aynı anda en çok bu kadar sohbete iletilir (WhatsApp'taki gibi). */
+export const ILETME_UST = 5;
+
+export type UyeDurumlari = Record<string, 'teslim' | 'okundu'>;
+
+/** Kim → ifade. Kim: 'ben', kişisel sohbette 'karsi', grup sohbetinde üyenin kimliği. */
+export type Ifadeler = Record<string, string>;
+
+/** Mesaja bırakılabilen hazır ifadeler (WhatsApp'taki gibi). */
+export const HAZIR_IFADELER = ['👍', '❤️', '😂', '😮', '😢', '🙏'] as const;
+
+/**
+ * giris: üyelik formu (T.C., ad, ünvan, davet kodu ya da vakıf); pin_olustur: girişten sonra PIN belirlenir;
+ * kilitli: PIN beklenir (açılışta, bilgisayar boşta kalınca ya da kilitlenince, elle); oturum açıktır, mesajlar alınır.
+ */
+/** onay_bekliyor: hesabın başka bir cihazı ya da vakıf müdürü bu girişi onaylamalı (bkz. Bekleme). */
+export type Asama = 'denetleniyor' | 'giris' | 'onay_bekliyor' | 'pin_olustur' | 'kilitli' | 'hazir';
+
+export type GuncellemeDurumu =
+  | { durum: 'denetleniyor' }
+  | { durum: 'indiriliyor'; surum: string; yuzde: number }
+  /** Çalışırken arka planda indirildi ve doğrulandı; boşta, çıkışta ya da "Şimdi güncelle" ile kurulur. */
+  | { durum: 'hazir'; surum: string }
+  | { durum: 'kuruluyor'; surum: string }
+  | { durum: 'hata'; mesaj: string };
+
+/** İlk giriş formu: davet kodu varsa `kod`, yoksa başvurulan vakıf `vakif_id`. */
+export interface GirisIstegi {
+  tc: string;
+  ad: string;
+  soyad: string;
+  unvan: Unvan;
+  kod?: string;
+  vakif_id?: number;
+}
+
+/** Onay bekleyen girişin neyi beklediği; kod yalnızca cihaz onayında vardır (diğer cihazda da görünür). */
+export interface Bekleme {
+  tur: 'cihaz' | 'mudur' | 'yonetici';
+  kod: string | null;
+}
+
+/** Duyuruya eklemek için seçilmiş dosya (yolu ana süreç verir; yalnızca seçilen yollar yüklenir). */
+export interface SecilenDosya {
+  yol: string;
+  ad: string;
+  boyut: number;
+}
+
+export type PinSonucu = { ok: true } | { ok: false; kalan: number; kaldirildi: boolean };
+
+export interface SohbetOzeti {
+  metin: string;
+  zaman: string;
+  giden: boolean;
+}
+
+/**
+ * Sohbet kimliği: kişiyle sohbette kişinin kimliği, grup sohbetinde grubun kimliğinin eksilisi
+ * (bkz. grupSohbeti). Geçmiş, okunmamış sayıları, özetler ve sohbet pencereleri bununla tutulur.
+ */
+export interface KisiListesi {
+  /** Favoriler ve sohbet edilen kişiler. */
+  kisiler: ListeKisi[];
+  /** Üyesi olduğum gruplar (vakıf grubu önce). */
+  gruplar: Grup[];
+  /**
+   * Üyesi olmadığım ama bu bilgisayarda yazışması duran gruplar (ayrıldım, çıkarıldım ya da sohbet kapandı), son
+   * bilinen adlarıyla: yazışma okunur, yazılamaz; kullanıcı silene dek listede kalır.
+   */
+  eskiGruplar: Grup[];
+  /** Yerel geçmişi olan sohbetler, en yeni önce. */
+  sohbetler: number[];
+  okunmamis: Record<number, number>;
+  /** Sohbet başına son mesaj. */
+  ozetler: Record<number, SohbetOzeti>;
+  /** Geçici "Tüm kullanıcılar" bölümü (boşsa gösterilmez). */
+  tumu: number[];
+  /** Sessize alınmış sohbetler (bu bilgisayarda): bildirim ve ses yok, okunmamış sayısı yine artar. */
+  sessiz: number[];
+}
+
+export interface Ben extends Kisi {
+  durum: Durum;
+  durum_mesaji: string;
+  /** Vakıf müdürü: başvuruları onaylar, davet kodu üretir, üyeleri yönetir. */
+  mudur: boolean;
+  /** Herhangi bir yönetici yetkisi var (ayrıntısı `yetki`). */
+  yonetici: boolean;
+  /** Yönetici yetkileri: duyuru, üyelik (müdür belirleme, başvurular), il kapsamı; kurucu yöneticileri atar. */
+  yetki: Yetki;
+  /** Kabul ettiği metin sürümü (bkz. KOSUL_SURUM); bu alanı bilmeyen eski kayıtlı listede yoktur. */
+  kosul?: number;
+}
+
+export type Olay =
+  | { t: 'asama'; asama: Asama }
+  | ({ t: 'guncelleme' } & GuncellemeDurumu)
+  /** Yayında daha yeni bir sürüm var. */
+  | { t: 'yeni_surum'; surum: string }
+  /** Hesaba eklenmek isteyen yeni cihazlar (onaylı cihazda gösterilir). */
+  | { t: 'cihaz_istekleri'; liste: CihazIstegi[] }
+  /** Müdüre: başvuru geldi ya da biri katıldı; yönetim ekranı yenilenir. */
+  | { t: 'yonetim' }
+  /** Tepsiden "Programı kapat" seçildi: ana pencere onay sorar. */
+  | { t: 'kapat_sor' }
+  | { t: 'ben'; ben: Ben }
+  | ({ t: 'kisiler' } & KisiListesi)
+  | { t: 'mesaj'; kisi_id: number; kayit: GecmisKayit }
+  | { t: 'mesaj_durum'; kisi_id: number; mesaj_id: string; durum: MesajDurumu }
+  | { t: 'mesaj_ifade'; kisi_id: number; mesaj_id: string; ifadeler: Ifadeler }
+  | { t: 'mesaj_duzenle'; kisi_id: number; mesaj_id: string; metin: string; duzenlendi: string }
+  /** herkesten: mesajın yerinde "Bu mesaj silindi" kalır (alıntıları da silinir); değilse mesaj bu bilgisayardan kalkar. */
+  | { t: 'mesaj_silindi'; kisi_id: number; mesaj_id: string; herkesten: boolean }
+  /** yazan: grup sohbetinde yazan üye. */
+  | { t: 'yaziyor'; kisi_id: number; yazan?: number }
+  | { t: 'mesaj_uyeler'; kisi_id: number; mesaj_id: string; uyeler: UyeDurumlari }
+  /** Grubun adı ya da üyeleri değişti; açık grup penceresi yeniler. */
+  | { t: 'grup'; grup_id: number }
+  /** Duyurular değişti; olay okunmamışlara etkisini taşır. Liste yalnızca duyuru paneli açıkken yeniden alınır. */
+  | ({ t: 'duyuru' } & DuyuruDegisimi)
+  /** Hatırlatıcılar değişti ya da birinin zamanı geldi; liste yeniden alınır. */
+  | { t: 'hatirlaticilar' }
+  | { t: 'baglanti'; bagli: boolean };
+
+export interface Api {
+  asama(): Promise<Asama>;
+  surum(): Promise<string>;
+  /** Programı tamamen kapatır (tepsideki Çıkış). */
+  cikis(): Promise<void>;
+  yeniSurum(): Promise<string | null>;
+  /** Beklemeden denetler, indirir ve kurar (program yeniden açılır); yeni sürüm yoksa 'guncel'. */
+  simdiGuncelle(): Promise<'guncel' | 'kuruluyor'>;
+  /** Bildirim sesi; değer verilirse değiştirir, açık mı döner. */
+  bildirimSesi(acik?: boolean): Promise<boolean>;
+  guncellemeDurumu(): Promise<GuncellemeDurumu | null>;
+  /** Güncelleme indirilemediyse yeniden dener. */
+  guncellemeTekrar(): Promise<void>;
+  pinOlustur(pin: string): Promise<void>;
+  pinGir(pin: string): Promise<PinSonucu>;
+  /** Mevcut PIN doğrulanır (yanlışı hakka sayılır); `yeni` verilirse PIN değişir, verilmezse yalnızca doğrulanır. */
+  pinDegistir(eski: string, yeni?: string): Promise<PinSonucu>;
+  /** Köprü'yü kilitler: pencereler PIN ister, mesajlar alınmaya devam eder. */
+  kilitle(): Promise<void>;
+  /** Sunucuya şu an bağlı mı. */
+  bagli(): Promise<boolean>;
+  giris(istek: GirisIstegi): Promise<{ ok: true } | { ok: false; hata: string }>;
+  /** Giriş ekranında başvurulacak vakfı aramak için (oturumsuz). */
+  vakifAra(q: string): Promise<VakifSecenegi[]>;
+  kaldir(): Promise<void>;
+  /** Yürürlükteki Aydınlatma Metni ve Kullanım Koşulları'nın kabulünü sunucuya yazar. */
+  kosulKabul(): Promise<void>;
+  /** Hesabı sunucudan siler (PIN doğrulanır), ardından bu bilgisayardaki kullanıcıyı kaldırır. */
+  hesapSil(pin: string): Promise<PinSonucu>;
+  bekleme(): Promise<Bekleme | null>;
+  /** Davet kodunu kullanır: kişi o vakfa taşınır (müdür davetiyse müdür olur). */
+  kodKullan(kod: string): Promise<void>;
+  /** Davet kodu olmadan vakıf ya da ünvan değişikliği başvurusu; vakfın müdürü, müdürlük içinse Köprü yönetimi onaylar. */
+  vakifDegistir(vakifId: number, unvan: Unvan): Promise<void>;
+  basvurum(): Promise<Basvurum | null>;
+  basvurudanVazgec(): Promise<void>;
+  /* Aşağıdakiler müdür içindir (kendi vakfı). Köprü yöneticisi `vakifId` vererek herhangi bir vakıf için kullanır. */
+  yonetim(vakifId?: number): Promise<YonetimOzeti>;
+  basvuruOnayla(id: number, bilgi: BasvuruBilgi, vakifId?: number): Promise<void>;
+  basvuruReddet(id: number, vakifId?: number): Promise<void>;
+  /** Yeni davet kodu; tamamı yalnızca burada döner. `mudur`: müdür daveti (yalnızca yönetici). */
+  davetUret(vakifId?: number, mudur?: boolean): Promise<string>;
+  davetIptal(id: number, vakifId?: number): Promise<void>;
+  uyeDuzelt(id: number, bilgi: KisiBilgi, vakifId?: number): Promise<void>;
+  uyeCikar(id: number, vakifId?: number): Promise<void>;
+  /* Aşağıdakiler yalnızca Köprü yöneticisi içindir. */
+  yoneticiVakiflar(q: string): Promise<YoneticiOzeti>;
+  /* Kurucu: yöneticiler ve işlem kaydı. Yetki değişikliği PIN ister; `sablon: null` yetkiyi kaldırır. */
+  yoneticiler(): Promise<YoneticilerOzeti>;
+  yoneticiAyarla(id: number, sablon: YoneticiSablonu | null, iller: string[], pin: string): Promise<PinSonucu>;
+  /** Üyeyi müdür yapar ya da müdürlüğünü alır (alırken yeni ünvanı verilir). */
+  mudurAyarla(vakifId: number, uyeId: number, mudur: boolean, unvan?: Unvan): Promise<void>;
+  /* Gruplar. Vakıf grubu yönetilmez; serbest grubu yöneticisi yönetir. */
+  /** Üyesi değilsem null. */
+  grup(grupId: number): Promise<GrupAyrinti | null>;
+  /**
+   * Üyesi olmadığım ama yazışması bu bilgisayarda duran grup: son bilinen adı; `uyeler` yazışmada mesajı olanlardır
+   * (üye listesi artık alınamaz). Böyle bir grup yoksa null.
+   */
+  eskiGrup(grupId: number): Promise<GrupAyrinti | null>;
+  /** coklu: tek seferlik çoklu sohbet (yöneticisiz; penceresini kapatan çıkar). */
+  grupOlustur(ad: string, uyeler: number[], coklu?: boolean): Promise<Grup>;
+  grupAdDegistir(grupId: number, ad: string): Promise<void>;
+  grupUyeEkle(grupId: number, kisiId: number): Promise<void>;
+  /** Üyeyi çıkarır; kişi kendisiyse gruptan ayrılır. */
+  grupUyeCikar(grupId: number, kisiId: number): Promise<void>;
+  /* Duyurular: şifresizdir, sunucuda saklanır. Müdür vakfına, Köprü yöneticisi herkese ya da müdürlere yazar. */
+  duyurular(): Promise<Duyuru[]>;
+  /**
+   * `ek`: yöneticinin seçtiği vakıf ya da ünvanlar, sabitleme, süre, okudum onayı, anket.
+   * `dosyalar`: `duyuruDosyaSec` ile seçilmiş yollar; yüklenip duyuruya eklenir.
+   */
+  duyuruYaz(hedef: DuyuruHedefi, metin: string, ek?: DuyuruEk, dosyalar?: string[]): Promise<void>;
+  /** Dosya seçme penceresini açar; seçilenleri döndürür (iptalde boş). */
+  duyuruDosyaSec(): Promise<SecilenDosya[]>;
+  /** Eki kaydetme penceresiyle indirir. */
+  duyuruDosyaKaydet(dosyaId: string, ad: string): Promise<void>;
+  /** "Okudum" onayı. */
+  duyuruOkudum(id: number): Promise<void>;
+  /** Ankette oy verir; boş liste oyu geri alır. */
+  duyuruOy(id: number, secenekler: number[]): Promise<void>;
+  duyuruSabitle(id: number, sabit: boolean): Promise<void>;
+  /** Yazan kişi metni düzeltir; "okudum" onayları sıfırlanır. */
+  duyuruDuzenle(id: number, metin: string): Promise<void>;
+  /** http(s) bağlantısını varsayılan tarayıcıda açar. */
+  baglantiAc(adres: string): Promise<void>;
+  duyuruOkuma(id: number): Promise<DuyuruOkuma>;
+  /** Bana gelen bütün duyuruları okundu sayar. */
+  duyuruOkundu(): Promise<void>;
+  duyuruSil(id: number): Promise<void>;
+  cihazIstekleri(): Promise<CihazIstegi[]>;
+  /** PIN ister. `gecmis`: bu bilgisayardaki mesaj geçmişi de yeni bilgisayara aktarılır. */
+  cihazOnayla(id: number, gecmis: boolean, pin: string): Promise<PinSonucu>;
+  /** Hesabımın onaylı cihazları. */
+  cihazlarim(): Promise<Cihazim[]>;
+  /** Başka bir bilgisayarımdaki oturumu kapatır; PIN ister. */
+  cihazKapat(id: number, pin: string): Promise<PinSonucu>;
+  /** Bu bilgisayardaki mesaj geçmişini başka bir cihazıma aktarır; aktarılan mesaj sayısını döndürür. */
+  gecmisAktar(cihazId: number): Promise<number>;
+  cihazReddet(id: number): Promise<void>;
+  ben(): Promise<Ben | null>;
+  kisiler(): Promise<KisiListesi>;
+  kisi(id: number): Promise<ListeKisi | null>;
+  ara(q: string): Promise<AramaSonucu>;
+  vakifPersonel(id: number): Promise<UnvanGrubu[]>;
+  favoriEkle(id: number): Promise<void>;
+  favoriCikar(id: number): Promise<void>;
+  engelle(id: number): Promise<void>;
+  engelKaldir(id: number): Promise<void>;
+  engellenenler(): Promise<ListeKisi[]>;
+  durumAyarla(durum: Durum, mesaj: string): Promise<void>;
+  sohbetAc(id: number): Promise<void>;
+  gecmis(id: number): Promise<GecmisKayit[]>;
+  /** yanitId: yanıtlanan mesaj. */
+  mesajGonder(id: number, metin: string, yanitId?: string): Promise<void>;
+  /** Mesaja ifade bırakır; boş ifade kaldırır. */
+  ifadeBirak(id: number, mesajId: string, ifade: string): Promise<void>;
+  /** Kendi metin mesajını düzenler (gönderildikten sonra 15 dakika içinde). */
+  mesajDuzenle(id: number, mesajId: string, metin: string): Promise<void>;
+  /** Mesajı yalnızca bu bilgisayardan siler (herhangi bir mesaj, her zaman). */
+  mesajSil(id: number, mesajId: string): Promise<void>;
+  /** Kendi mesajını herkesten siler (gönderildikten sonra 24 saat içinde); dosyanın sunucudaki kopyası da silinir. */
+  herkestenSil(id: number, mesajId: string): Promise<void>;
+  /** Mesajı başka sohbetlere iletir (en çok ILETME_UST); dosya yeniden yüklenmez. */
+  mesajIlet(id: number, mesajId: string, hedefler: number[]): Promise<void>;
+  /** Sohbeti sessize alır ya da sesini açar (bu bilgisayarda). */
+  sessizeAl(id: number, sessiz: boolean): Promise<void>;
+  yenidenGonder(id: number, mesajId: string): Promise<void>;
+  /** `dosya`: sürüklenen ya da yapıştırılan dosya; verilmezse dosya seçme penceresi açılır. Yolu preload çözer: sayfa yol veremez. */
+  dosyaGonder(id: number, dosya?: File): Promise<void>;
+  dosyaKaydet(id: number, mesajId: string): Promise<void>;
+  yaziyor(id: number): void;
+  /** Arayüz hatasını hata.log'a yazdırır. */
+  hataBildir(metin: string): void;
+  okundu(id: number): Promise<void>;
+  /** Profil fotoğrafı (data URL) ya da null. */
+  foto(id: number, surum: number): Promise<string | null>;
+  /** Dosya seçtirir, küçültür ve yükler. */
+  /** Kadrajlanmış kare fotoğraf (JPEG baytları); ana süreç yeniden çözüp küçültür. */
+  fotoDegistir(jpeg: Uint8Array): Promise<void>;
+  fotoKaldir(): Promise<void>;
+  /** Sohbeti siler (onay arayüzde sorulur); silindiyse true. */
+  sohbetSil(id: number): Promise<boolean>;
+  guvenlikNumarasi(id: number): Promise<string>;
+  /* Hatırlatıcılar: yalnızca bu bilgisayarda, şifreli dosyada durur; sunucuya gitmez. */
+  hatirlaticilar(): Promise<Hatirlatici[]>;
+  /** Yeni hatırlatıcı kurar; `id` verilirse onu düzenler (zamanı değişmediyse bekleyen uyarı ve erteleme korunur). */
+  hatirlaticiKaydet(girdi: HatirlaticiGirdi, id?: string): Promise<void>;
+  hatirlaticiSil(idler: string[]): Promise<void>;
+  /** Tek seferliği tamamlar, tekrarlıyı sıradaki zamana ilerletir; `geriAl`: tamamlanmışı yeniden bekleyene çevirir. */
+  hatirlaticiTamamla(id: string, geriAl?: boolean): Promise<void>;
+  /** Bekleyen uyarıyı `zaman`a (epoch ms) erteler. */
+  hatirlaticiErtele(id: string, zaman: number): Promise<void>;
+  olay(dinleyici: (o: Olay) => void): () => void;
+}
+
+/**
+ * `ipcRenderer.invoke` ile çağrılan kanallar: preload bunlardan api'yi kurar, ana süreç aynı adlarla
+ * dinler. Api'ye yeni bir istek eklenince buraya da eklenmezse derleme hata verir.
+ */
+export const KANALLAR = [
+  'asama', 'surum', 'cikis', 'yeniSurum', 'simdiGuncelle', 'bildirimSesi', 'guncellemeDurumu', 'guncellemeTekrar',
+  'pinOlustur', 'pinGir', 'pinDegistir', 'kilitle', 'bagli', 'kaldir', 'kosulKabul', 'hesapSil', 'ben', 'kisiler', 'kisi', 'ara', 'vakifPersonel', 'favoriEkle',
+  'favoriCikar', 'engelle', 'engelKaldir', 'engellenenler', 'durumAyarla', 'sohbetAc', 'gecmis', 'mesajGonder',
+  'yenidenGonder', 'dosyaGonder', 'dosyaKaydet', 'okundu', 'foto', 'fotoDegistir', 'fotoKaldir', 'sohbetSil',
+  'guvenlikNumarasi', 'bekleme', 'cihazIstekleri', 'cihazOnayla', 'cihazReddet', 'cihazlarim', 'cihazKapat', 'gecmisAktar', 'ifadeBirak',
+  'mesajDuzenle', 'mesajSil', 'herkestenSil', 'mesajIlet', 'sessizeAl', 'vakifAra', 'kodKullan', 'vakifDegistir', 'basvurum', 'basvurudanVazgec', 'yonetim',
+  'basvuruOnayla', 'basvuruReddet', 'davetUret', 'davetIptal', 'uyeDuzelt', 'uyeCikar',
+  'yoneticiVakiflar', 'mudurAyarla', 'grup', 'eskiGrup', 'grupOlustur', 'grupAdDegistir', 'grupUyeEkle', 'grupUyeCikar',
+  'duyurular', 'duyuruYaz', 'duyuruOkundu', 'duyuruSil', 'duyuruDosyaSec', 'duyuruDosyaKaydet', 'duyuruOkudum', 'duyuruOy', 'duyuruSabitle', 'duyuruOkuma', 'duyuruDuzenle', 'baglantiAc',
+  'yoneticiler', 'yoneticiAyarla',
+  'hatirlaticilar', 'hatirlaticiKaydet', 'hatirlaticiSil', 'hatirlaticiTamamla', 'hatirlaticiErtele',
+] as const satisfies readonly (keyof Api)[];
+
+/** Kanal olmayan, preload'da özel kurulan üyeler. */
+type OzelUyeler = 'giris' | 'yaziyor' | 'hataBildir' | 'olay';
+type Eksik = Exclude<keyof Api, (typeof KANALLAR)[number] | OzelUyeler>;
+export const KANALLAR_TAM: [Eksik] extends [never] ? true : Eksik = true;
+
+/**
+ * Sohbet pencerelerinin çağırabildiği kanallar (en az yetki). Ana süreç bunun dışındakileri yalnızca
+ * ana pencereden kabul eder; Sohbet.tsx de yalnızca SohbetApi tipini görür. Kişi listesi her pencereye olay olarak
+ * zaten gider; `kisiler` iletme penceresinin ilk listesi, `sohbetAc` iletmeden sonraki şeritte adı tıklanan sohbet içindir.
+ * `grupOlustur` kişisel sohbetin "Kişi ekle" düğmesi içindir: karşıdaki kişi ve seçilenlerle çoklu sohbet açar.
+ */
+export const SOHBET_KANALLARI = [
+  'asama', 'kisi', 'kisiler', 'sohbetAc', 'gecmis', 'mesajGonder', 'yenidenGonder', 'dosyaGonder', 'dosyaKaydet', 'okundu', 'foto',
+  'guvenlikNumarasi', 'favoriEkle', 'favoriCikar', 'engelle', 'engelKaldir', 'ifadeBirak',
+  'mesajDuzenle', 'mesajSil', 'herkestenSil', 'mesajIlet', 'sessizeAl', 'ben', 'ara', 'grup', 'eskiGrup', 'grupOlustur', 'grupAdDegistir', 'grupUyeEkle', 'grupUyeCikar',
+] as const satisfies readonly (typeof KANALLAR)[number][];
+
+/** Köprü kilitliyken (PIN beklenirken) çağrılabilen kanallar: kilit ekranı, güncelleme ve çıkış. */
+export const KILIT_KANALLARI = [
+  'asama', 'surum', 'cikis', 'yeniSurum', 'simdiGuncelle', 'guncellemeDurumu', 'guncellemeTekrar', 'pinGir', 'kaldir',
+] as const satisfies readonly (typeof KANALLAR)[number][];
+
+/** Zamanı gelen hatırlatıcıları gösteren küçük pencerenin çağırabildiği kanallar: listeyi okur, tamamlar, erteler. */
+export const HATIRLATMA_KANALLARI = [
+  'asama', 'hatirlaticilar', 'hatirlaticiTamamla', 'hatirlaticiErtele',
+] as const satisfies readonly (typeof KANALLAR)[number][];
+
+export type SohbetApi = Pick<Api, (typeof SOHBET_KANALLARI)[number] | 'yaziyor' | 'hataBildir' | 'olay'>;
+export type HatirlatmaApi = Pick<Api, (typeof HATIRLATMA_KANALLARI)[number] | 'hataBildir' | 'olay'>;

@@ -1,0 +1,235 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { CihazAnahtari, Icerik, IstemciMesaj } from '@sydv/shared';
+import { CIHAZ_DENEME, MesajHatti, TOPLU_UST, type HatBaglami } from '../src/main/mesajHatti';
+
+const BEN = { kullanici_id: 1, cihaz_id: 10 };
+const KARSI = 2;
+
+/** Ağ, Signal ve geçmişin sahteleri: ne gönderildiğini ve hangi durumların yazıldığını kaydeder. */
+function sahte() {
+  const giden: Extract<IstemciMesaj, { t: 'zarf_gonder' }>[] = [];
+  const durumlar: [number, string, string][] = [];
+  const zamanlayicilar: (() => void)[] = [];
+  const oturumlar = new Set<string>();
+  const anahtarlar = new Map<number, CihazAnahtari[]>();
+  const cihazlar: Record<number, CihazAnahtari[]> = {
+    [BEN.kullanici_id]: [{ kullanici_id: 1, cihaz_id: 10, kimlik_pub: 'a' }, { kullanici_id: 1, cihaz_id: 11, kimlik_pub: 'b' }],
+    [KARSI]: [{ kullanici_id: 2, cihaz_id: 20, kimlik_pub: 'c' }],
+  };
+  let sira: Promise<unknown> = Promise.resolve();
+  const d = {
+    bagli: true,
+    anahtarIstek: 0,
+    paketIstek: 0,
+    /** Bu kullanıcının anahtar paketi alınamaz (geçici sunucu hatası). */
+    paketYok: 0,
+    giden,
+    durumlar,
+    zamanlayicilar,
+    cihazlar,
+  };
+  const baglam: HatBaglami = {
+    ben: () => BEN,
+    bagli: () => d.bagli,
+    signal: () => ({
+      oturumVar: (k: number, c: number) => oturumlar.has(`${k}.${c}`),
+      tekYazmayla: <T>(f: () => Promise<T>) => f(),
+      oturumKur: async (k: number, p: { cihaz_id: number }) => void oturumlar.add(`${k}.${p.cihaz_id}`),
+      sifrele: async (_m: Uint8Array, k: number, c: number) => ({ tur: 1, govde: `${k}.${c}` }) as never,
+    }),
+    anahtarlar: (id) => anahtarlar.get(id),
+    anahtarGetir: async (id) => {
+      d.anahtarIstek++;
+      anahtarlar.set(id, cihazlar[id] ?? []);
+    },
+    paketAl: async (kul, ids) => {
+      d.paketIstek++;
+      if (kul === d.paketYok) throw new Error('geçici');
+      return ids.map((cihaz_id) => ({ cihaz_id }) as never);
+    },
+    gonder: (m) => void (m.t === 'zarf_gonder' && giden.push(m)),
+    sirala: <T,>(f: () => Promise<T>) => {
+      const p = sira.then(f);
+      sira = p.catch(() => {});
+      return p;
+    },
+    durumGuncelle: async (k, id, durum) => void durumlar.push([k, id, durum]),
+    zamanla: (f) => void zamanlayicilar.push(f),
+  };
+  return { d, hat: new MesajHatti(baglam), bekle: () => sira };
+}
+
+let sayac = 0;
+const metin = (kisi = KARSI): Icerik => ({
+  tur: 'metin',
+  metin: 'merhaba',
+  mesaj_id: `00000000-0000-4000-8000-${String(++sayac).padStart(12, '0')}`,
+  gonderen_kullanici_id: BEN.kullanici_id,
+  sohbet_kullanici_id: kisi,
+  zaman: new Date().toISOString(),
+});
+
+describe('MesajHatti (giden kuyruk)', () => {
+  it('alıcının cihazlarına ve kendi diğer cihazıma şifreleyip tek zarfla gönderir', async () => {
+    const { d, hat } = sahte();
+    const i = metin();
+    await hat.gonder(KARSI, i);
+    expect(d.giden).toHaveLength(1);
+    expect(d.giden[0]!.kopyalar.map((k) => k.cihaz_id).sort()).toEqual([11, 20]);
+    expect(d.giden[0]!.alici_kullanici_id).toBe(KARSI);
+    expect(hat.bekliyorMu(i.mesaj_id)).toBe(true);
+  });
+
+  it('oturum bir kez kurulur; sonraki mesajlarda paket istenmez', async () => {
+    const { d, hat } = sahte();
+    await hat.gonder(KARSI, metin());
+    await hat.gonder(KARSI, metin());
+    expect(d.paketIstek).toBe(2); // ilk mesajda iki kullanıcı (karşı taraf + kendi diğer cihazım)
+    expect(d.giden).toHaveLength(2);
+  });
+
+  it('bağlantı yokken bekler, bağlanınca gönderir', async () => {
+    const { d, hat, bekle } = sahte();
+    d.bagli = false;
+    await hat.gonder(KARSI, metin());
+    expect(d.giden).toHaveLength(0);
+    d.bagli = true;
+    hat.hepsiniDene();
+    await bekle();
+    expect(d.giden).toHaveLength(1);
+  });
+
+  it('sunucu aldı deyince kuyruktan çıkar ve geçmişte "gonderildi" yazar', async () => {
+    const { d, hat } = sahte();
+    const i = metin();
+    await hat.gonder(KARSI, i);
+    await hat.gonderildi(i.mesaj_id);
+    expect(hat.bekliyorMu(i.mesaj_id)).toBe(false);
+    expect(d.durumlar).toEqual([[KARSI, i.mesaj_id, 'gonderildi']]);
+  });
+
+  it('cihaz listesi değişti hatasında anahtarları yenileyip sınırlı sayıda yeniden dener', async () => {
+    const { d, hat, bekle } = sahte();
+    const i = metin();
+    await hat.gonder(KARSI, i);
+    for (let n = 1; n < CIHAZ_DENEME; n++) {
+      await hat.reddedildi(i.mesaj_id, 'cihaz_eski');
+      await bekle();
+    }
+    expect(d.giden).toHaveLength(CIHAZ_DENEME);
+    await hat.reddedildi(i.mesaj_id, 'cihaz_eski');
+    expect(hat.bekliyorMu(i.mesaj_id)).toBe(false);
+    expect(d.durumlar.at(-1)).toEqual([KARSI, i.mesaj_id, 'hata']);
+  });
+
+  it('hata kodu cihaz_eski değilse yeniden denemez', async () => {
+    const { d, hat } = sahte();
+    const i = metin();
+    await hat.gonder(KARSI, i);
+    await hat.reddedildi(i.mesaj_id);
+    expect(d.giden).toHaveLength(1);
+    expect(d.durumlar).toEqual([[KARSI, i.mesaj_id, 'hata']]);
+  });
+
+  it('gönderim sınırına takılan mesaj kuyrukta kalır, sonra yeniden denenir', async () => {
+    const { d, hat } = sahte();
+    const i = metin();
+    await hat.gonder(KARSI, i);
+    await hat.reddedildi(i.mesaj_id, 'yavas');
+    expect(d.durumlar).toEqual([]);
+    expect(hat.bekliyorMu(i.mesaj_id)).toBe(true);
+    d.zamanlayicilar[0]!();
+    await vi.waitFor(() => expect(d.giden).toHaveLength(2));
+  });
+
+  it('başka bir hatada yeniden denemez, mesajı hatalı işaretler', async () => {
+    const { d, hat } = sahte();
+    const i = metin();
+    await hat.gonder(KARSI, i);
+    await hat.reddedildi(i.mesaj_id, 'engelli');
+    expect(d.giden).toHaveLength(1);
+    expect(d.durumlar).toEqual([[KARSI, i.mesaj_id, 'hata']]);
+  });
+
+  it('okundu / teslim bildirimleri için geçmiş durumu yazılmaz', async () => {
+    const { d, hat } = sahte();
+    const i: Icerik = { ...metin(), tur: 'okundu', mesaj_idler: ['x'] } as Icerik;
+    await hat.gonder(KARSI, i);
+    await hat.gonderildi(i.mesaj_id);
+    await hat.reddedildi(i.mesaj_id);
+    expect(d.durumlar).toEqual([]);
+  });
+
+  it('teslim bilgisi ve "çözülemedi" yalnızca karşı tarafa gider; okundu kendi diğer cihazıma da gider', async () => {
+    const { d, hat } = sahte();
+    await hat.gonder(KARSI, { ...metin(), tur: 'teslim', mesaj_idler: ['x'] } as Icerik);
+    await hat.gonder(KARSI, { ...metin(), tur: 'cozulemedi', hedef_mesaj_id: 'x', cihaz_id: 20 } as Icerik);
+    await hat.gonder(KARSI, { ...metin(), tur: 'okundu', mesaj_idler: ['x'] } as Icerik);
+    expect(d.giden.map((z) => z.kopyalar.map((k) => k.cihaz_id).sort())).toEqual([[20], [20], [11, 20]]);
+  });
+
+  it('sohbet silinince o kişiye bekleyenler gönderilmez', async () => {
+    const { d, hat, bekle } = sahte();
+    d.bagli = false;
+    const i = metin();
+    await hat.gonder(KARSI, i);
+    hat.sohbetIptal(KARSI);
+    d.bagli = true;
+    hat.hepsiniDene();
+    await bekle();
+    expect(d.giden).toHaveLength(0);
+  });
+
+  it('teslim bilgilerini toplar, kişi başına en çok 500 kimlikle gönderir', async () => {
+    const { d, hat, bekle } = sahte();
+    const olustur = (k: number, ids: string[]) => ({ ...metin(k), tur: 'teslim', mesaj_idler: ids }) as Icerik;
+    for (let n = 0; n < TOPLU_UST + 1; n++) hat.teslimEt(KARSI, `m${n}`, olustur);
+    expect(d.zamanlayicilar).toHaveLength(1);
+    expect(d.giden).toHaveLength(0);
+    d.zamanlayicilar[0]!();
+    await bekle();
+    await bekle();
+    expect(d.giden).toHaveLength(2);
+  });
+
+  it('alıcının hiç cihazı yoksa beklemez: "gönderilemedi" olur, kendi cihazıma da gitmez; yeniden denemede liste yeniden sorulur', async () => {
+    const { d, hat } = sahte();
+    d.cihazlar[KARSI] = [];
+    const i = metin();
+    await hat.gonder(KARSI, i);
+    expect(d.giden).toHaveLength(0);
+    expect(hat.bekliyorMu(i.mesaj_id)).toBe(false);
+    expect(d.durumlar).toEqual([[KARSI, i.mesaj_id, 'hata']]);
+    // Kişi bu arada giriş yaptı: kullanıcı "yeniden gönder" deyince mesaj gider.
+    d.cihazlar[KARSI] = [{ kullanici_id: 2, cihaz_id: 21, kimlik_pub: 'd' }];
+    await hat.gonder(KARSI, i);
+    expect(d.giden).toHaveLength(1);
+  });
+
+  it('kendi hesabıma adresli içerik beklemez: "gönderilemedi" olur, anahtar paketi istenmez, yeniden denenmez', async () => {
+    const { d, hat } = sahte();
+    const i = metin(BEN.kullanici_id);
+    await hat.gonder(BEN.kullanici_id, i);
+    expect(d.giden).toHaveLength(0);
+    expect(d.paketIstek).toBe(0);
+    expect(d.zamanlayicilar).toHaveLength(0);
+    expect(hat.bekliyorMu(i.mesaj_id)).toBe(false);
+    expect(d.durumlar).toEqual([[BEN.kullanici_id, i.mesaj_id, 'hata']]);
+  });
+
+  it('alıcıyla oturum kurulamadıysa yalnızca kendi cihazıma göndermez; bir süre sonra yeniden dener', async () => {
+    const { d, hat, bekle } = sahte();
+    d.paketYok = KARSI;
+    const i = metin();
+    await hat.gonder(KARSI, i);
+    expect(d.giden).toHaveLength(0);
+    expect(hat.bekliyorMu(i.mesaj_id)).toBe(true);
+    expect(d.durumlar).toEqual([]);
+    expect(d.zamanlayicilar).toHaveLength(1);
+    d.paketYok = 0;
+    d.zamanlayicilar[0]!();
+    await bekle();
+    expect(d.giden).toHaveLength(1);
+    expect(d.giden[0]!.kopyalar.map((k) => k.cihaz_id).sort()).toEqual([11, 20]);
+  });
+});

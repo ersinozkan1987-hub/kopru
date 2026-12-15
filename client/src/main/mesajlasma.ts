@@ -1,0 +1,864 @@
+import { randomUUID } from 'node:crypto';
+import { rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join, win32 } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import {
+  DOSYA_UST_SINIR,
+  DUZENLEME_SURESI_MS,
+  grupMu,
+  grupSohbeti,
+  IcerikSema,
+  SILME_SURESI_MS,
+  sohbetGrubu,
+  YANIT_OZET_UST,
+  type CihazAnahtari,
+  type CihazPaketi,
+  type DosyaBilgisi,
+  type Icerik,
+  type IcerikTuru,
+  type ListeKisi,
+  type SunucuHataKodu,
+  type SunucuMesaj,
+  type YanitBilgisi,
+} from '@sydv/shared';
+import { ILETME_UST, type GecmisKayit, type Olay } from '../ortak';
+import { AgHatasi, type Ag } from './ag';
+import { AnahtarDefteri } from './anahtarlar';
+import { kimlikYaz, type Kimlik } from './depo';
+import { GecmisPaketSema, type DepoKayit, type Gecmis, type GecmisPaketi } from './gecmis';
+import { yutVeKaydet } from './gunluk';
+import type { KisiDeposu } from './kisiDeposu';
+import { dosyaCoz, dosyaSifrele, guvenlikNumarasi, paketCoz, paketSifrele, ZarfHatasi } from './kripto';
+import { MesajHatti, TOPLU_UST } from './mesajHatti';
+import { oturumBozuk, type SignalDepo, type SignalZarfi } from './signal';
+
+/** Bir sohbete bağlı olmayan bildirimin sohbet kimliği: tıklanınca ana pencere açılır. */
+export const SOHBETSIZ = 0;
+
+export interface Bildirim {
+  sohbetId: number;
+  baslik: string;
+  metin: string;
+  /** Köprü kilitliyken `metin` yerine gösterilir: mesaj içeriği taşımaz. Yoksa `metin` zaten içerik taşımıyordur. */
+  kilitliyken?: string;
+}
+
+export type Zarf = Extract<SunucuMesaj, { t: 'zarf' }>;
+
+/** Sunucunun kesin yanıtı (izin yok, bulunamadı): yeniden denemek sonucu değiştirmez. Ağ hatası, 5xx ve hız sınırı geçicidir. */
+const kesinRet = (e: unknown) => e instanceof AgHatasi && e.kod >= 400 && e.kod < 500 && e.kod !== 401 && e.kod !== 429;
+/** Hazırlığı geçici hatayla yarıda kalan zarf bu aralıkla, en çok bu kadar kez yeniden denenir; sonrası yeniden bağlanmaya kalır. */
+const ZARF_ERTELEME_MS = 20_000;
+const ZARF_DENEME_UST = 5;
+/** Bozuk oturumdan art arda gelen zarflarda oturum bu aralıkta bir kez sıfırlanır (her biri yeni bir ön anahtar harcamasın). */
+const ONARIM_ARALIGI_MS = 60_000;
+/** Bir partide bundan çok sohbetten mesaj geldiyse (açılıştaki birikim) sohbet başına değil, tek özet bildirim çıkar. */
+const BILDIRIM_SOHBET_UST = 3;
+/** Herkesten silme süresine eklenen pay: mesaj bir bilgisayarımdan, silme öbüründen gidebilir; saatleri biraz farklıdır. */
+const SAAT_PAYI_MS = 5 * 60 * 1000;
+
+/** Açık oturumun parçaları ve Cekirdek'in kişi listesi / pencere tarafındaki işleri. */
+export interface MesajBaglami {
+  kimlik: Kimlik;
+  ag: Ag;
+  gecmis: Gecmis;
+  signal: SignalDepo;
+  kisiler: KisiDeposu;
+  /** Signal oturum durumu her mesajda ilerler: şifreleme ve çözme sunucu mesajlarıyla aynı sırada yürür. */
+  sirala: <T>(f: () => Promise<T>) => Promise<T>;
+  yay: (o: Olay) => void;
+  bildirim: (b: Bildirim) => void;
+  /** Sohbet penceresi şu an önde olan kişi: bildirim ve okunmamış sayacı atlanır. */
+  ondeki: () => number | null;
+  /** Bilinmeyen kişinin bilgisini alıp listeye ekler. */
+  kisiyiTani: (id: number) => Promise<ListeKisi | null>;
+  kisileriYay: () => void;
+  gruplariGetir: () => Promise<void>;
+  /** Geçmiş içe alındıktan sonra sohbet listesini yeniden kurar. */
+  listeyiYenile: () => Promise<void>;
+}
+
+/**
+ * Açık oturumdaki uçtan uca şifreli mesajlaşma: gelen zarfların çözülmesi, gönderme, dosyalar, okundu / teslim bilgisi
+ * ve geçmiş aktarımı. PIN girilince kurulur, kullanıcı kaldırılınca `kapat` ile bırakılır; kapandıktan sonra
+ * yarıda kalmış işler kimliğe, ağa ya da geçmişe dokunamaz.
+ */
+export class Mesajlasma {
+  private kapali = false;
+  /** Karşı cihazların kimlik anahtarları (TOFU) ve grup cihaz listeleri. */
+  readonly anahtarlar: AnahtarDefteri;
+  /** Giden mesaj kuyruğu. */
+  private readonly hat: MesajHatti;
+  /** Geçici hatayla ertelenen zarflar: zarf kimliği → deneme sayısı ve zamanlayıcı. */
+  private readonly ertelenen = new Map<number, { deneme: number; zamanlayici: NodeJS.Timeout | null }>();
+  /** Oturumu sıfırlanan cihazlar ("kullanıcı.cihaz" → zaman). */
+  private readonly onarilan = new Map<string, number>();
+  /** Çözemeyen alıcı için yeniden gönderilen mesajlar ("mesaj:kullanıcı"): aynı mesaj aynı kişi için bir kez yeniden gider. */
+  private readonly yenidenGiden = new Set<string>();
+  /** İşlenen partide gelen mesajların bildirimleri: sohbet → son bildirim ve mesaj sayısı. Parti bitince çıkarılır. */
+  private readonly partiBildirimleri = new Map<number, { sohbetId: number; baslik: string; metin: string; sayi: number }>();
+
+  constructor(private readonly b: MesajBaglami) {
+    this.anahtarlar = new AnahtarDefteri({
+      kimlik: () => this.kimlik,
+      kaydet: () => kimlikYaz(this.kimlik),
+      kisiAnahtarlari: (id) => this.ag.istek<CihazAnahtari[]>(`/api/anahtarlar/${id}`),
+      grupAnahtarlari: async (grupId) => {
+        try {
+          return await this.ag.istek<CihazAnahtari[]>(`/api/grup/${grupId}/anahtarlar`);
+        } catch (e) {
+          // Artık üyesi değilim: bekleyen mesajlar gönderilemez.
+          if (e instanceof AgHatasi && e.kod === 404) await this.hat.sohbetReddet(grupSohbeti(grupId));
+          throw e;
+        }
+      },
+      bilgi: (id, metin) => this.bilgi(id, metin),
+      bildirim: (baslik, metin) => this.b.bildirim({ sohbetId: SOHBETSIZ, baslik, metin }),
+    });
+    this.hat = new MesajHatti({
+      ben: () => (this.kapali ? null : { kullanici_id: b.kimlik.kullanici_id, cihaz_id: b.kimlik.cihaz_id }),
+      bagli: () => !this.kapali && b.ag.bagli,
+      signal: () => (this.kapali ? null : b.signal),
+      anahtarlar: (id) => (grupMu(id) ? this.anahtarlar.grupHedefleri(sohbetGrubu(id)) : this.anahtarlar.cihazlar(id)),
+      anahtarGetir: (id) =>
+        grupMu(id)
+          ? this.anahtarlar.grupGetir(sohbetGrubu(id))
+          : this.anahtarlar.getir(id).catch(async (e) => {
+              // Kişi artık yok ya da beni engelledi: bekleyen mesajlar gönderilemez.
+              if (kesinRet(e)) await this.hat.sohbetReddet(id);
+              throw e;
+            }),
+      paketAl: (kul, cihazlar) => this.ag.istek<CihazPaketi[]>(`/api/paket/${kul}`, 'POST', { cihazlar }),
+      gonder: (m) => (this.kapali ? undefined : b.ag.gonder(m)),
+      sirala: (f) => b.sirala(f),
+      durumGuncelle: (sohbetId, mesajId, durum) => this.durumGuncelle(sohbetId, mesajId, durum),
+      zamanla: (f, ms) => setTimeout(f, ms),
+    });
+    // İlk temasta karşı cihazın kimliği sunucunun yayımladığıyla karşılaştırılır.
+    b.signal.beklenenKimlik = (kul, cih) => this.anahtarlar.cihaz(kul, cih)?.kimlik_pub;
+  }
+
+  private get acik(): MesajBaglami {
+    if (this.kapali) throw new Error('Oturum açık değil');
+    return this.b;
+  }
+  private get kimlik() {
+    return this.acik.kimlik;
+  }
+  private get ag() {
+    return this.acik.ag;
+  }
+  private get g() {
+    return this.acik.gecmis;
+  }
+  private get kisiler() {
+    return this.b.kisiler;
+  }
+
+  /** Oturum kapandı (kullanıcı kaldırıldı): bekleyen gönderimler ve bilinen anahtarlar bırakılır. */
+  kapat() {
+    this.kapali = true;
+    for (const e of this.ertelenen.values()) if (e.zamanlayici) clearTimeout(e.zamanlayici);
+    this.ertelenen.clear();
+    this.hat.temizle();
+    this.anahtarlar.temizle();
+  }
+
+  /** Program kapanmadan önce sunucuya ulaşmamış mesajlar kuyruğa alınır; bağlanınca gönderilir. */
+  async bekleyenleriYukle() {
+    for (const { sohbetId, kayit } of await this.g.gonderilmeyenler()) {
+      const icerik = this.kayittanIcerik(sohbetId, kayit);
+      if (icerik) this.hat.ekle(sohbetId, icerik);
+    }
+  }
+
+  /** Sunucuya bağlanıldı: ön anahtarlar tamamlanır, bekleyen her şey yeniden denenir. */
+  baglandi() {
+    this.onanahtarTamamla().catch(yutVeKaydet('ön anahtar yükleme'));
+    this.hat.hepsiniDene();
+  }
+
+  /** Sunucu zarfı aldı. */
+  gonderildi(mesajId: string) {
+    return this.hat.gonderildi(mesajId);
+  }
+
+  /** Sunucu zarfı reddetti. */
+  reddedildi(mesajId: string, kod?: SunucuHataKodu) {
+    return this.hat.reddedildi(mesajId, kod);
+  }
+
+  /* ---------- Sunucudan gelenler ---------- */
+
+  /**
+   * Art arda gelen zarflar (en çok ACK_UST) tek işte işlenir. Signal durumu zarf başına değil sonda bir kez diske
+   * yazılır, ardından hepsi tek mesajla onaylanır. Mesajlar geçmişe durumdan önce yazıldığı için yarıda kesilen parti
+   * mesaj kaybettirmez: onaylanmayan zarflar yeniden gelir, geçmişte olan ikinci kez kaydedilmez.
+   * Durum yazılamazsa hiçbiri onaylanmaz; sunucu sonraki bağlanışta yeniden gönderir.
+   */
+  async zarflariIsle(zarflar: Zarf[]) {
+    if (this.kapali) return;
+    const onay: number[] = [];
+    await this.acik.signal.tekYazmayla(async () => {
+      // Biri işlenemezse (ör. geçmişe yazılamadı) yalnızca o onaylanmaz; kalanlar etkilenmez.
+      for (const z of zarflar) if (await this.zarfIsle(z).catch(yutVeKaydet(`zarf işlenemedi (${z.id})`))) onay.push(z.id);
+      // Bildirimler durumun diske yazılmasını beklemez.
+      this.bildirimleriCikar();
+    });
+    if (!this.kapali && onay.length > 0) this.ag.gonder({ t: 'ack', zarf_idler: onay });
+  }
+
+  /**
+   * Gelen zarf: tanınmayan cihazdan gelen, çözülemeyen, taklit edilmiş ya da üyesi olmadığım gruba ait mesaj işlenmeden
+   * atılır. Zarf onaylanacaksa true döner; hazırlığı ertelenen zarf onaylanmaz.
+   */
+  private async zarfIsle(z: Zarf): Promise<boolean> {
+    if (this.kapali) return false;
+    const kendi = z.gonderen_kullanici_id === this.kimlik.kullanici_id;
+    // Çözmeden önce gereken sunucu bilgileri alınır: Signal durumu bir kez ilerleyince aynı zarf yeniden çözülemez.
+    let taniniyor: boolean;
+    try {
+      taniniyor = (await this.gonderenTaniniyor(z)) && (await this.grupTaniniyor(z));
+    } catch (e) {
+      this.zarfiErtele(z, e);
+      return false;
+    }
+    this.ertelenen.delete(z.id);
+    const icerik = taniniyor ? await this.icerigiCoz(z, kendi) : null;
+    const sohbetId = icerik ? this.zarfinSohbeti(z, icerik) : null;
+    if (icerik && sohbetId !== null) await this.gelenIsleyici(sohbetId, kendi, icerik.gonderen_kullanici_id)[icerik.tur](icerik as never);
+    // İşlenen de atılan da onaylanır; yoksa her bağlanışta yeniden gelir.
+    return true;
+  }
+
+  /** Sessize alınan sohbet bildirim çıkarmaz; okunmamış sayısı yine artar. */
+  private sessiz(sohbetId: number) {
+    return !!this.kimlik.sessiz?.includes(sohbetId);
+  }
+
+  /**
+   * Partide biriken yeni mesaj bildirimleri: sohbet başına bir bildirim (birden çok mesaj geldiyse sayısıyla, son
+   * mesajın metniyle); çok sohbetten geldiyse hepsi için tek özet. Birikim açılışta yüzlerce bildirim açmaz.
+   */
+  private bildirimleriCikar() {
+    const l = [...this.partiBildirimleri.values()];
+    this.partiBildirimleri.clear();
+    if (this.kapali) return;
+    if (l.length > BILDIRIM_SOHBET_UST) {
+      const toplam = l.reduce((t, b) => t + b.sayi, 0);
+      return this.b.bildirim({ sohbetId: SOHBETSIZ, baslik: 'Yeni mesajlar', metin: `${l.length} sohbette ${toplam} yeni mesaj` });
+    }
+    for (const { sayi, ...b } of l)
+      this.b.bildirim(
+        sayi > 1 ? { ...b, metin: `${sayi} yeni mesaj — ${b.metin}`, kilitliyken: `${sayi} yeni mesaj` } : { ...b, kilitliyken: 'Yeni mesaj' },
+      );
+  }
+
+  /**
+   * Hazırlık geçici bir hatayla (ağ, sunucu) yarıda kaldı: zarf onaylanmaz, sunucuda kalır. Birkaç kez yeniden
+   * denenir; yine olmazsa sonraki bağlanışta sunucu yeniden gönderir.
+   */
+  private zarfiErtele(z: Zarf, hata: unknown) {
+    yutVeKaydet(`zarf ertelendi (${z.id})`)(hata);
+    const e = this.ertelenen.get(z.id) ?? { deneme: 0, zamanlayici: null };
+    this.ertelenen.set(z.id, e);
+    if (e.zamanlayici || ++e.deneme > ZARF_DENEME_UST) return;
+    e.zamanlayici = setTimeout(() => {
+      e.zamanlayici = null;
+      void this.b.sirala(() => this.zarflariIsle([z])).catch(yutVeKaydet('ertelenen zarf'));
+    }, ZARF_ERTELEME_MS);
+  }
+
+  /** Gönderen cihazın anahtarı biliniyor mu; bilinmiyorsa bir kez sunucudan alınır (arkadaş olmayan / kaldırılmış cihaz tanınmaz). */
+  private async gonderenTaniniyor(z: Zarf): Promise<boolean> {
+    const anahtar = () => this.anahtarlar.cihaz(z.gonderen_kullanici_id, z.gonderen_cihaz_id);
+    if (anahtar()) return true;
+    // Grup mesajında anahtar gruptan alınır: engelli olduğum bir üyenin kişisel anahtarları bana verilmez.
+    await (z.grup_id !== undefined ? this.anahtarlar.grupGetir(z.grup_id) : this.anahtarlar.getir(z.gonderen_kullanici_id)).catch((e) => {
+      // Kesin ret: gönderen tanınmıyor, zarf atılır. Geçici hata yukarı çıkar; zarf sonra yeniden denenir.
+      if (!kesinRet(e)) throw e;
+      yutVeKaydet('gönderen anahtarı')(e);
+    });
+    return !!anahtar();
+  }
+
+  /** Grup zarfının grubu biliniyor mu; yeni eklendiğim bir gruptan ilk mesaj olabilir, bir kez sunucudan sorulur. */
+  private async grupTaniniyor(z: Zarf): Promise<boolean> {
+    if (z.grup_id === undefined || this.kisiler.grup(z.grup_id)) return true;
+    await this.b.gruplariGetir();
+    return !!this.kisiler.grup(z.grup_id);
+  }
+
+  /** Zarfı çözer, biçimini ve zarfla uyuşmasını denetler; çözülemeyen ya da taklit edilmiş mesajda null. */
+  private async icerigiCoz(z: Zarf, kendi: boolean): Promise<Icerik | null> {
+    const kimlik = this.kimlik;
+    try {
+      const sifreli = JSON.parse(z.govde) as SignalZarfi;
+      const acik = await this.acik.signal.coz(sifreli, z.gonderen_kullanici_id, z.gonderen_cihaz_id, kimlik.kullanici_id, kimlik.cihaz_id).catch(async (e) => {
+        if (oturumBozuk(e)) await this.oturumuOnar(z, kendi).catch(yutVeKaydet('oturum onarımı'));
+        throw e;
+      });
+      // Yazışılan kişi her şeyi gönderebilir: biçime uymayan içerik işlenmeden atılır.
+      const ayrik = IcerikSema.safeParse(JSON.parse(new TextDecoder().decode(acik)));
+      if (!ayrik.success) return null;
+      const icerik = ayrik.data;
+      // Signal göndereni doğruladı; içerikteki gönderen ve sohbet de sunucunun bildirdiğiyle uyuşmalı.
+      // Grup mesajında içerikteki grup zarftakiyle aynı olmalı: sunucu kişisel mesajı gruba (ya da tersini) taşıyamaz.
+      const beklenenSohbet = kendi ? z.sohbet_kullanici_id : kimlik.kullanici_id;
+      const uyusuyor =
+        icerik.gonderen_kullanici_id === z.gonderen_kullanici_id &&
+        icerik.grup_id === z.grup_id &&
+        (z.grup_id !== undefined || icerik.sohbet_kullanici_id === beklenenSohbet);
+      return uyusuyor ? icerik : null;
+    } catch (e) {
+      // Sessizce atılmaz: günlükte iz kalır.
+      yutVeKaydet(`zarf çözülemedi (gönderen ${z.gonderen_kullanici_id}.${z.gonderen_cihaz_id})`)(e);
+      return null;
+    }
+  }
+
+  /**
+   * Zarf çözülemedi: gönderen cihazla oturum bozulmuş demektir. Oturum bırakılır (sonraki gönderimde yenisi kurulur) ve
+   * gönderenden mesajı yeniden göndermesi istenir; istek yeni oturumu da kurar. Kendi diğer cihazımdan gelen kopya
+   * yeniden istenmez.
+   */
+  private async oturumuOnar(z: Zarf, kendi: boolean) {
+    const ad = `${z.gonderen_kullanici_id}.${z.gonderen_cihaz_id}`;
+    const simdi = Date.now();
+    if (simdi - (this.onarilan.get(ad) ?? 0) > ONARIM_ARALIGI_MS) {
+      this.onarilan.set(ad, simdi);
+      await this.acik.signal.oturumSil(z.gonderen_kullanici_id, z.gonderen_cihaz_id);
+    }
+    if (kendi) return;
+    // Bu iş sunucu mesajları kuyruğunun içinden gelir; gönderim beklenmez (yoksa kilitlenir).
+    void this.hat.gonder(
+      z.gonderen_kullanici_id,
+      this.icerikOlustur(z.gonderen_kullanici_id, {
+        tur: 'cozulemedi',
+        hedef_mesaj_id: z.mesaj_id,
+        cihaz_id: z.gonderen_cihaz_id,
+        ...(z.grup_id !== undefined && { grup: z.grup_id }),
+      }),
+    );
+  }
+
+  /** Mesajın düştüğü sohbet; üyesi olmadığım grupsa null (grup `grupTaniniyor` ile önceden sorulmuştur). */
+  private zarfinSohbeti(z: Zarf, icerik: Icerik): number | null {
+    if (z.grup_id === undefined) {
+      const ben = this.kimlik.kullanici_id;
+      return icerik.sohbet_kullanici_id === ben ? icerik.gonderen_kullanici_id : icerik.sohbet_kullanici_id;
+    }
+    return this.kisiler.grup(z.grup_id) ? grupSohbeti(z.grup_id) : null;
+  }
+
+  /**
+   * Gelen içerik türü → işleyici. Yeni bir içerik türü eklendiğinde TypeScript burada işleyici ister;
+   * başka hiçbir yerde dallanma yoktur.
+   */
+  private gelenIsleyici(
+    sohbetId: number,
+    kendi: boolean,
+    gonderen: number,
+  ): { [T in Icerik['tur']]: (i: Extract<Icerik, { tur: T }>) => Promise<void> } {
+    const g = this.g;
+    const grupta = grupMu(sohbetId);
+    return {
+      teslim: async (i) => {
+        // Kendi diğer cihazımın gönderdiği teslim bilgisi bu cihaz için anlamsız. Grup zarfıyla teslim/okundu gelmez.
+        if (kendi || grupta) return;
+        if (i.grup !== undefined) return this.uyeDurumu(i.grup, gonderen, i.mesaj_idler, 'teslim');
+        await this.yondekileriIlerlet(sohbetId, i.mesaj_idler, 'giden', 'teslim');
+      },
+      okundu: async (i) => {
+        if (grupta) return;
+        if (i.grup !== undefined) {
+          if (!kendi) return this.uyeDurumu(i.grup, gonderen, i.mesaj_idler, 'okundu');
+          // Grubu kendi diğer cihazımda okudum.
+          const s = grupSohbeti(i.grup);
+          await this.yondekileriIlerlet(s, i.mesaj_idler, 'gelen', 'okundu');
+          this.kisiler.okundu(s);
+          return this.b.kisileriYay();
+        }
+        // Karşı taraf okudu → giden mesajlarım; kendi diğer cihazımda okudum → gelen mesajlar.
+        await this.yondekileriIlerlet(sohbetId, i.mesaj_idler, kendi ? 'gelen' : 'giden', 'okundu');
+        if (kendi) {
+          this.kisiler.okundu(sohbetId);
+          this.b.kisileriYay();
+        }
+      },
+      // Karşı cihaz mesajımı çözemedi: mesajı şifreleyen cihaz bensem, sunucuya ulaşmış kaydı bir kez yeniden gönderirim.
+      // Grup mesajı gruba yeniden gider; mesajı almış olanlar ikinci kopyayı kaydetmez.
+      cozulemedi: async (i) => {
+        if (kendi || grupta || i.cihaz_id !== this.kimlik.cihaz_id) return;
+        const hedef = i.grup !== undefined ? grupSohbeti(i.grup) : sohbetId;
+        const anahtar = `${i.hedef_mesaj_id}:${gonderen}`;
+        const kayit = await g.bul(hedef, i.hedef_mesaj_id);
+        if (!kayit || kayit.yon !== 'giden' || kayit.durum === 'gonderiliyor' || kayit.durum === 'hata' || this.yenidenGiden.has(anahtar)) return;
+        const icerik = this.kayittanIcerik(hedef, kayit);
+        if (!icerik) return;
+        this.yenidenGiden.add(anahtar);
+        void this.hat.gonder(hedef, icerik);
+      },
+      // Yalnızca kendi cihazımdan, bu cihaz için gelen paket işlenir. İndirme sunucu mesajları kuyruğunu bekletmesin diye ayrı yürür.
+      gecmis: async (i) => {
+        const ben = this.kimlik;
+        if (!kendi || sohbetId !== ben.kullanici_id || i.hedef_cihaz_id !== ben.cihaz_id) return;
+        void this.gecmisIceAl(i.dosya).catch((e) => {
+          yutVeKaydet('geçmiş aktarımı')(e);
+          this.b.bildirim({
+            sohbetId: SOHBETSIZ,
+            baslik: 'Mesaj geçmişi aktarılamadı',
+            metin: 'Diğer bilgisayarınızda Ayarlar → Geçmişi aktar ile yeniden deneyebilirsiniz.',
+          });
+        });
+      },
+      metin: (i) =>
+        this.gelenKaydet(sohbetId, kendi, i, { metin: i.metin, ...this.yanitAlani(i.yanit, grupta), ...(i.iletildi && { iletildi: true }) }, i.metin.slice(0, 200)),
+      dosya: (i) => this.gelenKaydet(sohbetId, kendi, i, { ...dosyaAlanlari(i.dosya), ...(i.iletildi && { iletildi: true }) }, `Dosya: ${i.dosya.ad}`),
+      // Düzenlemedeki gibi yalnızca mesajı yazan siler ('giden' / 'gelen' denetimi geçmişte), gönderdikten sonraki 24 saat içinde.
+      // Süre iki zamanla ölçülür ve ikisi de gönderenin saatidir. Bildirim çıkmaz.
+      sil: async (i) => {
+        const hedef = await g.bul(sohbetId, i.hedef_mesaj_id);
+        if (!hedef || (grupta && !kendi && hedef.gonderen !== gonderen)) return;
+        if (Date.parse(i.zaman) - Date.parse(hedef.zaman) > SILME_SURESI_MS + SAAT_PAYI_MS) return;
+        if (await g.herkestenSil(sohbetId, i.hedef_mesaj_id, kendi ? 'giden' : 'gelen')) await this.silmeyiDuyur(sohbetId, i.hedef_mesaj_id, true);
+      },
+      // Yalnızca gönderenin kendi mesajı değişir: karşı taraf ancak 'gelen', kendi diğer cihazım ancak 'giden' mesajı düzenleyebilir.
+      // Bildirim çıkmaz, okunmamış sayılmaz.
+      duzenle: async (i) => {
+        // Grupta 'gelen' mesajlar farklı kişilerindir: yalnızca mesajı yazan üyenin düzenlemesi geçerlidir.
+        if (grupta && !kendi && (await g.bul(sohbetId, i.hedef_mesaj_id))?.gonderen !== gonderen) return;
+        await this.duzenlemeyiUygula(sohbetId, i.hedef_mesaj_id, kendi ? 'giden' : 'gelen', i.metin, i.zaman);
+      },
+      ifade: async (i) => {
+        const ifadeler = await g.ifade(sohbetId, i.hedef_mesaj_id, kendi ? 'ben' : grupta ? String(gonderen) : 'karsi', i.ifade);
+        if (!ifadeler) return;
+        this.b.yay({ t: 'mesaj_ifade', kisi_id: sohbetId, mesaj_id: i.hedef_mesaj_id, ifadeler });
+        // Karşı taraf benim mesajıma ifade bıraktıysa haber verilir (okunmamış sayılmaz).
+        const hedef = await g.bul(sohbetId, i.hedef_mesaj_id);
+        if (kendi || !i.ifade || hedef?.yon !== 'giden' || this.b.ondeki() === sohbetId || this.sessiz(sohbetId)) return;
+        const kisi = grupta ? await this.b.kisiyiTani(gonderen) : this.kisiler.get(sohbetId);
+        const ad = kisi ? `${kisi.ad} ${kisi.soyad}` : '';
+        this.b.bildirim({
+          sohbetId,
+          baslik: grupta ? (this.kisiler.grup(sohbetGrubu(sohbetId))?.ad ?? 'Grup') : ad || 'Yeni ifade',
+          metin: `${grupta && ad ? `${ad} mesajınıza` : 'Mesajınıza'} ${i.ifade} bıraktı: ${ozet(hedef)}`,
+          kilitliyken: 'Mesajınıza ifade bırakıldı',
+        });
+      },
+    };
+  }
+
+  /** Sohbetteki verilen mesajlardan `yon` yönünde olanların durumunu ilerletir. */
+  private async yondekileriIlerlet(sohbetId: number, mesajIdler: string[], yon: 'gelen' | 'giden', durum: 'teslim' | 'okundu') {
+    for (const id of mesajIdler) if ((await this.g.bul(sohbetId, id))?.yon === yon) await this.durumGuncelle(sohbetId, id, durum);
+  }
+
+  /** Silinen mesaj pencerelere bildirilir; listedeki özet sohbetin kalan son mesajına göre yeniden kurulur. */
+  private async silmeyiDuyur(sohbetId: number, mesajId: string, herkesten: boolean) {
+    this.b.yay({ t: 'mesaj_silindi', kisi_id: sohbetId, mesaj_id: mesajId, herkesten });
+    this.kisiler.ozetAyarla(sohbetId, (await this.g.liste(sohbetId)).filter((m) => m.yon !== 'bilgi').at(-1));
+    this.b.kisileriYay();
+  }
+
+  private async duzenlemeyiUygula(sohbetId: number, mesajId: string, yon: 'giden' | 'gelen', metin: string, zaman: string): Promise<boolean> {
+    const m = await this.g.duzenle(sohbetId, mesajId, yon, metin, zaman);
+    if (!m) return false;
+    this.b.yay({ t: 'mesaj_duzenle', kisi_id: sohbetId, mesaj_id: mesajId, metin, duzenlendi: zaman });
+    if (await this.g.sonMu(sohbetId, mesajId)) {
+      this.kisiler.ozetAyarla(sohbetId, m);
+      this.b.kisileriYay();
+    }
+    return true;
+  }
+
+  /** İçerikteki yanıt bilgisini geçmiş kaydındaki biçime çevirir. */
+  private yanitAlani(y: YanitBilgisi | undefined, grupta: boolean): Partial<DepoKayit> {
+    if (!y) return {};
+    const ben = y.gonderen_kullanici_id === this.kimlik.kullanici_id;
+    return { yanit: { mesaj_id: y.mesaj_id, ozet: y.ozet, kimden: ben ? 'ben' : 'karsi', ...(grupta && !ben && { kimden_id: y.gonderen_kullanici_id }) } };
+  }
+
+  private sohbeteEkle(sohbetId: number, son?: GecmisKayit) {
+    this.kisiler.sohbeteEkle(sohbetId, son);
+    this.b.kisileriYay();
+  }
+
+  /** Gelen metin ya da dosya: geçmişe yazılır, listeye eklenir, gerekirse bildirim çıkar. */
+  private async gelenKaydet(sohbetId: number, kendi: boolean, i: Icerik, alanlar: Partial<DepoKayit>, bildirimMetni: string) {
+    const grupta = grupMu(sohbetId);
+    const kayit: DepoKayit = {
+      mesaj_id: i.mesaj_id,
+      yon: kendi ? 'giden' : 'gelen',
+      zaman: i.zaman,
+      durum: 'gonderildi',
+      ...(grupta && !kendi && { gonderen: i.gonderen_kullanici_id }),
+      ...alanlar,
+    };
+    // Teslim bilgisi mesajı yazana gider (grup mesajında da kişisel kanaldan, grubu belirterek).
+    if (!kendi) this.hat.teslimEt(i.gonderen_kullanici_id, i.mesaj_id, this.teslimIcerigi, grupta ? sohbetGrubu(sohbetId) : undefined);
+    if (!(await this.g.kaydet(sohbetId, kayit))) return; // aynı mesaj ikinci kez geldi
+    const kisi = await this.b.kisiyiTani(grupta ? i.gonderen_kullanici_id : sohbetId);
+    this.sohbeteEkle(sohbetId, kayit);
+    this.b.yay({ t: 'mesaj', kisi_id: sohbetId, kayit });
+    if (kendi || this.b.ondeki() === sohbetId) return;
+    this.kisiler.okunmamisArtir(sohbetId);
+    this.b.kisileriYay();
+    if (this.sessiz(sohbetId)) return;
+    const ad = kisi ? `${kisi.ad} ${kisi.soyad}` : '';
+    // Bildirim parti bitince çıkar: aynı sohbetten art arda gelenler tek bildirimde birleşir.
+    this.partiBildirimleri.set(sohbetId, {
+      sohbetId,
+      baslik: grupta ? (this.kisiler.grup(sohbetGrubu(sohbetId))?.ad ?? 'Grup') : ad || 'Yeni mesaj',
+      metin: grupta && ad ? `${ad}: ${bildirimMetni}` : bildirimMetni,
+      sayi: (this.partiBildirimleri.get(sohbetId)?.sayi ?? 0) + 1,
+    });
+  }
+
+  private teslimIcerigi = (kisiId: number, ids: string[], grup?: number) =>
+    this.icerikOlustur(kisiId, { tur: 'teslim', mesaj_idler: ids, ...(grup !== undefined && { grup }) });
+
+  /** Bir üye gruba gönderdiğim mesajları aldı ya da okudu: üye üye kaydedilir, herkes tamamlayınca mesajın tiki ilerler. */
+  private async uyeDurumu(grupId: number, uyeId: number, mesajIdler: string[], durum: 'teslim' | 'okundu') {
+    const s = grupSohbeti(grupId);
+    for (const id of mesajIdler) {
+      const uyeler = await this.g.uyeDurum(s, id, uyeId, durum);
+      if (!uyeler) continue;
+      this.b.yay({ t: 'mesaj_uyeler', kisi_id: s, mesaj_id: id, uyeler });
+      const digerleri = await this.anahtarlar.grupDigerUyeleri(grupId, yutVeKaydet('grup anahtarları'));
+      if (digerleri.length === 0) continue;
+      if (digerleri.every((u) => uyeler[u] === 'okundu')) await this.durumGuncelle(s, id, 'okundu');
+      else if (digerleri.every((u) => uyeler[u])) await this.durumGuncelle(s, id, 'teslim');
+    }
+  }
+
+  /** Kişiyle sohbete bilgi satırı düşer (anahtar değişti, yeni cihaz); sohbeti olmayan kişi için yazılmaz. */
+  private async bilgi(kisiId: number, metin: string) {
+    if (!this.kisiler.has(kisiId)) return;
+    const kayit: GecmisKayit = { mesaj_id: randomUUID(), yon: 'bilgi', zaman: new Date().toISOString(), durum: 'gonderildi', metin };
+    await this.g.kaydet(kisiId, kayit);
+    this.b.yay({ t: 'mesaj', kisi_id: kisiId, kayit });
+  }
+
+  /* ---------- Geçmiş aktarımı ---------- */
+
+  /**
+   * Bu cihazdaki mesaj geçmişini başka bir cihazıma aktarır. Geçmiş tek pakette sıkıştırılıp tek kullanımlık anahtarla
+   * şifrelenir ve sunucuya dosya olarak yüklenir; anahtar yalnızca hedef cihaza uçtan uca şifreli mesajla gider.
+   * Sunucu paketi açamaz; paket diğer dosyalar gibi 30 gün sonra silinir. Aktarılan mesaj sayısını döndürür.
+   */
+  async gecmisAktar(cihazId: number): Promise<number> {
+    const ben = this.kimlik;
+    if (cihazId === ben.cihaz_id) throw new Error('Geçmiş zaten bu bilgisayarda');
+    const paket: GecmisPaketi = { surum: 1, sohbetler: [] };
+    for (const id of await this.g.sohbetIdleri()) {
+      const kayitlar = await this.g.aktarilacak(id);
+      if (kayitlar.length > 0) paket.sohbetler.push({ id, kayitlar });
+    }
+    const sayi = paket.sohbetler.reduce((t, s) => t + s.kayitlar.length, 0);
+    if (sayi === 0) return 0;
+    const { anahtar, sifreli } = paketSifrele(gzipSync(Buffer.from(JSON.stringify(paket))));
+    if (sifreli.length > DOSYA_UST_SINIR) throw new Error('Geçmiş tek seferde aktarılamayacak kadar büyük');
+    const { dosya_id } = await this.ag.ikiliGonder<{ dosya_id: string }>('/api/dosya', 'POST', sifreli, 'application/octet-stream');
+    // Yeni onaylanan cihazın anahtarı henüz bilinmiyor olabilir.
+    const cihazlar = await this.anahtarlar.getir(ben.kullanici_id);
+    if (!cihazlar.some((c) => c.cihaz_id === cihazId)) throw new Error('Bu bilgisayar hesabınızda onaylı değil');
+    await this.hat.gonder(ben.kullanici_id, this.icerikOlustur(ben.kullanici_id, { tur: 'gecmis', hedef_cihaz_id: cihazId, dosya: { dosya_id, anahtar } }));
+    return sayi;
+  }
+
+  /** Diğer cihazımın gönderdiği geçmiş paketini indirir, açar ve bu cihazdaki geçmişle birleştirir (olan mesaj yeniden yazılmaz). */
+  private async gecmisIceAl(dosya: { dosya_id: string; anahtar: string }) {
+    const sifreli = await this.ag.ikiliAl(`/api/dosya/${dosya.dosya_id}`);
+    if (!sifreli) throw new Error('Geçmiş paketi sunucuda yok');
+    const acik = gunzipSync(paketCoz(sifreli, dosya.anahtar), { maxOutputLength: 1024 * 1024 * 1024 });
+    const paket = GecmisPaketSema.parse(JSON.parse(acik.toString('utf8'))) as unknown as GecmisPaketi;
+    let sayi = 0;
+    for (const s of paket.sohbetler) for (const k of s.kayitlar) if (await this.g.kaydet(s.id, k)) sayi++;
+    if (sayi === 0) return;
+    await this.b.listeyiYenile();
+    this.b.bildirim({ sohbetId: SOHBETSIZ, baslik: 'Mesaj geçmişiniz aktarıldı', metin: `Diğer bilgisayarınızdan ${sayi} mesaj bu bilgisayara alındı.` });
+  }
+
+  /* ---------- Gönderme ---------- */
+
+  /** İçeriğin sohbet alanları: kişisel sohbette karşı kişi; grupta grup kimliği (sohbet alanı gönderenin kendisidir). */
+  private sohbetAlanlari(sohbetId: number) {
+    const ben = this.kimlik.kullanici_id;
+    return grupMu(sohbetId)
+      ? { gonderen_kullanici_id: ben, sohbet_kullanici_id: ben, grup_id: sohbetGrubu(sohbetId) }
+      : { gonderen_kullanici_id: ben, sohbet_kullanici_id: sohbetId };
+  }
+
+  private icerikOlustur(sohbetId: number, tur: IcerikTuru): Icerik {
+    return { ...tur, mesaj_id: randomUUID(), ...this.sohbetAlanlari(sohbetId), zaman: new Date().toISOString() } as Icerik;
+  }
+
+  /** Geçmişteki giden kayıttan yeniden gönderilecek içeriği kurar (dosya anahtarı da geçmişte durur). */
+  private kayittanIcerik(sohbetId: number, kayit: DepoKayit): Icerik | null {
+    const ortak = { mesaj_id: kayit.mesaj_id, ...this.sohbetAlanlari(sohbetId), zaman: kayit.zaman };
+    if (kayit.metin !== undefined) {
+      const y = kayit.yanit;
+      const yanit = y && {
+        mesaj_id: y.mesaj_id,
+        ozet: y.ozet,
+        gonderen_kullanici_id: y.kimden === 'ben' ? ortak.gonderen_kullanici_id : (y.kimden_id ?? sohbetId),
+      };
+      return { ...ortak, tur: 'metin', metin: kayit.metin, ...(yanit && { yanit }), ...(kayit.iletildi && { iletildi: true }) };
+    }
+    if (kayit.dosya && kayit.dosya_gizli)
+      return { ...ortak, tur: 'dosya', dosya: { ...kayit.dosya, ...kayit.dosya_gizli }, ...(kayit.iletildi && { iletildi: true }) };
+    return null;
+  }
+
+  /**
+   * Mesaj önce şifreli geçmişe "gönderiliyor" olarak yazılır, sonra gönderilir. Program bu arada
+   * kapanırsa bir sonraki açılışta yeniden gönderilir; alıcı aynı mesaj_id'yi ikinci kez kaydetmez.
+   */
+  private async kaydetVeGonder(sohbetId: number, icerik: Icerik, kayit: DepoKayit) {
+    await this.g.kaydet(sohbetId, kayit);
+    if (!grupMu(sohbetId)) await this.b.kisiyiTani(sohbetId);
+    this.sohbeteEkle(sohbetId, kayit);
+    this.b.yay({ t: 'mesaj', kisi_id: sohbetId, kayit });
+    await this.hat.gonder(sohbetId, icerik);
+  }
+
+  /** Sunucudaki tek kullanımlık ön anahtarlar azaldıysa yenilerini yükler. */
+  private async onanahtarTamamla() {
+    const { sayi } = await this.ag.istek<{ sayi: number }>('/api/onanahtar/sayi');
+    if (sayi >= 25) return;
+    const onanahtarlar = await this.b.sirala(() => this.acik.signal.onanahtarEkle(100));
+    await this.ag.istek('/api/onanahtar', 'POST', { onanahtarlar });
+  }
+
+  private async durumGuncelle(sohbetId: number, mesajId: string, durum: GecmisKayit['durum']) {
+    if (await this.g.durum(sohbetId, mesajId, durum)) this.b.yay({ t: 'mesaj_durum', kisi_id: sohbetId, mesaj_id: mesajId, durum });
+  }
+
+  private kendisiDegil(sohbetId: number) {
+    if (sohbetId === this.b.kimlik.kullanici_id) throw new Error('Kendinize mesaj gönderemezsiniz');
+  }
+
+  async mesajGonder(sohbetId: number, metin: string, yanitId?: string) {
+    this.kendisiDegil(sohbetId);
+    metin = mesajMetni(metin);
+    if (!metin) return;
+    // Yanıtlanan mesaj bu sohbette olmalı; bulunamazsa mesaj alıntısız gider.
+    const hedef = yanitId ? await this.g.bul(sohbetId, yanitId) : undefined;
+    // Yanıtlanan mesajı yazan: ben, kişisel sohbette karşı kişi, grupta mesajı yazan üye.
+    const yazan = hedef?.yon === 'giden' ? this.kimlik.kullanici_id : grupMu(sohbetId) ? hedef?.gonderen : sohbetId;
+    const yanit: YanitBilgisi | undefined =
+      hedef && hedef.yon !== 'bilgi' && !hedef.silindi && yazan ? { mesaj_id: hedef.mesaj_id, ozet: ozet(hedef), gonderen_kullanici_id: yazan } : undefined;
+    const i = this.icerikOlustur(sohbetId, { tur: 'metin', metin, ...(yanit && { yanit }) });
+    await this.kaydetVeGonder(sohbetId, i, { mesaj_id: i.mesaj_id, yon: 'giden', zaman: i.zaman, durum: 'gonderiliyor', metin, ...this.yanitAlani(yanit, grupMu(sohbetId)) });
+  }
+
+  /** Mesaja ifade bırakır (boş ifade kaldırır); karşı tarafa ve kendi diğer cihazlarıma gider. */
+  async ifadeBirak(sohbetId: number, mesajId: string, ifade: string) {
+    this.kendisiDegil(sohbetId);
+    const ifadeler = await this.g.ifade(sohbetId, mesajId, 'ben', ifade);
+    if (!ifadeler) return;
+    this.b.yay({ t: 'mesaj_ifade', kisi_id: sohbetId, mesaj_id: mesajId, ifadeler });
+    void this.hat.gonder(sohbetId, this.icerikOlustur(sohbetId, { tur: 'ifade', hedef_mesaj_id: mesajId, ifade }));
+  }
+
+  /** Kendi metin mesajımı düzenler; karşı tarafa ve kendi diğer cihazlarıma gider. */
+  async mesajDuzenle(sohbetId: number, mesajId: string, metin: string) {
+    this.kendisiDegil(sohbetId);
+    metin = mesajMetni(metin);
+    if (!metin) throw new Error('Mesaj boş olamaz');
+    const m = await this.g.bul(sohbetId, mesajId);
+    if (!m || m.yon !== 'giden' || m.metin === undefined) throw new Error('Bu mesaj düzenlenemez');
+    if (Date.now() - Date.parse(m.zaman) > DUZENLEME_SURESI_MS) throw new Error('Mesajlar gönderildikten sonra 15 dakika içinde düzenlenebilir');
+    const i = this.icerikOlustur(sohbetId, { tur: 'duzenle', hedef_mesaj_id: mesajId, metin });
+    if (await this.duzenlemeyiUygula(sohbetId, mesajId, 'giden', metin, i.zaman)) void this.hat.gonder(sohbetId, i);
+  }
+
+  /** Mesajı yalnızca bu bilgisayardan siler; henüz gönderilmemiş kendi mesajımsa gönderilmez de. */
+  async mesajSil(sohbetId: number, mesajId: string) {
+    this.hat.iptal(mesajId);
+    if (await this.g.mesajSil(sohbetId, mesajId)) await this.silmeyiDuyur(sohbetId, mesajId, false);
+  }
+
+  /**
+   * Kendi mesajımı herkesten siler: silme alıcılara ve kendi diğer bilgisayarlarıma gider, dosyanın sunucudaki şifreli
+   * kopyası hemen silinir. Alıcının okuduğu metin ya da kaydettiği dosya geri alınamaz.
+   */
+  async herkestenSil(sohbetId: number, mesajId: string) {
+    this.kendisiDegil(sohbetId);
+    const m = await this.g.bul(sohbetId, mesajId);
+    if (!m || m.yon !== 'giden' || m.silindi) throw new Error('Bu mesaj herkesten silinemez');
+    if (Date.now() - Date.parse(m.zaman) > SILME_SURESI_MS) throw new Error('Mesajlar gönderildikten sonra 24 saat içinde herkesten silinebilir');
+    // Silme bağlantı yokken beklemeye alınmaz: program o arada kapanırsa alıcılardaki mesaj kalırdı.
+    if (this.kapali || !this.b.ag.bagli) throw new Error('Herkesten silmek için sunucuya bağlı olmalısınız');
+    // Dosya 30 gün dolup zaten silinmişse sorun yok.
+    if (m.dosya)
+      await this.ag.istek(`/api/dosya/${m.dosya.dosya_id}`, 'DELETE').catch((e) => {
+        if (!(e instanceof AgHatasi && e.kod === 404)) throw e;
+      });
+    this.hat.iptal(mesajId);
+    const i = this.icerikOlustur(sohbetId, { tur: 'sil', hedef_mesaj_id: mesajId });
+    if (await this.g.herkestenSil(sohbetId, mesajId, 'giden')) await this.silmeyiDuyur(sohbetId, mesajId, true);
+    await this.hat.gonder(sohbetId, i);
+  }
+
+  /**
+   * Mesajı başka sohbetlere iletir; alıcıda "İletildi" yazar. Dosya yeniden yüklenmez: sunucudaki şifreli kopyası her
+   * sohbet için çoğaltılır (asıl silinse de iletilen kalır), anahtarı yine uçtan uca şifreli mesajla gider.
+   */
+  async mesajIlet(sohbetId: number, mesajId: string, hedefler: number[]) {
+    const m = await this.g.bul(sohbetId, mesajId);
+    const gizli = m?.dosya_gizli;
+    if (!m || m.yon === 'bilgi' || m.silindi || (m.metin === undefined && !(m.dosya && gizli))) throw new Error('Bu mesaj iletilemez');
+    const liste = [...new Set(hedefler)];
+    if (liste.length === 0 || liste.length > ILETME_UST) throw new Error(`Bir mesaj en çok ${ILETME_UST} sohbete iletilebilir`);
+    for (const h of liste) this.kendisiDegil(h);
+    if (m.dosya && (this.kapali || !this.b.ag.bagli)) throw new Error('Dosya iletmek için sunucuya bağlı olmalısınız');
+    for (const h of liste) {
+      if (m.dosya && gizli) {
+        const { dosya_id } = await this.ag.istek<{ dosya_id: string }>(`/api/dosya/${m.dosya.dosya_id}/kopya`, 'POST').catch((e) => {
+          throw e instanceof AgHatasi && e.kod === 404 ? new Error('Dosya sunucuda artık yok (30 gün dolmuş ya da gönderen silmiş); iletilemez') : e;
+        });
+        const dosya: DosyaBilgisi = { ...m.dosya, dosya_id, ...gizli };
+        const i = this.icerikOlustur(h, { tur: 'dosya', dosya, iletildi: true });
+        await this.kaydetVeGonder(h, i, { mesaj_id: i.mesaj_id, yon: 'giden', zaman: i.zaman, durum: 'gonderiliyor', iletildi: true, ...dosyaAlanlari(dosya) });
+      } else {
+        const i = this.icerikOlustur(h, { tur: 'metin', metin: m.metin!, iletildi: true });
+        await this.kaydetVeGonder(h, i, { mesaj_id: i.mesaj_id, yon: 'giden', zaman: i.zaman, durum: 'gonderiliyor', metin: m.metin!, iletildi: true });
+      }
+    }
+  }
+
+  async yenidenGonder(sohbetId: number, mesajId: string) {
+    const kayit = await this.g.bul(sohbetId, mesajId);
+    const icerik = kayit && kayit.yon === 'giden' && kayit.durum === 'hata' ? this.kayittanIcerik(sohbetId, kayit) : null;
+    if (!icerik) return;
+    await this.durumGuncelle(sohbetId, mesajId, 'gonderiliyor');
+    await this.hat.gonder(sohbetId, icerik);
+  }
+
+  async dosyaGonder(sohbetId: number, yol: string) {
+    this.kendisiDegil(sohbetId);
+    const boyut = (await stat(yol)).size;
+    if (boyut > DOSYA_UST_SINIR) throw new Error(`Dosya ${DOSYA_UST_SINIR / MB} MB sınırını aşıyor`);
+    if (this.kapali || !this.b.ag.bagli) throw new Error('Dosya göndermek için sunucuya bağlı olmalısınız');
+    await geciciDosyayla(async (gecici) => {
+      const s = await dosyaSifrele(yol, gecici);
+      const dosya_id = await this.ag.yukle(gecici);
+      const dosya = { dosya_id, ad: basename(yol), boyut: s.boyut, anahtar: s.anahtar, sha256: s.sha256 };
+      const i = this.icerikOlustur(sohbetId, { tur: 'dosya', dosya });
+      await this.kaydetVeGonder(sohbetId, i, { mesaj_id: i.mesaj_id, yon: 'giden', zaman: i.zaman, durum: 'gonderiliyor', ...dosyaAlanlari(dosya) });
+    });
+  }
+
+  /** Kaydet penceresinde önerilecek dosya adı; mesaj dosya değilse hata. */
+  async dosyaAdi(sohbetId: number, mesajId: string): Promise<string> {
+    const kayit = await this.g.bul(sohbetId, mesajId);
+    if (!kayit?.dosya) throw new Error('Dosya bulunamadı');
+    return guvenliDosyaAdi(kayit.dosya.ad);
+  }
+
+  async dosyaKaydet(sohbetId: number, mesajId: string, hedef: string) {
+    const kayit = await this.g.bul(sohbetId, mesajId);
+    const a = kayit?.dosya && kayit.dosya_gizli;
+    if (!kayit?.dosya || !a) throw new Error('Dosya anahtarı bulunamadı');
+    const dosyaId = kayit.dosya.dosya_id;
+    await geciciDosyayla(async (gecici) => {
+      // İndirme hedefe dokunmaz: başarısız olursa kullanıcının üzerine yazmayı seçtiği dosya yerinde kalır.
+      await this.ag.indir(dosyaId, gecici);
+      try {
+        await dosyaCoz(gecici, hedef, a.anahtar, a.sha256);
+      } catch (e) {
+        await rm(hedef, { force: true });
+        throw e instanceof ZarfHatasi ? new Error('Dosya doğrulanamadı; bozulmuş olabilir') : e;
+      }
+    });
+  }
+
+  async okundu(sohbetId: number) {
+    this.kisiler.okundu(sohbetId);
+    this.b.kisileriYay();
+    const ids = await this.g.okunmamislar(sohbetId);
+    if (ids.length === 0) return;
+    // Grupta okundu bilgisi her mesajı yazana ayrı gider.
+    const yazanlar = new Map<number, string[]>();
+    if (grupMu(sohbetId))
+      for (const id of ids) {
+        const yazan = (await this.g.bul(sohbetId, id))?.gonderen;
+        if (yazan) yazanlar.set(yazan, [...(yazanlar.get(yazan) ?? []), id]);
+      }
+    for (const id of ids) await this.g.durum(sohbetId, id, 'okundu');
+    // Bir bildirim en çok TOPLU_UST kimlik taşır; fazlası atılmaz, ayrı bildirimlerle gider.
+    const parcalar = (l: string[]) => Array.from({ length: Math.ceil(l.length / TOPLU_UST) }, (_, i) => l.slice(i * TOPLU_UST, (i + 1) * TOPLU_UST));
+    for (const [yazan, l] of yazanlar)
+      for (const p of parcalar(l)) void this.hat.gonder(yazan, this.icerikOlustur(yazan, { tur: 'okundu', mesaj_idler: p, grup: sohbetGrubu(sohbetId) }));
+    if (grupMu(sohbetId)) return;
+    for (const p of parcalar(ids)) void this.hat.gonder(sohbetId, this.icerikOlustur(sohbetId, { tur: 'okundu', mesaj_idler: p }));
+  }
+
+  /** Sohbeti bu bilgisayardan siler; gönderilmeyi bekleyen mesajları da iptal edilir. */
+  async sohbetSil(sohbetId: number) {
+    this.hat.sohbetIptal(sohbetId);
+    await this.g.sil(sohbetId);
+    this.kisiler.sohbetSil(sohbetId);
+    this.b.kisileriYay();
+  }
+
+  gecmis(sohbetId: number) {
+    return this.g.liste(sohbetId);
+  }
+
+  async guvenlikNumarasi(kisiId: number) {
+    const kimlik = this.kimlik;
+    const ben = await this.anahtarlar.getir(kimlik.kullanici_id);
+    const o = await this.anahtarlar.getir(kisiId);
+    return guvenlikNumarasi(
+      { id: kimlik.kullanici_id, ed: ben.map((c) => c.kimlik_pub) },
+      { id: kisiId, ed: o.map((c) => c.kimlik_pub) },
+    );
+  }
+}
+
+const MB = 1024 * 1024;
+const MESAJ_UST = 10_000;
+
+/** Gönderilecek metni kırpar; sınırı aşarsa hata. Boş metne ne yapılacağı çağırana kalır. */
+function mesajMetni(metin: string): string {
+  metin = metin.trim();
+  if (metin.length > MESAJ_UST) throw new Error('Mesaj çok uzun');
+  return metin;
+}
+
+/** Şifreli dosya için geçici yol verir; iş bitince (hata olsa da) dosyayı siler. */
+async function geciciDosyayla<T>(f: (yol: string) => Promise<T>): Promise<T> {
+  const gecici = join(tmpdir(), `sydv-${randomUUID()}.enc`);
+  try {
+    return await f(gecici);
+  } finally {
+    await rm(gecici, { force: true });
+  }
+}
+
+/**
+ * Karşı taraftan gelen dosya adını Windows'ta güvenle önerilebilir hale getirir: klasör kısmı
+ * (..\, C:\) atılır, geçersiz karakterler kaldırılır, sondaki nokta/boşluk silinir.
+ */
+export function guvenliDosyaAdi(ad: string): string {
+  const temiz = win32
+    .basename(ad.replaceAll('/', '\\'))
+    .replace(/[<>:"|?*\x00-\x1f]/g, '_')
+    .replace(/[. ]+$/, '')
+    .slice(0, 200);
+  return !temiz || /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(temiz) ? `dosya_${temiz}` : temiz;
+}
+
+/** Alıntıda ve bildirimde gösterilen kısa mesaj özeti. */
+function ozet(m: GecmisKayit): string {
+  return (m.dosya ? `📎 ${m.dosya.ad}` : (m.metin ?? '')).slice(0, YANIT_OZET_UST);
+}
+
+/** Dosyanın anahtarı ve özeti yalnızca ana süreçteki şifreli geçmişte durur, pencereye gitmez. */
+function dosyaAlanlari(d: DosyaBilgisi): Pick<DepoKayit, 'dosya' | 'dosya_gizli'> {
+  return { dosya: { dosya_id: d.dosya_id, ad: d.ad, boyut: d.boyut }, dosya_gizli: { anahtar: d.anahtar, sha256: d.sha256 } };
+}

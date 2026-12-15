@@ -1,0 +1,5 @@
+# Depoda ve çalışma kopyasında LF; sunucuda çalışan betikler CRLF ile bozulur.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.ico binary
+*.png binary

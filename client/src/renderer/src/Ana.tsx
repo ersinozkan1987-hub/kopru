@@ -1,0 +1,413 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { DURUM_ADI, DURUMLAR, KOSUL_SURUM, type Durum } from '@sydv/shared';
+import type { CihazIstegi, Duyuru, YonetimOzeti } from '@sydv/shared';
+import type { Ben, KisiListesi as Liste } from '../../ortak';
+import { vadesiGelenler, type Hatirlatici } from '../../hatirlatma';
+import { api, hataMetni } from './api';
+import { Ikon } from './Ikon';
+import { Avatar, KaldirOnayi, KapatOnayi, MetinKabul, Onay, tamAd, sydv } from './ortak';
+import { PinPenceresi } from './Pin';
+import { Ayarlar } from './Ayarlar';
+import { Yonetim } from './Yonetim';
+import { Yonetici } from './Yonetici';
+import { KisiListesi } from './KisiListesi';
+import { Arama } from './Arama';
+import { Duyurular } from './Duyurular';
+import { DUYURU_GECIKME_UST, okunmamisDuyurular, okunmamisUygula, tekUcus } from './duyuruYenileme';
+import { Hatirlaticilar } from './Hatirlaticilar';
+import { Yoneticiler } from './Yoneticiler';
+
+/** Listedeki eylemleri çalıştırır; hata olursa ana pencerenin üstünde gösterilir. */
+export type Islem = (f: () => Promise<unknown>) => () => void;
+
+export function Ana() {
+  const [ben, setBen] = useState<Ben | null>(null);
+  const [liste, setListe] = useState<Liste>({ kisiler: [], gruplar: [], eskiGruplar: [], sohbetler: [], okunmamis: {}, ozetler: {}, tumu: [], sessiz: [] });
+  const [bagli, setBagli] = useState(true);
+  const [q, setQ] = useState('');
+  const [hata, setHata] = useState('');
+  const [ayarlar, setAyarlar] = useState(false);
+  const [onay, setOnay] = useState<'kaldir' | 'kapat' | null>(null);
+  const [istekler, setIstekler] = useState<CihazIstegi[]>([]);
+  // Müdürde: vakıf yönetimi özeti (bekleyen başvuru sayısı ana ekranda da görünür).
+  const [ozet, setOzet] = useState<YonetimOzeti | null>(null);
+  const [yonetim, setYonetim] = useState(false);
+  const mudur = !!ben?.mudur;
+  const ozetYenile = useCallback(() => api.yonetim().then(setOzet), []);
+  useEffect(() => {
+    if (!mudur) return (setOzet(null), setYonetim(false));
+    void ozetYenile().catch(() => {});
+    return api.olay((o) => o.t === 'yonetim' && void ozetYenile().catch(() => {}));
+  }, [mudur, ozetYenile]);
+  // Köprü yöneticisinde: müdürü olmayan vakıflarda karar bekleyen başvuru sayısı.
+  const [yoneticiBekleyen, setYoneticiBekleyen] = useState(0);
+  const [yoneticiPaneli, setYoneticiPaneli] = useState(false);
+  const yonetici = !!ben?.yetki?.uyelik;
+  const [yoneticilerPaneli, setYoneticilerPaneli] = useState(false);
+  const bekleyenYenile = useCallback(
+    () =>
+      void api
+        .yoneticiVakiflar('')
+        .then((l) => setYoneticiBekleyen(l.bekleyen))
+        .catch(() => {}),
+    [],
+  );
+  useEffect(() => {
+    if (!yonetici) return (setYoneticiBekleyen(0), setYoneticiPaneli(false));
+    bekleyenYenile();
+    return api.olay((o) => (o.t === 'yonetim' || (o.t === 'baglanti' && o.bagli)) && bekleyenYenile());
+  }, [yonetici, bekleyenYenile]);
+  // Sunucu yalnızca yeni başvuruyu duyurur; geri çekilen ya da süresi dolan başvuru sayıdan sessizce düşer. Bu yüzden
+  // sayılar pencere öne gelince ve yönetim ya da ayarlar paneli açılıp kapanınca da tazelenir: şerit eski sayıyı göstermesin.
+  useEffect(() => {
+    const tazele = () => {
+      if (yonetici) bekleyenYenile();
+      if (mudur) void ozetYenile().catch(() => {});
+    };
+    tazele();
+    window.addEventListener('focus', tazele);
+    return () => window.removeEventListener('focus', tazele);
+  }, [yonetici, mudur, bekleyenYenile, ozetYenile, yoneticiPaneli, yonetim, ayarlar]);
+  // Duyurular: liste pencere kurulunca, yeniden bağlanınca ve duyuru paneli açıkken alınır. Panel kapalıyken gelen olay
+  // yalnızca okunmamışları değiştirir (olay bunu taşır), liste istenmez: herkese giden bir duyuruda bütün programlar aynı
+  // anda sunucuya yüklenmesin. Okunmamışlar ana ekranda zilde ve şeritte gösterilir.
+  const [duyurular, setDuyurular] = useState<Duyuru[]>([]);
+  const [okunmamisDuyuru, setOkunmamisDuyuru] = useState(() => okunmamisDuyurular([]));
+  const [duyuruPaneli, setDuyuruPaneli] = useState(false);
+  const duyuruPaneliAcik = useRef(false);
+  useEffect(() => {
+    duyuruPaneliAcik.current = duyuruPaneli;
+  }, [duyuruPaneli]);
+  const [duyuruYenile] = useState(() =>
+    tekUcus(async () => {
+      const l = await api.duyurular();
+      setDuyurular(l);
+      setOkunmamisDuyuru(okunmamisDuyurular(l));
+    }),
+  );
+  useEffect(() => {
+    let bekleyen: ReturnType<typeof setTimeout> | undefined;
+    const yenile = () => void duyuruYenile().catch(() => {});
+    yenile();
+    const birak = api.olay((o) => {
+      if (o.t === 'duyuru') {
+        setOkunmamisDuyuru((s) => okunmamisUygula(s, o));
+        // Panel kapalıyken liste istenmez; ama yoldaki bir yanıt bu değişiklikten eski olabilir, o zaman yinelenir.
+        if (duyuruPaneliAcik.current) yenile();
+        else duyuruYenile.suruyorsaYine();
+      } else if (o.t === 'baglanti' && o.bagli) {
+        // Kopukken olaylar kaçmış olabilir: liste baştan alınır. Sunucu yeniden başladığında bütün programlar aynı anda
+        // istemesin diye rastgele bir süre beklenir; panel açıksa kişi listeye bakıyordur, beklenmez.
+        if (duyuruPaneliAcik.current) yenile();
+        else bekleyen ??= setTimeout(() => ((bekleyen = undefined), yenile()), Math.random() * DUYURU_GECIKME_UST);
+      }
+    });
+    return () => (birak(), clearTimeout(bekleyen));
+  }, [duyuruYenile]);
+  const yeniDuyuru = okunmamisDuyuru.size;
+  // Hatırlatıcılar: ana süreç her değişiklikte ve birinin zamanı gelince haber verir; sayı o anda yeniden hesaplanır.
+  const [hatirlaticilar, setHatirlaticilar] = useState<Hatirlatici[]>([]);
+  const [hatirlaticiPaneli, setHatirlaticiPaneli] = useState(false);
+  useEffect(() => {
+    const yenile = () => void api.hatirlaticilar().then(setHatirlaticilar, () => {});
+    yenile();
+    return api.olay((o) => o.t === 'hatirlaticilar' && yenile());
+  }, []);
+  const zamaniGelen = vadesiGelenler(hatirlaticilar, Date.now()).length;
+  const onayKapat = useCallback(() => setOnay(null), []);
+  const aramaRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    void api.ben().then(setBen);
+    void api.kisiler().then(setListe);
+    // Kilit açılınca pencere yeniden kurulur; bağlantı o sırada zaten açık ya da kopuk olabilir.
+    void api.bagli().then(setBagli);
+    void api
+      .cihazIstekleri()
+      .then(setIstekler)
+      .catch(() => {});
+    return api.olay((o) => {
+      if (o.t === 'ben') setBen(o.ben);
+      if (o.t === 'kisiler') setListe(o);
+      if (o.t === 'baglanti') setBagli(o.bagli);
+      if (o.t === 'kapat_sor') (setAyarlar(false), setOnay('kapat'));
+      if (o.t === 'cihaz_istekleri') setIstekler(o.liste);
+    });
+  }, []);
+
+  const okunmamisToplam = Object.values(liste.okunmamis).reduce((t, n) => t + n, 0);
+
+  const islem: Islem = (f) => () => {
+    setHata('');
+    f().catch((e) => setHata(hataMetni(e)));
+  };
+
+  return (
+    <div className="ana">
+      <div className="ust">{ben && <Profil ben={ben} ayarlariAc={() => setAyarlar(true)} />}</div>
+      <YeniSurumSeridi />
+
+      <div className="arama">
+        <label className="arama-alani">
+          <Ikon ad="ara" />
+          <span className="gizli-etiket">Kişi ya da vakıf ara</span>
+          <input
+            ref={aramaRef}
+            placeholder="Kişi ya da vakıf ara"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => e.key === 'Escape' && setQ('')}
+          />
+          {q && (
+            <button className="ikon-dugme kucuk dolgu" aria-label="Aramayı temizle" onClick={() => (setQ(''), aramaRef.current?.focus())}>
+              <Ikon ad="kapat" boyut={14} />
+            </button>
+          )}
+        </label>
+        <button className="ikon-dugme dolgu duyuru-dugme" aria-label="Duyurular" title="Duyurular" onClick={() => setDuyuruPaneli(true)}>
+          <Ikon ad="duyuru" boyut={20} />
+          {yeniDuyuru > 0 && <span className="rozet">{yeniDuyuru}</span>}
+        </button>
+        <button className="ikon-dugme dolgu duyuru-dugme" aria-label="Hatırlatıcılar" title="Hatırlatıcılar" onClick={() => setHatirlaticiPaneli(true)}>
+          <Ikon ad="zil" boyut={20} />
+          {zamaniGelen > 0 && <span className="rozet">{zamaniGelen}</span>}
+        </button>
+      </div>
+
+      {q && okunmamisToplam > 0 && (
+        <button className="okunmamis-serit" onClick={() => setQ('')}>
+          <Ikon ad="mesaj" boyut={16} />
+          {okunmamisToplam} okunmamış mesaj
+          <span className="sag">Göster</span>
+        </button>
+      )}
+      {yeniDuyuru > 0 && (
+        <button className="okunmamis-serit" onClick={() => setDuyuruPaneli(true)}>
+          <Ikon ad="duyuru" boyut={16} />
+          {yeniDuyuru} yeni duyuru
+          <span className="sag">Oku</span>
+        </button>
+      )}
+      {zamaniGelen > 0 && (
+        <button className="okunmamis-serit" onClick={() => setHatirlaticiPaneli(true)}>
+          <Ikon ad="zil" boyut={16} />
+          {zamaniGelen === 1 ? '1 hatırlatıcının zamanı geldi' : `${zamaniGelen} hatırlatıcının zamanı geldi`}
+          <span className="sag">Aç</span>
+        </button>
+      )}
+      {ozet && ozet.basvurular.length > 0 && (
+        <button className="okunmamis-serit" onClick={() => setYonetim(true)}>
+          <Ikon ad="kisiler" boyut={16} />
+          {ozet.basvurular.length} üyelik başvurusu onayınızı bekliyor
+          <span className="sag">Göster</span>
+        </button>
+      )}
+      {yoneticiBekleyen > 0 && (
+        <button className="okunmamis-serit" onClick={() => setYoneticiPaneli(true)}>
+          <Ikon ad="kalkan" boyut={16} />
+          {yoneticiBekleyen} başvuru Köprü yönetimini bekliyor
+          <span className="sag">Göster</span>
+        </button>
+      )}
+      {hata && (
+        <div className="serit hata" role="alert" style={{ marginTop: 8 }}>
+          <Ikon ad="uyari" boyut={15} />
+          {hata}
+        </div>
+      )}
+
+      <div className="liste">
+        {q.trim().length >= 2 ? (
+          <Arama q={q} islem={islem} benId={ben?.id ?? 0} ozetler={liste.ozetler} sohbetler={liste.sohbetler} />
+        ) : (
+          <KisiListesi liste={liste} islem={islem} benId={ben?.id ?? 0} />
+        )}
+      </div>
+
+      <div className="alt-bilgi">
+        <span className={`nokta ${bagli ? 'bagli' : 'kopuk'}`} />
+        {bagli ? 'Uçtan uca şifreli · Sunucuya bağlı' : 'Sunucuya bağlanılıyor…'}
+      </div>
+
+      {ayarlar && ben && (
+        <Ayarlar
+          ben={ben}
+          kapat={() => setAyarlar(false)}
+          sor={(n) => (setAyarlar(false), setOnay(n))}
+          basvuruSayisi={ozet?.basvurular.length ?? 0}
+          yonetimiAc={() => (setAyarlar(false), setYonetim(true))}
+          yoneticiBekleyen={yoneticiBekleyen}
+          yoneticiyiAc={() => (setAyarlar(false), setYoneticiPaneli(true))}
+          yoneticileriAc={() => (setAyarlar(false), setYoneticilerPaneli(true))}
+        />
+      )}
+      {yoneticiPaneli && (
+        <Yonetici kapat={() => setYoneticiPaneli(false)} degisti={() => (bekleyenYenile(), mudur && void ozetYenile().catch(() => {}))} />
+      )}
+      {yoneticilerPaneli && ben?.yetki?.kurucu && <Yoneticiler kapat={() => setYoneticilerPaneli(false)} />}
+      {yonetim && ozet && <Yonetim ozet={ozet} yenile={ozetYenile} kapat={() => setYonetim(false)} />}
+      {duyuruPaneli && ben && <Duyurular ben={ben} liste={duyurular} yenile={duyuruYenile} kapat={() => setDuyuruPaneli(false)} />}
+      {hatirlaticiPaneli && <Hatirlaticilar liste={hatirlaticilar} kapat={() => setHatirlaticiPaneli(false)} />}
+      {onay === 'kaldir' && <KaldirOnayi kapat={onayKapat} />}
+      {ben?.kosul !== undefined && ben.kosul < KOSUL_SURUM && <MetinKabul />}
+      {istekler[0] && <CihazIstegiOnayi key={istekler[0].id} istek={istekler[0]} kapat={() => setIstekler((l) => l.filter((x) => x.id !== istekler[0]!.id))} />}
+      {onay === 'kapat' && <KapatOnayi kapat={onayKapat} />}
+    </div>
+  );
+}
+
+/* ---------- Profil ve durum ---------- */
+
+function Profil({ ben, ayarlariAc }: { ben: Ben; ayarlariAc: () => void }) {
+  const [mesaj, setMesaj] = useState(ben.durum_mesaji);
+  useEffect(() => setMesaj(ben.durum_mesaji), [ben.durum_mesaji]);
+
+  return (
+    <>
+      <div className="profil">
+        <Avatar kisi={ben} durum={ben.durum} boyut={48} vurgu />
+        <div className="profil-bilgi">
+          <div className="profil-ad">{tamAd(ben)}</div>
+          <div className="alt-yazi" title={ben.unvan}>
+            {ben.unvan}
+          </div>
+          <div className="alt-yazi">{`${sydv(ben.vakif.ad)} · ${ben.vakif.il}`}</div>
+        </div>
+        <div className="profil-dugmeler">
+          <button className="ikon-dugme dolgu" aria-label="Köprü’yü kilitle" title="Kilitle (PIN ile açılır)" onClick={() => void api.kilitle()}>
+            <Ikon ad="kilit" boyut={20} />
+          </button>
+          <button className="ikon-dugme dolgu" aria-label="Ayarlar" title="Ayarlar" onClick={ayarlariAc}>
+            <Ikon ad="ayarlar" boyut={20} />
+          </button>
+        </div>
+      </div>
+      <div className="durum-satiri">
+        <label className={`durum-secici ${ben.durum}`}>
+          <span className="gizli-etiket">Durum</span>
+          <span className="nokta" />
+          <select value={ben.durum} onChange={(e) => void api.durumAyarla(e.target.value as Durum, mesaj)}>
+            {DURUMLAR.map((d) => (
+              <option key={d} value={d}>
+                {DURUM_ADI[d]}
+              </option>
+            ))}
+          </select>
+          <Ikon ad="asagi" boyut={14} />
+        </label>
+        <label style={{ flex: 1, minWidth: 0, display: 'flex' }}>
+          <span className="gizli-etiket">Durum mesajı</span>
+          <input
+            className="durum-mesaji"
+            placeholder="Durum mesajı ekleyin…"
+            maxLength={140}
+            value={mesaj}
+            onChange={(e) => setMesaj(e.target.value)}
+            onBlur={() => mesaj !== ben.durum_mesaji && api.durumAyarla(ben.durum, mesaj)}
+            onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+          />
+        </label>
+      </div>
+    </>
+  );
+}
+
+/* ---------- Güncelleme ---------- */
+
+/** Yeni sürüm hazırsa "Şimdi güncelle" (otomatik güncellemeyi beklemeden). */
+function YeniSurumSeridi() {
+  const [surum, setSurum] = useState<string | null>(null);
+  const [durum, setDurum] = useState('');
+  const [hata, setHata] = useState('');
+  useEffect(() => {
+    void api.yeniSurum().then(setSurum);
+    return api.olay((o) => {
+      if (o.t === 'yeni_surum') setSurum(o.surum);
+      if (o.t !== 'guncelleme') return;
+      // Arka plandaki indirme bitince ('hazir') ya da yarıda kalınca ('hata') düğme yeniden kullanılır.
+      setHata(o.durum === 'hata' ? 'Güncelleme indirilemedi' : '');
+      setDurum(o.durum === 'indiriliyor' ? `İndiriliyor %${o.yuzde}` : o.durum === 'kuruluyor' ? 'Kuruluyor, program yeniden açılacak…' : '');
+    });
+  }, []);
+  if (!surum) return null;
+  return (
+    <div className="surum-serit">
+      <Ikon ad="indir" boyut={16} />
+      <span>
+        {hata || (
+          <>
+            Yeni sürüm hazır <b>{surum}</b>
+          </>
+        )}
+      </span>
+      <button
+        className="dugme kucuk"
+        disabled={!!durum}
+        onClick={() => {
+          setHata('');
+          setDurum('Denetleniyor…');
+          // Hata verirse ya da zaten güncelse düğme yeniden kullanılabilir olur.
+          api.simdiGuncelle().then(
+            (r) => r === 'guncel' && setDurum(''),
+            (e) => (setDurum(''), setHata(hataMetni(e))),
+          );
+        }}
+      >
+        {durum || (hata ? 'Yeniden dene' : 'Şimdi güncelle')}
+      </button>
+    </div>
+  );
+}
+
+/* ---------- Ayarlar paneli ---------- */
+
+/**
+ * Hesaba yeni bir bilgisayardan giriş isteği. Onaylanırsa o bilgisayar bundan sonraki mesajları da alır;
+ * bu yüzden kişi kodu o bilgisayardaki ekranla karşılaştırmalı ve onay PIN ister (açık bırakılmış bilgisayardan
+ * başkası onaylayamasın). Pencere kapatılırsa istek bekler.
+ */
+function CihazIstegiOnayi({ istek, kapat }: { istek: CihazIstegi; kapat: () => void }) {
+  // Geçmiş aktarımı: bu bilgisayardaki yazışmalar şifreli paketle yeni bilgisayara gider (sunucu açamaz).
+  const [gecmis, setGecmis] = useState(true);
+  const [pin, setPin] = useState(false);
+  const pinKapat = useCallback(() => setPin(false), []);
+  if (pin)
+    return (
+      <PinPenceresi
+        baslik="Girişi onaylamak için PIN"
+        kapat={pinKapat}
+        islem={async (p) => {
+          const r = await api.cihazOnayla(istek.id, gecmis, p);
+          if (r.ok) kapat();
+          return r;
+        }}
+      />
+    );
+  return (
+    <Onay
+      ikon="kalkan"
+      baslik="Yeni giriş isteği"
+      not={
+        <>
+          Bu girişi siz yapmadıysanız <b>Reddet</b>’e basın: biri TC numaranızla hesabınıza girmeye çalışıyor olabilir.
+        </>
+      }
+      notUyari
+      vazgecMetni="Reddet"
+      vazgec={() => api.cihazReddet(istek.id)}
+      onayMetni="Onayla"
+      onayla={() => (setPin(true), false)}
+      kapat={kapat}
+    >
+      <b>{istek.ad}</b> bilgisayarından hesabınıza giriş yapılmak isteniyor. O ekrandaki kod bununla aynı olmalı:
+      <span className="onay-kodu kucuk" style={{ justifyContent: 'center', marginTop: 10 }}>
+        {istek.kod.slice(0, 3)}
+        <span>{istek.kod.slice(3)}</span>
+      </span>
+      <label className="secim" style={{ marginTop: 12, justifyContent: 'center' }}>
+        <input type="checkbox" checked={gecmis} onChange={(e) => setGecmis(e.target.checked)} />
+        Mesaj geçmişimi de o bilgisayara aktar
+      </label>
+    </Onay>
+  );
+}

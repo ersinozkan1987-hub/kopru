@@ -1,0 +1,801 @@
+import { EventEmitter } from 'node:events';
+import { readFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
+import {
+  ACK_UST,
+  grupMu,
+  grupSohbeti,
+  sohbetGrubu,
+  type CihazIstegi,
+  type Durum,
+  KOSUL_SURUM,
+  type Grup,
+  type GrupAyrinti,
+  type KayitYanit,
+  type ListeKisi,
+  type SunucuMesaj,
+  type VakifSecenegi,
+  type YoneticiSablonu,
+} from '@sydv/shared';
+import type { Hatirlatici } from '../hatirlatma';
+import type { Asama, Bekleme, Ben, GirisIstegi, KisiListesi, Olay, PinSonucu } from '../ortak';
+import { Ag, AgHatasi, onbellegiTemizle } from './ag';
+import { atomikYaz } from './atomik';
+import { anahtariHazirla, gecmisDizini, hatirlaticiYolu, kimlikOku, kimlikSil, kimlikYaz, listeYolu, signalYolu, type Kimlik } from './depo';
+import { Gecmis, type DepoKayit } from './gecmis';
+import { Hatirlaticilar } from './hatirlatici';
+import { hazir, yerelAnahtarUret, yerelCoz, yerelSifrele } from './kripto';
+import { gunluk, hataMetni, yutVeKaydet } from './gunluk';
+import { pinDene, pinOzeti, pinUygunsuz } from './pin';
+import { KisiDeposu } from './kisiDeposu';
+import { DepoOkunamadi, SignalDepo } from './signal';
+import { Mesajlasma, SOHBETSIZ, type Bildirim, type Zarf } from './mesajlasma';
+import { SunucuIstekleri } from './sunucu';
+
+/**
+ * Programın beyni: kimlik, şifreleme, ağ ve yerel geçmiş burada; pencereler yalnızca bu sınıfın
+ * olaylarını gösterir. Gizli anahtarlar hiçbir zaman pencere sürecine geçmez.
+ */
+export class Cekirdek extends EventEmitter<{
+  olay: [Olay];
+  bildirim: [Bildirim];
+  /** Zamanı gelen hatırlatıcıların bildirimi (kilitliyken içeriksiz); kilit açıksa uyarı penceresi de açılır. */
+  hatirlatma: [{ baslik: string; metin: string }];
+  /** Sunucunun bildirdiği yayındaki program sürümü. */
+  surum: [string];
+}> {
+  private kimlik: Kimlik | null = null;
+  /**
+   * Açık oturum: sunucu bağlantısı, şifreli yerel geçmiş, mesajlaşma ve hatırlatıcılar birlikte kurulur, birlikte
+   * bırakılır. Köprü kilitliyken de açıktır.
+   */
+  private oturum: { ag: Ag; gecmis: Gecmis; mesaj: Mesajlasma; hatirlatici: Hatirlaticilar } | null = null;
+  /** Signal oturum durumu her mesajda ilerler: şifreleme, çözme ve sunucu mesajları sırayla işlenir. */
+  private sira: Promise<unknown> = Promise.resolve();
+  /** Art arda gelen zarfların toplandığı, işlenmeye henüz başlamamış parti. */
+  private zarfPartisi: Zarf[] | null = null;
+  private sirala<T>(f: () => Promise<T>): Promise<T> {
+    // Araya giren iş partiyi kapatır: işler, zarflar kuyruğa tek tek girseydi hangi sırayla yürüyecekse o sırayla yürür.
+    this.zarfPartisi = null;
+    const p = this.sira.then(f);
+    this.sira = p.catch(() => {});
+    return p;
+  }
+  ben: Ben | null = null;
+  /** Kişi listesi durumu; durumları sunucudan izlenir. */
+  private kisiler = new KisiDeposu();
+  private tumuZamanlayici: NodeJS.Timeout | null = null;
+  /** Yerel durum tutmayan sunucu istekleri (yönetim, duyuru, grup, arama...). */
+  readonly sunucu = new SunucuIstekleri(() => this.bagliAg);
+  /** Sohbet penceresi şu an önde olan kişi: bildirimi ve okunmamış sayacını atlar. */
+  ondekiSohbet: number | null = null;
+
+  constructor(private readonly adres: string) {
+    super();
+  }
+
+  /** Sunucu bağlantısı; oturum açık değilse null. */
+  private get ag(): Ag | null {
+    return this.oturum?.ag ?? null;
+  }
+
+  /** Sunucu bağlantısı; oturum açık değilse anlaşılır bir hata verir. */
+  private get bagliAg(): Ag {
+    if (!this.oturum) throw new Error('Sunucuya bağlı değilsiniz');
+    return this.oturum.ag;
+  }
+
+  /** Bu cihazın kimliği; hesap bu bilgisayardan kaldırıldıysa anlaşılır bir hata verir. */
+  private get acikKimlik(): Kimlik {
+    if (!this.kimlik) throw new Error('Bu bilgisayarda açık bir Köprü hesabı yok');
+    return this.kimlik;
+  }
+
+  /** Şifreli yerel geçmiş; oturum (PIN) açık değilse anlaşılır bir hata verir. */
+  private get gecmis(): Gecmis {
+    if (!this.oturum) throw new Error('Oturum açık değil');
+    return this.oturum.gecmis;
+  }
+
+  /** Mesajlaşma; oturum (PIN) açık değilse anlaşılır bir hata verir. */
+  get mesaj(): Mesajlasma {
+    if (!this.oturum) throw new Error('Oturum açık değil');
+    return this.oturum.mesaj;
+  }
+
+  /** Bu bilgisayarın hatırlatıcıları; oturum (PIN) açık değilse anlaşılır bir hata verir. */
+  get hatirlatici(): Hatirlaticilar {
+    if (!this.oturum) throw new Error('Oturum açık değil');
+    return this.oturum.hatirlatici;
+  }
+
+  /** Zamanı gelmiş, bekleyen hatırlatıcıların sayısı: uyarı penceresi buna göre açılır, boyutlanır ve kapanır. */
+  get bekleyenHatirlatici(): number {
+    return this.oturum?.hatirlatici.vadesiGelenSayisi() ?? 0;
+  }
+
+  /**
+   * Zamanı gelen hatırlatıcılar. Köprü kilitliyken bildirim içerik göstermez ve acil hatırlatıcılar ısrar etmez
+   * (kimse yokken bildirim birikmesin); kilit açılınca bekleyenler uyarı penceresinde görünür.
+   */
+  private hatirlat(liste: Hatirlatici[], israr: boolean) {
+    this.yay({ t: 'hatirlaticilar' });
+    if (!this.kilitAcik) {
+      if (!israr) this.emit('hatirlatma', { baslik: 'Hatırlatıcı', metin: 'Zamanı gelen hatırlatıcınız var' });
+      return;
+    }
+    const [ilk, ...diger] = liste;
+    if (!ilk) return;
+    if (diger.length === 0) return void this.emit('hatirlatma', { baslik: ilk.onem === 'acil' ? 'Acil hatırlatıcı' : 'Hatırlatıcı', metin: ilk.baslik });
+    const adlar = liste.slice(0, 3).map((h) => h.baslik).join(', ');
+    this.emit('hatirlatma', { baslik: `${liste.length} hatırlatıcının zamanı geldi`, metin: liste.length > 3 ? `${adlar}…` : adlar });
+  }
+
+  private yay(o: Olay) {
+    if (o.t === 'mesaj') {
+      const { dosya_gizli: _, ...kayit } = o.kayit as DepoKayit;
+      o = { ...o, kayit };
+    }
+    this.emit('olay', o);
+  }
+
+  private benAyarla(ben: Ben) {
+    this.ben = ben;
+    this.yay({ t: 'ben', ben });
+  }
+
+  /** Köprü kilitliyken bildirim mesaj içeriği göstermez (bkz. Bildirim.kilitliyken). */
+  private bildir(b: Bildirim) {
+    this.emit('bildirim', !this.kilitAcik && b.kilitliyken ? { ...b, metin: b.kilitliyken } : b);
+  }
+
+  /** Bir sohbete bağlı olmayan bildirim: tıklanınca ana pencere açılır. */
+  private genelBildirim(baslik: string, metin: string, kilitliyken?: string) {
+    this.bildir({ sohbetId: SOHBETSIZ, baslik, metin, kilitliyken });
+  }
+
+  /**
+   * Köprü kilidi: PIN girilene kadar pencereler içerik göstermez. Oturum kilitliyken de açıktır: mesajlar alınır,
+   * geçmişe yazılır ve içeriksiz bildirimle haber verilir.
+   */
+  private kilitAcik = false;
+
+  get asama(): Asama {
+    if (!this.kimlik) return 'giris';
+    if (this.kimlik.onay_bekliyor) return 'onay_bekliyor';
+    if (!this.kimlik.pin) return 'pin_olustur';
+    return this.kilitAcik ? 'hazir' : 'kilitli';
+  }
+
+  /* ---------- PIN ---------- */
+
+  /** 4 haneli PIN belirlenir (ilk girişten sonra bir kez). */
+  async pinOlustur(pin: string) {
+    const kimlik = this.kimlik;
+    if (!kimlik || kimlik.pin) throw new Error('PIN zaten belirlenmiş');
+    const hata = pinUygunsuz(pin);
+    if (hata) throw new Error(hata);
+    kimlik.pin = pinOzeti(pin);
+    kimlik.pin_hata = 0;
+    await kimlikYaz(kimlik);
+    await this.kilidiAc();
+  }
+
+  /** PIN doğrulaması (kurallar: pin.ts → pinDene). 5. yanlışta bu bilgisayardaki kullanıcı kaldırılır. */
+  private async pinDenetle(pin: string): Promise<PinSonucu> {
+    const kimlik = this.kimlik;
+    if (!kimlik?.pin) return { ok: false, kalan: 0, kaldirildi: true };
+    const r = pinDene(kimlik, pin);
+    if (!r.ok && r.kaldir) {
+      await this.kaldir();
+      return { ok: false, kalan: 0, kaldirildi: true };
+    }
+    if (r.kaydet) await kimlikYaz(kimlik);
+    return r.ok ? { ok: true } : { ok: false, kalan: r.kalan, kaldirildi: false };
+  }
+
+  async pinGir(pin: string): Promise<PinSonucu> {
+    const r = await this.pinDenetle(pin);
+    if (r.ok) await this.kilidiAc();
+    return r;
+  }
+
+  /** PIN'i değiştirir: mevcut PIN doğrulanır (yanlışı hakka sayılır). `yeni` verilmezse yalnızca doğrulama yapılır. */
+  async pinDegistir(eski: string, yeni?: string): Promise<PinSonucu> {
+    // Yeni PIN kurala uymuyorsa mevcut PIN hiç denenmez: hak boşa gitmez.
+    const hata = yeni === undefined ? null : pinUygunsuz(yeni);
+    if (hata) throw new Error(hata);
+    const r = await this.pinDenetle(eski);
+    if (!r.ok || yeni === undefined) return r;
+    const kimlik = this.kimlik!;
+    kimlik.pin = pinOzeti(yeni);
+    await kimlikYaz(kimlik);
+    return r;
+  }
+
+  /** Köprü'yü kilitler (boşta kalınca, Windows kilitlenince ya da elle): oturum açık kalır, pencereler PIN ister. */
+  kilitle() {
+    if (this.asama !== 'hazir') return;
+    this.kilitAcik = false;
+    this.ondekiSohbet = null;
+    this.yay({ t: 'asama', asama: this.asama });
+  }
+
+  private async kilidiAc() {
+    this.kilitAcik = true;
+    try {
+      if (!this.oturum) await this.oturumuAc();
+    } catch (e) {
+      this.kilitAcik = false;
+      throw e;
+    }
+    this.yay({ t: 'asama', asama: this.asama });
+  }
+
+  /* ---------- Başlatma ve giriş ---------- */
+
+  async baslat() {
+    await hazir;
+    this.kimlik = await kimlikOku();
+    if (!this.kimlik) await anahtariHazirla().catch(() => {});
+    if (this.kimlik?.onay_bekliyor) this.onayiBekle();
+    // PIN beklenirken de bağlanılır: mesajlar alınır, bildirim gelir. Oturum şimdi açılamazsa PIN girilince yeniden denenir.
+    if (this.asama === 'kilitli') await this.oturumuAc().catch(yutVeKaydet('açılışta oturum'));
+  }
+
+  /* ---------- Giriş onayı (kendi cihazından ya da müdürden) ---------- */
+
+  private onayZamanlayici: NodeJS.Timeout | null = null;
+
+  /**
+   * Hesabın başka bir cihazı ya da vakıf müdürü bu girişi onaylayana kadar birkaç saniyede bir sorulur.
+   * Onaylanınca PIN belirlenir; reddedilir ya da süresi dolarsa (token geçersizleşir) giriş ekranına dönülür.
+   */
+  private onayiBekle() {
+    if (this.onayZamanlayici) return;
+    const dene = async () => {
+      const kimlik = this.kimlik;
+      if (!kimlik?.onay_bekliyor) return this.onayBeklemeyiBitir();
+      try {
+        const { onayli } = await new Ag(kimlik.sunucu, kimlik.token).istek<{ onayli: boolean }>('/api/cihaz/durum');
+        if (!onayli || this.kimlik !== kimlik) return;
+        delete kimlik.onay_bekliyor;
+        delete kimlik.bekleyen;
+        delete kimlik.onay_kodu;
+        await kimlikYaz(kimlik);
+        this.onayBeklemeyiBitir();
+        this.yay({ t: 'asama', asama: this.asama });
+      } catch (e) {
+        if (!(e instanceof AgHatasi && e.kod === 401)) return; // ağ hatası: sonra yeniden denenir
+        this.onayBeklemeyiBitir();
+        if (kimlik.bekleyen === 'mudur' || kimlik.bekleyen === 'yonetici')
+          this.genelBildirim('Başvuru onaylanmadı', 'Başvurunuz reddedildi ya da süresi doldu.');
+        else this.genelBildirim('Giriş onaylanmadı', 'Giriş isteğiniz diğer cihazdan reddedildi ya da süresi doldu.');
+        await this.yerelTemizle();
+      }
+    };
+    this.onayZamanlayici = setInterval(() => void dene(), 4000);
+  }
+
+  private onayBeklemeyiBitir() {
+    if (this.onayZamanlayici) clearInterval(this.onayZamanlayici);
+    this.onayZamanlayici = null;
+  }
+
+  bekleme(): Bekleme | null {
+    const k = this.kimlik;
+    return k?.onay_bekliyor ? { tur: k.bekleyen ?? 'cihaz', kod: k.onay_kodu ?? null } : null;
+  }
+
+  /** Onaylı cihazda: hesaba eklenmek isteyen cihazları pencereye bildirir. */
+  private async istekleriYay() {
+    const liste = await this.bagliAg.istek<CihazIstegi[]>('/api/cihaz/istekler');
+    this.yay({ t: 'cihaz_istekleri', liste });
+    if (liste.length > 0) this.genelBildirim('Yeni giriş isteği', `${liste.at(-1)!.ad} bilgisayarından hesabınıza giriş yapılmak isteniyor.`);
+  }
+
+  /**
+   * Yeni cihazımı onaylar; `gecmis` verilirse bu cihazdaki mesaj geçmişi de ona aktarılır. Önce PIN doğrulanır:
+   * onaylanan bilgisayar hesabın bütün mesajlarını alır, açık bırakılmış bilgisayardan başkası onaylayamasın.
+   */
+  async cihazOnayla(id: number, gecmis: boolean, pin: string): Promise<PinSonucu> {
+    const r = await this.pinDenetle(pin);
+    if (!r.ok) return r;
+    await this.bagliAg.istek(`/api/cihaz/${id}/onay`, 'POST');
+    await this.istekleriYay();
+    if (gecmis) await this.mesaj.gecmisAktar(id);
+    return { ok: true };
+  }
+
+  async cihazReddet(id: number) {
+    await this.bagliAg.istek(`/api/cihaz/${id}/ret`, 'POST');
+    await this.istekleriYay();
+  }
+
+  /**
+   * İlk giriş: T.C., ad, soyad, ünvan ve davet kodu (ya da başvurulan vakıf). Sunucu kişiyi hemen üye yapar ya da
+   * girişi onaya bırakır (hesabın çalışan cihazı varsa o cihaz, yoksa vakıf müdürü).
+   */
+  async katil(istek: GirisIstegi) {
+    await hazir;
+    const yerel_anahtar = yerelAnahtarUret();
+    // Signal kimliği bu cihazda üretilir; sunucuya yalnızca açık anahtarlar gider.
+    const { paket } = await SignalDepo.yeni(signalYolu(), yerel_anahtar);
+    // Giriş ekranı metinler kabul edilmeden bu isteği göndermez (Giris.tsx).
+    const y = await Ag.acik<KayitYanit>(this.adres, '/api/katil', { ...istek, cihaz_adi: hostname().slice(0, 100), paket, kosul: KOSUL_SURUM });
+    this.kimlik = {
+      sunucu: this.adres,
+      token: y.token,
+      kullanici_id: y.kullanici_id,
+      cihaz_id: y.cihaz_id,
+      yerel_anahtar,
+      bilinen: {},
+      ...(y.onay_bekliyor ? { onay_bekliyor: true, bekleyen: y.bekleyen ?? 'cihaz', onay_kodu: y.onay_kodu } : {}),
+    };
+    await kimlikYaz(this.kimlik);
+    this.kilitAcik = false;
+    if (this.kimlik.onay_bekliyor) this.onayiBekle();
+    this.yay({ t: 'asama', asama: this.asama });
+  }
+
+  vakifAra(q: string) {
+    return Ag.acik<VakifSecenegi[]>(this.adres, `/api/vakiflar?q=${encodeURIComponent(q)}`);
+  }
+
+  /* ---------- Vakıf değişikliği ve müdür işlemleri ---------- */
+
+  private async benYenile() {
+    this.benAyarla(await this.bagliAg.istek<Ben>('/api/ben'));
+    // Vakıf değiştiyse vakıf grubu da değişmiştir.
+    await this.gruplariGetir().catch(yutVeKaydet('gruplar'));
+    this.kisileriYay();
+  }
+
+  async kodKullan(kod: string) {
+    await this.bagliAg.istek('/api/kod', 'POST', { kod });
+    await this.benYenile();
+  }
+
+  /** Hesabımın başka bir bilgisayarındaki oturumu kapatır. Önce PIN doğrulanır: açık bırakılmış bilgisayardan başkası yapamasın. */
+  async cihazKapat(id: number, pin: string): Promise<PinSonucu> {
+    const r = await this.pinDenetle(pin);
+    if (!r.ok) return r;
+    await this.sunucu.cihazKapat(id);
+    return { ok: true };
+  }
+
+  /** Kurucu: üyeye yetki verir ya da (sablon null) kaldırır. Önce PIN doğrulanır. */
+  async yoneticiAyarla(id: number, sablon: YoneticiSablonu | null, iller: string[], pin: string): Promise<PinSonucu> {
+    const r = await this.pinDenetle(pin);
+    if (!r.ok) return r;
+    await this.bagliAg.istek(`/api/kurucu/yonetici/${id}`, 'PUT', { sablon, iller });
+    return { ok: true };
+  }
+
+  async kosulKabul() {
+    await this.bagliAg.istek('/api/kosul', 'POST');
+    await this.benYenile();
+  }
+
+  /** Hesabı sunucudan siler; bu bilgisayardaki kimlik ve geçmiş de silinir. Önce PIN doğrulanır. */
+  async hesapSil(pin: string): Promise<PinSonucu> {
+    const r = await this.pinDenetle(pin);
+    if (!r.ok) return r;
+    await this.bagliAg.istek('/api/hesap', 'DELETE');
+    await this.yerelTemizle();
+    return { ok: true };
+  }
+
+  /** "Hesabımı bu bilgisayardan kaldır": sunucudaki cihaz kaydı iptal edilir, yerel kimlik ve geçmiş silinir. */
+  async kaldir() {
+    const kimlik = this.kimlik;
+    // Oturum açılamamışsa da (ör. onay beklerken) cihaz kaydı sunucuda iptal edilir.
+    const ag = this.ag ?? (kimlik ? new Ag(kimlik.sunucu, kimlik.token) : null);
+    if (ag) await ag.istek('/api/cihaz', 'DELETE').catch(yutVeKaydet('cihaz iptali'));
+    await this.yerelTemizle();
+  }
+
+  /** Süren (ya da biten) yerel temizlik; bkz. yerelTemizle. */
+  private temizlik: Promise<void> = Promise.resolve();
+
+  /**
+   * Bu bilgisayardaki hesabı ve verisini siler. Kaldırma isteği sürerken sunucu soketi "cihaz iptal" koduyla kapatır:
+   * iki yol da buraya gelir, hangisinin önce geleceği belli değildir. İkincisi yeni temizlik başlatmaz, süreni bekler.
+   */
+  private yerelTemizle(): Promise<void> {
+    if (this.kimlik) this.temizlik = this.yereliSil();
+    return this.temizlik;
+  }
+
+  private async yereliSil() {
+    this.onayBeklemeyiBitir();
+    const hatirlatici = this.oturum?.hatirlatici;
+    this.oturum?.ag.kapat();
+    this.oturum?.mesaj.kapat();
+    this.oturum = null;
+    this.zarfPartisi = null;
+    this.kimlik = null;
+    this.kilitAcik = false;
+    this.ben = null;
+    this.kisiler.temizle();
+    if (this.tumuZamanlayici) clearInterval(this.tumuZamanlayici);
+    this.tumuZamanlayici = null;
+    this.fotolar.clear();
+    // Süren hatırlatıcı yazması biter, yenisi başlamaz: dosya silindikten sonra yeniden oluşmasın.
+    await hatirlatici?.kapat();
+    await kimlikSil();
+    // Önbellekteki fotoğraflar da bu kullanıcının verisidir. Silinemezse kimlik yine silinmiş kalır.
+    await onbellegiTemizle().catch(yutVeKaydet('önbellek temizliği'));
+    this.yay({ t: 'asama', asama: this.asama });
+  }
+
+  private async oturumuAc() {
+    const kimlik = this.acikKimlik;
+    const gecmis = new Gecmis(gecmisDizini(), kimlik.yerel_anahtar);
+    let signal: SignalDepo;
+    try {
+      signal = await SignalDepo.ac(signalYolu(), kimlik.yerel_anahtar);
+    } catch (e) {
+      // Dosya yalnızca şu an okunamıyorsa (kilitli) hiçbir şey silinmez; kullanıcı yeniden dener.
+      if (e instanceof DepoOkunamadi) {
+        gunluk(e.message);
+        throw new Error('Şifreleme verisi şu an okunamıyor. Birkaç saniye sonra yeniden deneyin.');
+      }
+      // Dosya yok ya da bozuksa bu cihaz kimliği kullanılamaz: yeniden giriş gerekir.
+      gunluk(`signal durumu açılamadı, kullanıcı kaldırılıyor: ${hataMetni(e)}`);
+      return this.kaldir();
+    }
+    const ag = new Ag(kimlik.sunucu, kimlik.token);
+    const mesaj = new Mesajlasma({
+      kimlik,
+      ag,
+      gecmis,
+      signal,
+      kisiler: this.kisiler,
+      sirala: (f) => this.sirala(f),
+      yay: (o) => this.yay(o),
+      bildirim: (b) => this.bildir(b),
+      ondeki: () => this.ondekiSohbet,
+      kisiyiTani: (id) => this.kisiyiTani(id),
+      kisileriYay: () => this.kisileriYay(),
+      gruplariGetir: () => this.gruplariGetir(),
+      listeyiYenile: () => this.yenile(),
+    });
+    // Program kapanmadan önce sunucuya ulaşmamış mesajlar bağlanınca gönderilir.
+    await mesaj.bekleyenleriYukle();
+    const hatirlatici = new Hatirlaticilar(hatirlaticiYolu(), kimlik.yerel_anahtar, {
+      uyar: (liste, israr) => this.hatirlat(liste, israr),
+      degisti: () => this.yay({ t: 'hatirlaticilar' }),
+    });
+    this.oturum = { ag, gecmis, mesaj, hatirlatici };
+    // Oturumu bekletmez: dosya şu an okunamıyorsa hatırlatıcı ekranı açılınca yeniden denenir.
+    hatirlatici.hazirla().catch(yutVeKaydet('hatırlatıcılar'));
+    // Sunucuya ulaşılamasa da sohbetler ve son bilinen kişiler görünür; bağlanınca liste sunucudan yenilenir.
+    await this.sakliListeyiYukle().catch(yutVeKaydet('saklı liste'));
+    ag.on('mesaj', (m) => this.sunucudanGeldi(mesaj, m));
+    ag.on('bagli', () => {
+      this.yay({ t: 'baglanti', bagli: true });
+      this.yenile().catch(yutVeKaydet('liste yenileme'));
+      mesaj.baglandi();
+    });
+    ag.on('koptu', () => this.yay({ t: 'baglanti', bagli: false }));
+    ag.on('oturum_gecersiz', () => {
+      // Cihaz başka yerden kaldırıldı ya da kişi vakıftan çıkarıldı: yeniden giriş gerekir.
+      if (this.ag === ag) this.yerelTemizle().catch(yutVeKaydet('yerel temizlik'));
+    });
+    ag.baglan();
+    if (TUM_KULLANICILAR && !this.tumuZamanlayici)
+      this.tumuZamanlayici = setInterval(() => {
+        void this.tumunuGetir()
+          .then(() => this.gruplariGetir().catch(() => {}))
+          .then(() => (this.kisileriYay(), this.izle()));
+      }, 5 * 60 * 1000);
+  }
+
+  /** Kişileri verilen listeyle, sohbetleri ve son mesaj özetlerini yerel geçmişle kurar. */
+  private async listeyiKur(kisiler: ListeKisi[]): Promise<number[]> {
+    const sohbetler = await this.gecmis.sohbetIdleri();
+    this.kisiler.yenidenKur(kisiler, sohbetler);
+    for (const id of sohbetler.slice(0, 200)) {
+      const son = (await this.gecmis.liste(id)).filter((m) => m.yon !== 'bilgi').at(-1);
+      if (son) this.kisiler.ozetAyarla(id, son);
+    }
+    return sohbetler;
+  }
+
+  /** Son başarılı yenilemede saklanan profil ve kişiler; kimsenin durumu bilinmediği için herkes çevrimdışı görünür. */
+  private async sakliListeyiYukle() {
+    const ham = await readFile(listeYolu(), 'utf8').catch(() => null);
+    if (!ham) return;
+    const s = JSON.parse(yerelCoz(ham.trim(), this.acikKimlik.yerel_anahtar)) as SakliListe;
+    const kisiler = s.kisiler.map((k): ListeKisi => ({ ...k, durum: 'cevrimdisi' }));
+    await this.listeyiKur(kisiler);
+    const tumu = new Set(s.tumu);
+    this.kisiler.tumunuAyarla(kisiler.filter((k) => tumu.has(k.id)));
+    this.kisiler.gruplariAyarla(s.gruplar, s.eskiGruplar ?? []);
+    this.benAyarla(s.ben);
+    this.kisileriYay();
+  }
+
+  private listeSaklama: Promise<void> = Promise.resolve();
+
+  /** Yazmalar sıraya girer: liste yenilenirken gelen grup haberi aynı dosyayı aynı anda yazmasın. */
+  private listeyiSakla(): Promise<void> {
+    return (this.listeSaklama = this.listeSaklama
+      .catch(() => {})
+      .then(async () => {
+        if (!this.ben || !this.kimlik) return;
+        const { kisiler, gruplar, eskiGruplar, tumu } = this.kisiler.liste();
+        const s: SakliListe = { ben: this.ben, kisiler, gruplar, eskiGruplar, tumu };
+        await atomikYaz(listeYolu(), yerelSifrele(JSON.stringify(s), this.kimlik.yerel_anahtar));
+      }));
+  }
+
+  private async yenile() {
+    const ag = this.bagliAg;
+    this.benAyarla(await ag.istek<Ben>('/api/ben'));
+    const sohbetler = await this.listeyiKur(await ag.istek<ListeKisi[]>('/api/favoriler'));
+    // Favori olmayan son sohbetlerin kişi bilgileri (en çok 100).
+    const eksik = sohbetler.slice(0, 100).filter((id) => id > 0 && !this.kisiler.has(id));
+    if (eksik.length > 0)
+      for (const kisi of await ag.istek<ListeKisi[]>(`/api/kisiler?id=${eksik.join(',')}`).catch(yutVeKaydet('sohbet kişileri')) ?? [])
+        this.kisiler.ayarla(kisi);
+    await this.tumunuGetir();
+    await this.gruplariGetir().catch(yutVeKaydet('gruplar'));
+    this.kisileriYay();
+    this.izle();
+    this.listeyiSakla().catch(yutVeKaydet('liste saklama'));
+    await this.istekleriYay().catch(yutVeKaydet('cihaz istekleri'));
+    await this.mesaj.anahtarlar.getir(this.acikKimlik.kullanici_id);
+  }
+
+  /** Geçici: kayıtlı herkes listelenir ve durumları izlenir; 5 dakikada bir tazelenir. */
+  private async tumunuGetir() {
+    if (!TUM_KULLANICILAR || !this.ag) return;
+    const liste = await this.ag.istek<ListeKisi[]>('/api/kullanicilar').catch(() => null);
+    if (!liste) return;
+    this.kisiler.tumunuAyarla(liste);
+  }
+
+  private kisiYayiniBekliyor = false;
+
+  /**
+   * Kişi listesini pencerelere gönderir. Art arda gelen istekler (her durum değişikliği, her gelen mesaj) kısa bir
+   * süre içinde tek yayında birleşir: liste her seferinde baştan kurulup bütün pencerelere kopyalanmaz.
+   */
+  private kisileriYay() {
+    if (this.kisiYayiniBekliyor) return;
+    this.kisiYayiniBekliyor = true;
+    setTimeout(() => {
+      this.kisiYayiniBekliyor = false;
+      this.yay({ t: 'kisiler', ...this.kisiListesi() });
+    }, 50);
+  }
+
+  kisiListesi(): KisiListesi {
+    return { ...this.kisiler.liste(), sessiz: this.kimlik?.sessiz ?? [] };
+  }
+
+  /** Sohbeti bu bilgisayarda sessize alır ya da sesini açar. */
+  async sessizeAl(sohbetId: number, sessiz: boolean) {
+    const k = this.acikKimlik;
+    const diger = (k.sessiz ?? []).filter((x) => x !== sohbetId);
+    k.sessiz = sessiz ? [...diger, sohbetId] : diger;
+    await kimlikYaz(k);
+    this.kisileriYay();
+  }
+
+  /** Bilinen kişilerin durum değişiklikleri sunucudan istenir. */
+  private izle() {
+    this.ag?.gonder({ t: 'izle', kullanici_idler: this.kisiler.izlenecekler() });
+  }
+
+  /** Bilinmeyen biriyle ilk sohbette kişi bilgisini alır ve listeye ekler. */
+  private async kisiyiTani(id: number): Promise<ListeKisi | null> {
+    const bilinen = this.kisiler.get(id);
+    if (bilinen) return bilinen;
+    const kisi = await this.ag?.istek<ListeKisi>(`/api/kisi/${id}`).catch(() => null);
+    if (!kisi) return null;
+    this.kisiGuncelle(kisi);
+    return kisi;
+  }
+
+  private kisiGuncelle(k: ListeKisi) {
+    this.kisiler.ayarla(k);
+    this.kisileriYay();
+    this.izle();
+  }
+
+  /* ---------- Sunucudan gelenler ---------- */
+
+  /**
+   * Sunucudan gelen mesaj kuyruğa girer. Art arda gelen zarflar (açılıştaki birikim, kalabalık gruptan dönen teslim
+   * bilgileri) tek işte toplanır: Signal durumu zarf başına değil parti sonunda bir kez diske yazılır, onay tek mesajla
+   * gider. Zamanlayıcı yoktur: parti, önceki iş sürerken gelenlerden kendiliğinden oluşur; kuyruk boşsa tek zarf beklemez.
+   */
+  private sunucudanGeldi(mesaj: Mesajlasma, m: SunucuMesaj) {
+    if (m.t !== 'zarf') return void this.sirala(() => this.sunucuMesaji(m)).catch(yutVeKaydet(`sunucu mesajı (${m.t})`));
+    if (this.zarfPartisi && this.zarfPartisi.length < ACK_UST) return void this.zarfPartisi.push(m);
+    const parti = [m];
+    void this.sirala(() => {
+      // İşlenmeye başlayan parti kapanır; bu sırada gelen zarflar sonraki partide toplanır.
+      if (this.zarfPartisi === parti) this.zarfPartisi = null;
+      return mesaj.zarflariIsle(parti);
+    }).catch(yutVeKaydet('sunucu mesajı (zarf)'));
+    this.zarfPartisi = parti;
+  }
+
+  private async sunucuMesaji(m: Exclude<SunucuMesaj, Zarf>) {
+    switch (m.t) {
+      case 'gonderildi':
+        return this.mesaj.gonderildi(m.mesaj_id);
+      case 'hata':
+        if (m.mesaj_id) await this.mesaj.reddedildi(m.mesaj_id, m.kod);
+        return;
+      case 'durum': {
+        if (m.kullanici_id === this.ben?.id) {
+          return this.benAyarla({ ...this.ben, durum: m.durum, durum_mesaji: m.mesaj });
+        }
+        if (this.kisiler.durumDegisti(m.kullanici_id, m.durum, m.mesaj, m.son_gorulme)) this.kisileriYay();
+        return;
+      }
+      case 'durumlar': {
+        for (const d of m.liste) this.kisiler.durumDegisti(d.kullanici_id, d.durum, d.mesaj, d.son_gorulme);
+        this.kisileriYay();
+        return;
+      }
+      case 'yaziyor':
+        if (m.kullanici_id === this.kimlik?.kullanici_id) return;
+        return this.yay(m.grup_id ? { t: 'yaziyor', kisi_id: grupSohbeti(m.grup_id), yazan: m.kullanici_id } : { t: 'yaziyor', kisi_id: m.kullanici_id });
+      case 'surum':
+        return void this.emit('surum', m.surum);
+      case 'cihaz_onay_istegi':
+        return this.istekleriYay();
+      case 'yonetim':
+        this.genelBildirim(...yonetimBildirimi(m));
+        return this.yay({ t: 'yonetim' });
+      case 'cihazlar_degisti':
+        this.mesaj.anahtarlar.grupUnut();
+        return void (await this.mesaj.anahtarlar.getir(m.kullanici_id));
+      case 'duyuru': {
+        const { yeni, ...degisim } = m;
+        if (yeni) this.genelBildirim(`Duyuru: ${yeni.yazan}`, yeni.metin, 'Yeni duyuru');
+        return this.yay(degisim);
+      }
+      case 'grup_degisti':
+        this.mesaj.anahtarlar.grupUnut(m.grup_id);
+        await this.gruplariGetir();
+        this.kisileriYay();
+        // Çıkılan grubun adı yalnızca bu listede durur: program yeniden bağlanmadan kapanırsa da kaybolmasın.
+        await this.listeyiSakla().catch(yutVeKaydet('liste saklama'));
+        return this.yay({ t: 'grup', grup_id: m.grup_id });
+      case 'profil_degisti': {
+        if (m.kisi.id === this.ben?.id) {
+          this.benAyarla({ ...this.ben, ...m.kisi });
+          // Vakıf değişikliği onaylandıysa müdürlük de değişmiş olabilir; profil olayında o bilgi yoktur.
+          return this.benYenile();
+        }
+        if (this.kisiler.profilDegisti(m.kisi)) this.kisileriYay();
+        return;
+      }
+    }
+  }
+
+  /* ---------- Gruplar ---------- */
+
+  private async gruplariGetir() {
+    this.kisiler.gruplariAyarla(await this.bagliAg.istek<Grup[]>('/api/gruplar'));
+  }
+
+  /** Sohbet, şu an üyesi olduğum bir çoklu sohbet mi. */
+  cokluSohbetUyesi(sohbetId: number): boolean {
+    return grupMu(sohbetId) && !!this.kisiler.grup(sohbetGrubu(sohbetId))?.coklu;
+  }
+
+  /** Penceresi kapatılan sohbet çoklu sohbetse kullanıcı ondan çıkar; değilse hiçbir şey olmaz. */
+  async cokluSohbetKapandi(sohbetId: number) {
+    if (!this.ben || !this.cokluSohbetUyesi(sohbetId)) return;
+    await this.sunucu.grupUyeCikar(sohbetGrubu(sohbetId), this.ben.id);
+  }
+
+  /**
+   * Üyesi olmadığım ama bu bilgisayarda yazışması duran grup (ayrıldım, çıkarıldım ya da sohbet kapandı): son bilinen
+   * adı ve yazışmada mesajı olanlar. Üye listesi artık sunucudan alınamaz; yazanlar kişi olarak sorulur ki mesajların
+   * üstünde adları görünsün.
+   */
+  async eskiGrup(grupId: number): Promise<GrupAyrinti | null> {
+    const g = this.kisiler.eskiGruplar().find((x) => x.id === grupId);
+    if (!g) return null;
+    const yazanlar = new Set((await this.mesaj.gecmis(grupSohbeti(grupId))).flatMap((m) => (m.gonderen === undefined ? [] : [m.gonderen])));
+    const kisiler = await Promise.all([...yazanlar].map((id) => this.kisiyiTani(id)));
+    return { ...g, yonetici: false, uyeler: kisiler.flatMap((k) => (k ? [{ ...k, yonetici: false }] : [])) };
+  }
+
+  yaziyor(sohbetId: number) {
+    if (grupMu(sohbetId)) return void this.ag?.gonder({ t: 'grup_yaziyor', grup_id: sohbetGrubu(sohbetId) });
+    this.ag?.gonder({ t: 'yaziyor', kullanici_id: sohbetId });
+  }
+
+  /* ---------- Profil fotoğrafı ---------- */
+
+  /** Kişi + sürüm → data URL; fotoğraf değişince sürüm değişir, eski kayıt kullanılmaz. */
+  private fotolar = new Map<string, Promise<string | null>>();
+
+  foto(kisiId: number, surum: number): Promise<string | null> {
+    if (!surum || !this.ag) return Promise.resolve(null);
+    const anahtar = `${kisiId}:${surum}`;
+    let p = this.fotolar.get(anahtar);
+    if (!p) {
+      p = this.ag
+        .ikiliAl(`/api/foto/${kisiId}?v=${surum}`, true)
+        .then((b) => (b ? `data:image/jpeg;base64,${b.toString('base64')}` : null))
+        .catch(() => {
+          this.fotolar.delete(anahtar);
+          return null;
+        });
+      this.fotolar.set(anahtar, p);
+      if (this.fotolar.size > 1000) this.fotolar.delete(this.fotolar.keys().next().value!);
+    }
+    return p;
+  }
+
+  /* ---------- Kişiler ---------- */
+
+  kisiGetir(id: number): Promise<ListeKisi | null> {
+    return this.kisiyiTani(id);
+  }
+
+  async favoriEkle(id: number) {
+    this.kisiGuncelle(await this.bagliAg.istek<ListeKisi>(`/api/favori/${id}`, 'POST'));
+  }
+
+  async favoriCikar(id: number) {
+    this.kisiGuncelle(await this.bagliAg.istek<ListeKisi>(`/api/favori/${id}`, 'DELETE'));
+  }
+
+  async engelle(id: number) {
+    this.kisiGuncelle(await this.bagliAg.istek<ListeKisi>(`/api/engel/${id}`, 'POST'));
+  }
+
+  async engelKaldir(id: number) {
+    this.kisiGuncelle(await this.bagliAg.istek<ListeKisi>(`/api/engel/${id}`, 'DELETE'));
+  }
+
+  /** Görünürlük durumu; Çevrimdışı yalnızca görünmezliktir, kilitle ilgisi yoktur. */
+  durumAyarla(durum: Durum, mesaj: string) {
+    if (!this.ben) return;
+    this.benAyarla({ ...this.ben, durum, durum_mesaji: mesaj });
+    this.ag?.gonder({ t: 'durum', durum, mesaj });
+  }
+
+  /** Sunucuya şu an bağlı mı (kilit açılınca yeniden kurulan pencere sorar). */
+  get bagli(): boolean {
+    return this.ag?.bagli ?? false;
+  }
+
+}
+
+/** Üyelik olayının bildirimi; `vakif` doluysa olay Köprü yöneticisine, vakfın adıyla gelmiştir. */
+function yonetimBildirimi(m: Extract<SunucuMesaj, { t: 'yonetim' }>): [baslik: string, metin: string] {
+  const basvuru = m.olay === 'basvuru';
+  if (m.vakif !== undefined)
+    return basvuru
+      ? ['Müdürsüz vakfa başvuru', `${m.ad}, ${m.vakif} SYDV’ye katılmak istiyor. Köprü yönetiminden bakabilirsiniz.`]
+      : ['Yeni üye', `${m.ad} davet koduyla ${m.vakif} SYDV’ye katıldı.`];
+  return basvuru
+    ? ['Yeni üyelik başvurusu', `${m.ad} vakfınıza katılmak istiyor. Vakıf yönetiminden onaylayabilirsiniz.`]
+    : ['Yeni üye', `${m.ad} davet koduyla vakfınıza katıldı.`];
+}
+
+/** Diskte saklanan son bilinen liste (bkz. listeYolu). */
+interface SakliListe {
+  ben: Ben;
+  kisiler: ListeKisi[];
+  gruplar: Grup[];
+  /** Üyeliği biten, yazışması duran grupların son bilinen bilgisi; bu alanı bilmeyen eski kayıtlı listede yoktur. */
+  eskiGruplar?: Grup[];
+  tumu: number[];
+}
+
+/** Geçici "Tüm kullanıcılar" bölümü; kullanıcı sayısı artınca false yapılır. */
+const TUM_KULLANICILAR = true;

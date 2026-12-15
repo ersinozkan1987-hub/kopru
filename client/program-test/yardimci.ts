@@ -1,0 +1,263 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { PGlite } from '@electric-sql/pglite';
+import { _electron, type ElectronApplication, type Page } from 'playwright-core';
+import type { Durum } from '@sydv/shared';
+import { pgliteDb, semaKur } from '../../server/src/db.js';
+import { davetOlustur, vakifOlustur } from '../../server/src/uyelik.js';
+import { uygulamaKur } from '../../server/src/uygulama.js';
+
+/*
+ * Gerçek program testlerinin düzeneği: derlenmiş Electron programı (pencereler, IPC kapısı, ana süreç) bellekteki
+ * gerçek sunucuya bağlanır ve arayüzden, kullanıcının yaptığı gibi sürülür. Cekirdek düzeyindeki akışlar
+ * test/uctanuca.test.ts'tedir; burada onun göremediği yer sınanır: pencereler, kilit, durum, yeniden başlatma.
+ */
+
+const SIR = 'test-sirri-test-sirri-test-sirri-123';
+export const PIN = '2580';
+const ISTEMCI = resolve(import.meta.dirname, '..');
+
+export interface Sunucu {
+  adres: string;
+  /** Deneme vakfına tek kullanımlık davet kodu. */
+  davet(mudur?: boolean): Promise<string>;
+  kapat(): Promise<void>;
+}
+
+export async function sunucuBaslat(): Promise<Sunucu> {
+  const lite = new PGlite();
+  const db = pgliteDb(lite);
+  await semaKur(db);
+  // Cihaz kimlikleri canlıdaki gibi 127'yi geçmiş olsun: libsignal cihaz numarası olarak yalnızca 1–127'yi kabul eder.
+  await db.query("SELECT setval('cihaz_id_seq', 1000)");
+  const dizin = await mkdtemp(join(tmpdir(), 'kopru-program-sunucu-'));
+  const { app } = await uygulamaKur(db, { tcSirri: SIR, dosyaDizini: dizin, fotoDizini: join(dizin, 'fotolar'), kayitSiniri: 1000, basvuruSiniri: 1000 });
+  await app.listen({ host: '127.0.0.1', port: 0 });
+  const vakifId = await vakifOlustur(db, 'DENEME', 'Merkez', 'Ankara');
+  return {
+    adres: `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`,
+    davet: async (mudur = false) => (await davetOlustur(db, SIR, { vakifId, olusturanId: null, mudur })).kod,
+    kapat: async () => {
+      await app.close();
+      await lite.close();
+      await rm(dizin, { recursive: true, force: true });
+    },
+  };
+}
+
+export interface Bildirim {
+  baslik: string;
+  metin: string;
+}
+
+/** Açık bir program: kendi veri klasörü, ana penceresi ve ana sürecine erişim. */
+export interface Program {
+  app: ElectronApplication;
+  ana: Page;
+  /** Programın veri klasörü; aynı klasörle yeniden açmak "bilgisayarı yeniden başlatmak"tır. */
+  dizin: string;
+  /** Programın göstermek istediği Windows bildirimleri (testte ekrana çıkmaz, burada birikir). */
+  bildirimler(): Promise<Bildirim[]>;
+  /** Bilgisayarın kaç saniyedir kullanılmadığı (programın 30 saniyede bir sorduğu değer). */
+  bostaKal(saniye: number): Promise<void>;
+  /** Windows ekranı kilitlendi (Win+L). */
+  ekraniKilitle(): Promise<void>;
+  /** Program kapanır (bilgisayarı kapatmak gibi); veri klasörü yerinde kalır. */
+  kapat(): Promise<void>;
+}
+
+const acikProgramlar = new Set<Program>();
+const dizinler = new Set<string>();
+
+type AnaSurecDurumu = { __bildirimler: Bildirim[]; __bosta: number };
+
+/** Programı verilen veri klasörüyle (yoksa yeni, boş bir klasörle) açar. */
+export async function programAc(sunucu: Sunucu, dizin?: string): Promise<Program> {
+  dizin ??= await mkdtemp(join(tmpdir(), 'kopru-program-'));
+  dizinler.add(dizin);
+  // Geliştirme ortamından kalan değişkenler programı başka sunucuya ya da profile yöneltmesin: sunucu yalnız deneme sunucusudur.
+  const ortam = Object.fromEntries(
+    Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined && !['ELECTRON_RENDERER_URL', 'SYDV_PROFIL', 'SYDV_KILIT_SN'].includes(e[0])),
+  );
+  const app = await _electron.launch({
+    args: [ISTEMCI, `--user-data-dir=${dizin}`, '--mute-audio'],
+    env: { ...ortam, SUNUCU_ADRESI: sunucu.adres },
+  });
+  // Program gerçekten bu klasörü kullanıyor olmalı: yoksa test, bu bilgisayardaki gerçek Köprü profiline yazardı.
+  const kullanilan = await app.evaluate(({ app: a }) => a.getPath('userData'));
+  if (resolve(kullanilan) !== resolve(dizin)) {
+    await app.close();
+    throw new Error(`Program deneme klasörünü kullanmıyor: ${kullanilan}`);
+  }
+  // Bildirimler ekrana çıkmaz, kaydedilir. Boşta kalma süresi testin elindedir: yoksa sonuç, testin çalıştığı
+  // bilgisayarın o an kullanılıp kullanılmadığına bağlı olurdu (10 dakikadır dokunulmamış bilgisayarda herkes Dışarıda).
+  await app.evaluate(({ Notification, powerMonitor }) => {
+    const g = globalThis as unknown as AnaSurecDurumu;
+    g.__bildirimler = [];
+    g.__bosta = 0;
+    Notification.prototype.show = function () {
+      g.__bildirimler.push({ baslik: this.title, metin: this.body });
+    };
+    powerMonitor.getSystemIdleTime = () => g.__bosta;
+  });
+  const ana = await app.firstWindow();
+  const p: Program = {
+    app,
+    ana,
+    dizin,
+    bildirimler: () => app.evaluate(() => (globalThis as unknown as AnaSurecDurumu).__bildirimler),
+    bostaKal: (saniye) => app.evaluate((_, sn) => void ((globalThis as unknown as AnaSurecDurumu).__bosta = sn), saniye),
+    ekraniKilitle: () => app.evaluate(({ powerMonitor }) => void powerMonitor.emit('lock-screen')),
+    kapat: async () => {
+      acikProgramlar.delete(p);
+      await app.close();
+    },
+  };
+  acikProgramlar.add(p);
+  return p;
+}
+
+/** Açık kalan programları kapatır, veri klasörlerini siler (afterAll). */
+export async function temizle() {
+  for (const p of [...acikProgramlar]) await p.kapat().catch(() => {});
+  for (const d of dizinler) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
+  dizinler.clear();
+}
+
+/* ---------- Arayüz adımları ---------- */
+
+/** PIN'i ekrandaki tuş takımından yazar. */
+async function pinYaz(s: Page, pin: string) {
+  for (const rakam of pin) await s.getByRole('button', { name: rakam, exact: true }).click();
+}
+
+const anaEkran = (s: Page) => s.getByPlaceholder('Kişi ya da vakıf ara').waitFor();
+
+export interface Kimlik {
+  tc: string;
+  ad: string;
+  soyad: string;
+  kod: string;
+}
+
+/** İlk açılış: karşılama → kimlik → davet kodu → "Katıl". */
+async function kimlikGir(p: Pick<Program, 'ana'>, k: Kimlik) {
+  const s = p.ana;
+  await s.getByRole('button', { name: 'Başlayalım' }).click();
+  await s.getByPlaceholder('11 haneli numaranız').fill(k.tc);
+  await s.getByLabel('Ad', { exact: true }).fill(k.ad);
+  await s.getByLabel('Soyad', { exact: true }).fill(k.soyad);
+  await s.locator('form select').selectOption('Büro Görevlisi');
+  await s.getByRole('button', { name: 'Devam' }).click();
+  await s.getByLabel('Davet kodu').fill(k.kod);
+  await s.getByRole('checkbox').check();
+  await s.getByRole('button', { name: 'Katıl' }).click();
+}
+
+/** PIN'i iki kez yazar, ana ekranı bekler. */
+async function pinBelirle(p: Pick<Program, 'ana'>) {
+  const s = p.ana;
+  await s.getByRole('heading', { name: 'PIN belirleyin' }).waitFor();
+  await pinYaz(s, PIN);
+  await s.getByRole('heading', { name: 'PIN’i tekrar girin' }).waitFor();
+  await pinYaz(s, PIN);
+  await anaEkran(s);
+}
+
+/** Yeni üye: davet koduyla katılır, PIN belirler, ana ekrana gelir. */
+export async function kayitOl(p: Pick<Program, 'ana'>, k: Kimlik) {
+  await kimlikGir(p, k);
+  await pinBelirle(p);
+}
+
+/**
+ * Hesabın ikinci bilgisayarı: `yeni` aynı T.C. ile girer, `eski` bilgisayarda çıkan isteği kullanıcı PIN'iyle
+ * onaylar. İki ekranda görünen onay kodlarını döndürür (aynı olmalıdır).
+ */
+export async function ikinciBilgisayariEkle(yeni: Program, eski: Program, k: Kimlik): Promise<{ yenideki: string; eskideki: string }> {
+  await kimlikGir(yeni, k);
+  await yeni.ana.getByRole('heading', { name: 'Diğer bilgisayarınızdan onaylayın' }).waitFor();
+  const yenideki = ((await yeni.ana.locator('.onay-kodu').textContent()) ?? '').replace(/\D/g, '');
+  await eski.ana.getByText('Yeni giriş isteği').waitFor();
+  const eskideki = ((await eski.ana.locator('.onay-kodu').textContent()) ?? '').replace(/\D/g, '');
+  await eski.ana.getByRole('button', { name: 'Onayla', exact: true }).click();
+  await eski.ana.getByRole('dialog', { name: 'PIN' }).waitFor();
+  await pinYaz(eski.ana, PIN);
+  await pinBelirle(yeni);
+  return { yenideki, eskideki };
+}
+
+/** Kilit ekranında PIN girer, ana ekranı bekler. */
+export async function kilidiAc(p: Program) {
+  await p.ana.getByRole('heading', { name: 'Tekrar hoş geldiniz' }).waitFor();
+  await pinYaz(p.ana, PIN);
+  await anaEkran(p.ana);
+}
+
+/** Kişiyi arayıp sohbet penceresini açar (satıra çift tıklayarak). */
+export async function sohbetAc(p: Program, adSoyad: string): Promise<Page> {
+  const pencere = p.app.waitForEvent('window');
+  await p.ana.getByPlaceholder('Kişi ya da vakıf ara').fill(adSoyad);
+  await kisiSatiri(p, adSoyad).dblclick();
+  const s = await pencere;
+  await s.getByPlaceholder('Mesaj yazın…').waitFor();
+  await p.ana.getByPlaceholder('Kişi ya da vakıf ara').fill('');
+  return s;
+}
+
+/**
+ * Listedeki grubun ya da çoklu sohbetin penceresini açar (satıra çift tıklayarak). `eski`: üyesi olunmayan sohbet;
+ * penceresinde yazma alanı yerine "yeni mesaj gönderemezsiniz" şeridi durur.
+ */
+export async function grupSohbetiAc(p: Program, ad: string, eski = false): Promise<Page> {
+  const pencere = p.app.waitForEvent('window');
+  await kisiSatiri(p, ad).dblclick();
+  const s = await pencere;
+  await (eski ? s.locator('.engel-serit', { hasText: 'yeni mesaj gönderemezsiniz' }) : s.getByPlaceholder('Mesaj yazın…')).waitFor();
+  return s;
+}
+
+/**
+ * Pencereyi kullanıcının × düğmesiyle kapattığı gibi kapatır. Sayfayı Playwright'tan kapatmak pencereyi yok eder,
+ * `close` olayını atlar: çoklu sohbetten çıkış o olaya bağlıdır.
+ */
+export async function pencereyiKapat(p: Program, s: Page) {
+  await p.app.evaluate(({ BrowserWindow }, adres) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === adres)?.close(), s.url());
+}
+
+const hatirlatmaSayfasi = (p: Program) => p.app.windows().find((s) => !s.isClosed() && s.url().endsWith('#/hatirlatma'));
+/** Zamanı gelen hatırlatıcıların penceresi açık mı? */
+export const hatirlatmaAcik = (p: Program) => !!hatirlatmaSayfasi(p);
+
+/** Zamanı gelen hatırlatıcıların penceresi; açılana dek bekler. */
+export async function hatirlatmaPenceresi(p: Program, ms = 15_000): Promise<Page> {
+  for (const son = Date.now() + ms; ; await new Promise((r) => setTimeout(r, 100))) {
+    const s = hatirlatmaSayfasi(p);
+    if (s) return s;
+    if (Date.now() > son) throw new Error('Hatırlatıcı penceresi açılmadı');
+  }
+}
+
+/** Sohbet penceresinde mesaj yazıp gönderir; kendi balonunun görünmesini bekler. */
+export async function mesajYaz(sohbet: Page, metin: string) {
+  await sohbet.getByPlaceholder('Mesaj yazın…').fill(metin);
+  await sohbet.getByRole('button', { name: 'Gönder', exact: true }).click();
+  await sohbet.locator('.balon.giden', { hasText: metin }).waitFor();
+}
+
+/** Ana penceredeki listede kişinin satırı. */
+export const kisiSatiri = (p: Program, adSoyad: string) => p.ana.locator('.satir', { hasText: adSoyad }).first();
+
+/** Kişi, bu programın listesinde verilen durumda görünene kadar bekler. */
+export const kisiDurumu = (p: Program, adSoyad: string, durum: Durum, ms = 10_000) =>
+  kisiSatiri(p, adSoyad).locator(`.avatar-nokta.${durum}`).waitFor({ timeout: ms });
+
+const durumSecici = (p: Program) => p.ana.locator('.durum-secici select');
+
+/** Programın kendi durumu (ana penceredeki seçici) verilen değer olana kadar bekler. */
+export const kendiDurumu = (p: Program, durum: Durum, ms = 10_000) => p.ana.locator(`.durum-secici.${durum}`).waitFor({ timeout: ms });
+
+/** Kullanıcı durumunu elle seçer. */
+export const durumSec = (p: Program, durum: Durum) => durumSecici(p).selectOption(durum);

@@ -1,0 +1,145 @@
+import { grupMu, sohbetGrubu, type Durum, type Grup, type Kisi, type ListeKisi } from '@sydv/shared';
+import type { GecmisKayit, KisiListesi, SohbetOzeti } from '../ortak';
+
+/** Kişi listesinde gösterilen son mesaj özeti. */
+export const ozet = (m: GecmisKayit): SohbetOzeti => ({
+  metin: m.silindi ? 'Bu mesaj silindi' : m.dosya ? `Dosya: ${m.dosya.ad}` : (m.metin ?? '').replace(/\s+/g, ' ').slice(0, 120),
+  zaman: m.zaman,
+  giden: m.yon === 'giden',
+});
+
+/**
+ * Ana penceredeki listenin durumu: bilinen kişiler (favoriler, sohbet edilenler, "Tüm kullanıcılar"),
+ * sohbet sırası, son mesaj özetleri ve okunmamış sayıları. Ağa ve diske dokunmaz; değişiklikleri
+ * pencerelere duyurmak çağıranın işidir.
+ */
+export class KisiDeposu {
+  private kisiler = new Map<number, ListeKisi>();
+  private gruplar = new Map<number, Grup>();
+  /** Bugüne dek görülen grupların son bilinen bilgisi: üyeliği biten grubun adı sunucudan alınamaz, buradan okunur. */
+  private bilinenGruplar = new Map<number, Grup>();
+  /** Grup listesi en az bir kez alındı (saklı listeden ya da sunucudan); alınmadan hiçbir grup "eski" sayılmaz. */
+  private gruplarAlindi = false;
+  /** Yerel geçmişi olan sohbetler, en yeni önce. */
+  private sohbetler: number[] = [];
+  /** Geçici "Tüm kullanıcılar" listesi. */
+  private tumu: number[] = [];
+  private ozetler = new Map<number, SohbetOzeti>();
+  private okunmamis = new Map<number, number>();
+
+  liste(): Omit<KisiListesi, 'sessiz'> {
+    return {
+      kisiler: [...this.kisiler.values()],
+      gruplar: [...this.gruplar.values()],
+      eskiGruplar: this.eskiGruplar(),
+      sohbetler: this.sohbetler,
+      okunmamis: Object.fromEntries(this.okunmamis),
+      ozetler: Object.fromEntries(this.ozetler),
+      tumu: this.tumu,
+    };
+  }
+
+  get(id: number) {
+    return this.kisiler.get(id);
+  }
+
+  has(id: number) {
+    return this.kisiler.has(id);
+  }
+
+  /** `eski`: saklı listeden gelen, üyeliği bitmiş grupların son bilinen bilgisi. */
+  gruplariAyarla(liste: Grup[], eski: Grup[] = []) {
+    for (const g of [...eski, ...liste]) this.bilinenGruplar.set(g.id, g);
+    this.gruplar = new Map(liste.map((g) => [g.id, g]));
+    this.gruplarAlindi = true;
+  }
+
+  grup(id: number) {
+    return this.gruplar.get(id);
+  }
+
+  /**
+   * Üyesi olmadığım ama bu bilgisayarda yazışması duran gruplar (ayrıldım, çıkarıldım ya da sohbet kapandı), son
+   * yazışılan önce. Yazışma okunur kalır; kullanıcı sohbeti silince buradan da düşer. Adı hiç bilinmeyen (bu kural
+   * gelmeden önce çıkılmış ya da geçmişi başka bilgisayardan aktarılmış) grup adsız listelenir ki silinebilsin.
+   */
+  eskiGruplar(): Grup[] {
+    if (!this.gruplarAlindi) return [];
+    return this.sohbetler
+      .filter((id) => grupMu(id) && !this.gruplar.has(sohbetGrubu(id)))
+      .map((id) => this.bilinenGruplar.get(sohbetGrubu(id)) ?? { id: sohbetGrubu(id), ad: 'Eski sohbet', vakif: false, coklu: false, yonetici: false, uye_sayisi: 0 });
+  }
+
+  /** Durumu izlenecek kişiler (sunucu en çok 2000 kabul eder). */
+  izlenecekler() {
+    return [...this.kisiler.keys()].slice(0, 2000);
+  }
+
+  ayarla(k: ListeKisi) {
+    this.kisiler.set(k.id, k);
+  }
+
+  /** Oturum açılınca: kişiler favorilerle, sohbetler yerel geçmişle yeniden kurulur. */
+  yenidenKur(favoriler: ListeKisi[], sohbetler: number[]) {
+    this.kisiler = new Map(favoriler.map((k) => [k.id, k]));
+    this.sohbetler = sohbetler;
+  }
+
+  tumunuAyarla(liste: ListeKisi[]) {
+    for (const k of liste) this.kisiler.set(k.id, k);
+    this.tumu = liste.map((k) => k.id);
+  }
+
+  /** Bilinen bir kişinin durumu değişti; bilinmiyorsa false. */
+  durumDegisti(id: number, durum: Durum, mesaj: string, son_gorulme: string | null) {
+    const k = this.kisiler.get(id);
+    if (!k) return false;
+    this.kisiler.set(id, { ...k, durum, durum_mesaji: mesaj, son_gorulme });
+    return true;
+  }
+
+  /** Bilinen bir kişinin profili (ad, ünvan, fotoğraf) değişti; bilinmiyorsa false. */
+  profilDegisti(kisi: Kisi) {
+    const k = this.kisiler.get(kisi.id);
+    if (!k) return false;
+    this.kisiler.set(kisi.id, { ...k, ...kisi });
+    return true;
+  }
+
+  /** Son mesaj yoksa (hepsi silindi) özet kalkar. */
+  ozetAyarla(id: number, son: GecmisKayit | undefined) {
+    if (son) this.ozetler.set(id, ozet(son));
+    else this.ozetler.delete(id);
+  }
+
+  /** Sohbet en üste alınır (son mesaj verilirse özeti de güncellenir). */
+  sohbeteEkle(id: number, son?: GecmisKayit) {
+    if (son) this.ozetAyarla(id, son);
+    if (this.sohbetler[0] !== id) this.sohbetler = [id, ...this.sohbetler.filter((x) => x !== id)];
+  }
+
+  sohbetSil(id: number) {
+    this.sohbetler = this.sohbetler.filter((x) => x !== id);
+    this.okunmamis.delete(id);
+    this.ozetler.delete(id);
+  }
+
+  okunmamisArtir(id: number) {
+    this.okunmamis.set(id, (this.okunmamis.get(id) ?? 0) + 1);
+  }
+
+  okundu(id: number) {
+    this.okunmamis.delete(id);
+  }
+
+  temizle() {
+    this.kisiler.clear();
+    this.gruplar.clear();
+    this.bilinenGruplar.clear();
+    this.gruplarAlindi = false;
+    this.sohbetler = [];
+    this.tumu = [];
+    this.ozetler.clear();
+    this.okunmamis.clear();
+  }
+}

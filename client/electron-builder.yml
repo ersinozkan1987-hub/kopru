@@ -1,0 +1,44 @@
+appId: tr.sydv.mesaj
+electronVersion: 45.5.0
+# İç ad: exe'nin ve kurulum klasörünün adıdır; package.json'daki aynı ad da veri klasörünün (%APPDATA%\SYDV Mesaj:
+# hesap, anahtarlar, yazışma geçmişi). Değiştirilmez. Kullanıcının gördüğü ad "Köprü"dür: kısayol ve kaldırma adı
+# aşağıda, Görev Yöneticisi'ndeki ad build/gorunen-ad.cjs içinde, indirilen dosyanın adı kılavuz sayfasında verilir.
+productName: SYDV Mesaj
+directories:
+  output: release
+  buildResources: build
+asarUnpack:
+  - "**/*.node"
+files:
+  - out/**
+  - package.json
+  - build/ikon.ico
+extraResources:
+  - from: ../guncelleme-penceresi/dist/kopru-guncelleme.exe
+    to: kopru-guncelleme.exe
+# Electron sigortaları: kurulu programın dosyalarını değiştirerek ya da onu başka kod çalıştırmaya zorlayarak araya
+# girmeyi zorlaştırır. Program app.asar'ın bütünlüğünü açılışta ve okurken denetler, tutmazsa açılmaz; yalnızca
+# app.asar'dan yüklenir; ELECTRON_RUN_AS_NODE, NODE_OPTIONS ve --inspect yok sayılır. Yayından önce paketin kendisi
+# sınanır (paket-test/): sigortalar yanlış kurulursa program hiç açılmaz ve kendini güncelleyemez.
+# Kapsamadığı: app.asar.unpacked altındaki .node dosyaları ve exe'nin kendisi (Windows kod imzası yok).
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+win:
+  target: nsis
+  icon: build/ikon.ico
+nsis:
+  include: build/installer.nsh
+  # Kurulum kullanıcının kendi klasörüne yapılır; sihirbaz "kimler için" ve "hangi klasöre" diye sormaz
+  # (build/installer.nsh, customInstallMode). Korumalı klasöre kurulan program her güncellemede yönetici onayı ister.
+  oneClick: false
+  perMachine: false
+  createDesktopShortcut: true
+  shortcutName: Köprü
+  uninstallDisplayName: Köprü
+publish:
+  provider: generic
+  url: https://mesaj.ersinozkan.com/indir/

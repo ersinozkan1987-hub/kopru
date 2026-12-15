@@ -1,0 +1,17 @@
+node_modules/
+dist/
+out/
+release/
+*.log
+.env
+__pycache__/
+*.dist/
+*.build/
+*.onefile-build/
+.pytest_cache/
+.vite/
+coverage/
+# Sırlar ve anahtarlar depoya girmez (güncelleme imza anahtarı ~/.sydv_mesaj altında)
+.env.*
+*.pem
+*.key

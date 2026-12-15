@@ -1,0 +1,11 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": []
+  },
+  "include": ["src/renderer/src", "src/preload/api.ts", "src/ortak.ts", "src/hatirlatma.ts", "vitrin/sahte.ts", "vitrin/giris.ts"]
+}

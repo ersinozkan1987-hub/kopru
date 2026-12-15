@@ -1,0 +1,841 @@
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { DUZENLEME_SURESI_MS, grupMu, SILME_SURESI_MS, sohbetGrubu, type GrupAyrinti, type ListeKisi } from '@sydv/shared';
+import type { GecmisKayit, KisiListesi } from '../../ortak';
+import { sohbetApi as api, hataMetni } from './api';
+import { gunAnahtari, gunEtiketi, katla, saatYaz } from './bicim';
+import { Ikon } from './Ikon';
+import { CokluSohbetAc, GrupAvatar, GrupUyeleri, MesajBilgisi } from './Grup';
+import { IletPenceresi, type IletHedefi } from './Ilet';
+import { Avatar, BaglamMenusu, Onay, useDakika, tamAd } from './ortak';
+import { AramaCubugu, DosyaKarti, EMOJILER, ESKI_UYE, IfadeRozet, IfadeSecici, Isaret, SohbetUstu, Vurgulu, Yazma, type Adli } from './SohbetParcalari';
+
+const saat = (z: string) => saatYaz(new Date(z));
+
+const ozetMetni = (m: GecmisKayit) => (m.dosya ? `📎 ${m.dosya.ad}` : (m.metin ?? ''));
+
+/** Kendi metin mesajım, gönderildikten sonraki 15 dakika içinde düzenlenebilir. */
+const duzenlenebilir = (m: GecmisKayit) =>
+  m.yon === 'giden' && !m.silindi && m.metin !== undefined && Date.now() - Date.parse(m.zaman) <= DUZENLEME_SURESI_MS;
+
+/** Kendi mesajım, gönderildikten sonraki 24 saat içinde herkesten silinebilir; gönderilemeyen mesaj kimseye ulaşmamıştır. */
+const herkestenSilinebilir = (m: GecmisKayit) =>
+  m.yon === 'giden' && !m.silindi && m.durum !== 'hata' && Date.now() - Date.parse(m.zaman) <= SILME_SURESI_MS;
+
+/** Kişisel sohbette `sohbetId` karşıdaki kişinin kimliğidir; grup sohbetinde grubun kimliğinin eksilisi. */
+/** `tazele`: Köprü kilidi her açıldığında artar; kilitliyken kaçırılan değişiklikler yeniden okunur (yazılan taslak durur). */
+export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: number }) {
+  const grupta = grupMu(sohbetId);
+  /** Yalnızca grup sohbetinde anlamlı. */
+  const grupId = sohbetGrubu(sohbetId);
+  const [kisi, setKisi] = useState<ListeKisi | null>(null);
+  const [grup, setGrup] = useState<GrupAyrinti | null>(null);
+  /** Gruptan çıkarıldım ya da ayrıldım: geçmiş okunur, yazılamaz. */
+  const [uyeDegil, setUyeDegil] = useState(false);
+  const [uyelerAcik, setUyelerAcik] = useState(false);
+  /** Üst şeritteki "Kişi ekle": kişisel sohbette çoklu sohbet açma penceresi, çoklu sohbette kişi seçici açık üye penceresi. */
+  const [ekleAcik, setEkleAcik] = useState(false);
+  /** Çoklu sohbetin son bilinen üyeleri: pencere açıkken eklenenleri ayırt etmek için. */
+  const uyeIdleri = useRef<Set<number> | null>(null);
+  const [benId, setBenId] = useState(0);
+  const [mesajlar, setMesajlar] = useState<GecmisKayit[]>([]);
+  const [metin, setMetin] = useState('');
+  const [yaziyor, setYaziyor] = useState(false);
+  /** Grupta yazan üye. */
+  const [yazan, setYazan] = useState<number | undefined>();
+  const [bilgiMesaji, setBilgiMesaji] = useState<string | null>(null);
+  const [hata, setHata] = useState('');
+  const [numara, setNumara] = useState<string | null>(null);
+  const [surukle, setSurukle] = useState(false);
+  const [yanit, setYanit] = useState<GecmisKayit | null>(null);
+  const [duzenlenen, setDuzenlenen] = useState<GecmisKayit | null>(null);
+  /** Düzenlemeye geçmeden önce kutuda yazılı olan taslak; düzenleme bitince geri gelir. */
+  const taslak = useRef('');
+  const [ifadeSecici, setIfadeSecici] = useState<string | null>(null);
+  const [ifadeGenis, setIfadeGenis] = useState(false);
+  const [ifadeAsagi, setIfadeAsagi] = useState(false);
+  const [ifadeKart, setIfadeKart] = useState<string | null>(null);
+  const [emojiAcik, setEmojiAcik] = useState(false);
+  const [vurgu, setVurgu] = useState<string | null>(null);
+  /** Kişi listesi: sessize alma durumu ve iletme penceresi için. */
+  const [liste, setListe] = useState<KisiListesi | null>(null);
+  /** Mesajın "Diğer işlemler" menüsü (⋯ düğmesi ya da sağ tık). */
+  const [menu, setMenu] = useState<{ m: GecmisKayit; x: number; y: number } | null>(null);
+  const menuKapat = useCallback(() => setMenu(null), []);
+  const [silinecek, setSilinecek] = useState<GecmisKayit | null>(null);
+  const [iletilecek, setIletilecek] = useState<GecmisKayit | null>(null);
+  /** Son iletmenin gittiği sohbetler: şeritte adları görünür, ada tıklayınca o sohbet açılır. */
+  const [iletilen, setIletilen] = useState<IletHedefi[]>([]);
+  const [aramaAcik, setAramaAcik] = useState(false);
+  const [arama, setArama] = useState('');
+  /** Seçili arama sonucunun sondan sırası (0: en yeni). */
+  const [bulunanSira, setBulunanSira] = useState(0);
+  const aramaAlani = useRef<HTMLInputElement>(null);
+  const kutu = useRef<HTMLDivElement>(null);
+  /** Mesaj kutusu en altta (ya da ona yakın) mı; ilk açılışta ve kendi gönderimimde alta inilir. */
+  const altta = useRef(true);
+  const alan = useRef<HTMLTextAreaElement>(null);
+  const sonYaziyor = useRef(0);
+  /** Güncel taslak; ezberlenmiş mesaj listesindeki işleyiciler eski bir kopyayı görmesin diye. */
+  const metinRef = useRef(metin);
+  metinRef.current = metin;
+  /** Dakikada bir artar: "düzenlenebilir" süresi dolan mesajın düğmesi kendiliğinden kalkar. */
+  const dakika = useDakika();
+
+  useEffect(() => {
+    /** Üyesi olmadığım grup: bu bilgisayarda duran yazışma, grubun son bilinen adıyla okunur. */
+    const eskiYukle = () =>
+      api.eskiGrup(grupId).then(
+        (e) => e && (setGrup((g) => g ?? e), setUyeDegil(true)),
+        () => {},
+      );
+    const grupYukle = () =>
+      api.grup(grupId).then(
+        (g) => {
+          if (!g) return void (setUyeDegil(true), setUyelerAcik(false), setEkleAcik(false), eskiYukle());
+          // Çoklu sohbete herkes kişi ekleyebilir. Yazanlar kimin okuduğunu bilsin diye pencere açıkken eklenenler
+          // mesajların arasında haber verilir; bu satır yalnızca pencerededir, geçmişe yazılmaz.
+          const onceki = uyeIdleri.current;
+          uyeIdleri.current = new Set(g.uyeler.map((u) => u.id));
+          const eklenen = g.coklu && onceki ? g.uyeler.filter((u) => !onceki.has(u.id)) : [];
+          if (eklenen.length > 0) {
+            const zaman = new Date().toISOString();
+            setMesajlar((m) => [
+              ...m,
+              ...eklenen.map((u): GecmisKayit => ({ mesaj_id: `eklendi-${u.id}-${zaman}`, yon: 'bilgi', zaman, durum: 'gonderildi', metin: `${tamAd(u)} sohbete eklendi` })),
+            ]);
+          }
+          setGrup(g);
+          setUyeDegil(false);
+        },
+        // Ağ ya da sunucu hatası üyeliğin bittiği anlamına gelmez: durum değişmez, bağlantı gelince yeniden sorulur.
+        // Üyeliğin bittiği önceden biliniyorsa yazışma bağlantı olmadan da okunur.
+        () => void eskiYukle(),
+      );
+    if (grupta) void grupYukle();
+    else void api.kisi(sohbetId).then(setKisi);
+    void api.ben().then((b) => setBenId(b?.id ?? 0));
+    void api.kisiler().then(setListe, () => {});
+    void api.gecmis(sohbetId).then(setMesajlar);
+    const okundu = () => document.hasFocus() && void api.okundu(sohbetId);
+    okundu();
+    window.addEventListener('focus', okundu);
+    let yaziyorZaman: ReturnType<typeof setTimeout>;
+    /** Tek mesajın değişen alanlarını yerinde günceller. */
+    const yamala = (mesajId: string, yama: Partial<GecmisKayit>) =>
+      setMesajlar((m) => m.map((x) => (x.mesaj_id === mesajId ? { ...x, ...yama } : x)));
+    const kaldir = api.olay((o) => {
+      if (o.t === 'kisiler') {
+        setListe(o);
+        const k = o.kisiler.find((x) => x.id === sohbetId);
+        // Liste her olayda baştan gelir. Kişi değişmediyse eski nesne kalır; yoksa mesaj listesi boşuna yeniden kurulur.
+        if (k) setKisi((eski) => (eski && JSON.stringify(eski) === JSON.stringify(k) ? eski : k));
+      }
+      // Silinen mesaj geçmişten yeniden okunur (herkesten silinende yerinde "silindi" kaydı ve temizlenen alıntılar gelir).
+      if (o.t === 'mesaj_silindi' && o.kisi_id === sohbetId) void api.gecmis(sohbetId).then(setMesajlar);
+      if (grupta && ((o.t === 'grup' && o.grup_id === grupId) || (o.t === 'baglanti' && o.bagli))) void grupYukle();
+      if (o.t === 'mesaj' && o.kisi_id === sohbetId) {
+        setMesajlar((m) => (m.some((x) => x.mesaj_id === o.kayit.mesaj_id) ? m : [...m, o.kayit]));
+        if (o.kayit.yon === 'gelen') {
+          setYaziyor(false);
+          okundu();
+        }
+      }
+      if (o.t === 'mesaj_ifade' && o.kisi_id === sohbetId) yamala(o.mesaj_id, { ifadeler: Object.keys(o.ifadeler).length ? o.ifadeler : undefined });
+      if (o.t === 'mesaj_duzenle' && o.kisi_id === sohbetId) yamala(o.mesaj_id, { metin: o.metin, duzenlendi: o.duzenlendi });
+      if (o.t === 'mesaj_durum' && o.kisi_id === sohbetId) yamala(o.mesaj_id, { durum: o.durum });
+      if (o.t === 'mesaj_uyeler' && o.kisi_id === sohbetId) yamala(o.mesaj_id, { uyeler: o.uyeler });
+      if (o.t === 'yaziyor' && o.kisi_id === sohbetId) {
+        setYazan(o.yazan);
+        setYaziyor(true);
+        clearTimeout(yaziyorZaman);
+        yaziyorZaman = setTimeout(() => setYaziyor(false), 5000);
+      }
+    });
+    return () => {
+      kaldir();
+      window.removeEventListener('focus', okundu);
+    };
+  }, [sohbetId, grupta, tazele]);
+
+  useEffect(() => {
+    const ad = grup ? grup.ad : kisi ? tamAd(kisi) : '';
+    document.title = ad ? `${ad} — Köprü` : 'Köprü';
+  }, [kisi, grup]);
+
+  // Silinen mesaj yanıtlanmaz ve düzenlenmez: ona açık yanıt ya da düzenleme kapanır.
+  useEffect(() => {
+    const gitti = (x: GecmisKayit | null) => !!x && !mesajlar.some((m) => m.mesaj_id === x.mesaj_id && !m.silindi);
+    if (gitti(yanit)) setYanit(null);
+    if (gitti(duzenlenen)) duzenlemeyiBitir();
+  }, [mesajlar, yanit, duzenlenen]);
+
+  // Ctrl+F sohbette aramayı açar; arama açıksa kutudaki yazıyı seçer.
+  useEffect(() => {
+    const ac = (e: globalThis.KeyboardEvent) => {
+      if (!e.ctrlKey || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f') return;
+      e.preventDefault();
+      setAramaAcik(true);
+      aramaAlani.current?.focus();
+      aramaAlani.current?.select();
+    };
+    window.addEventListener('keydown', ac);
+    return () => window.removeEventListener('keydown', ac);
+  }, []);
+
+  useEffect(() => {
+    if (!iletilen.length) return;
+    const z = setTimeout(() => setIletilen([]), 10_000);
+    return () => clearTimeout(z);
+  }, [iletilen]);
+
+  /** Sohbet başlığı (kişi ya da grup) geldi: mesaj kutusu ancak o zaman çizilir, ilk kaydırma da o zaman yapılır. */
+  const yuklendi = grupta ? !!grup : !!kisi;
+
+  // Yalnızca mesaj kutusu kaydırılır; scrollIntoView bütün pencereyi kaydırıp içeriği gizleyebiliyordu.
+  useLayoutEffect(() => {
+    const k = kutu.current;
+    // Kullanıcı yukarıda eski mesajları okuyorsa yeni mesaj ya da "yazıyor" onu alta çekmez.
+    if (k && altta.current) k.scrollTop = k.scrollHeight;
+  }, [mesajlar.length, yaziyor, yuklendi]);
+
+  // Mesaj kutusu küçülünce (altına şerit, yanıt ya da düzenleme gelince, pencere daralınca) en alttaki kullanıcı altta kalır.
+  useEffect(() => {
+    const k = kutu.current;
+    if (!k) return;
+    const izle = new ResizeObserver(() => {
+      if (altta.current) k.scrollTop = k.scrollHeight;
+    });
+    izle.observe(k);
+    return () => izle.disconnect();
+  }, [yuklendi]);
+
+  // Yazı alanı içeriğe göre büyür (en çok 140 px).
+  useLayoutEffect(() => {
+    const a = alan.current;
+    if (!a) return;
+    a.style.height = '44px';
+    a.style.height = `${Math.min(a.scrollHeight + 3, 140)}px`;
+  }, [metin]);
+
+  const engelli = !!kisi?.engelli;
+  /** Yazılamayan sohbet (engellediğim kişi ya da üyesi olmadığım grup): yanıt, düzenleme, ifade ve dosya kapalıdır. */
+  const kapali = engelli || uyeDegil;
+  const sessiz = !!liste?.sessiz.includes(sohbetId);
+  const calistir = (p: Promise<unknown>) => {
+    setHata('');
+    p.catch((e) => setHata(hataMetni(e)));
+  };
+
+  // Açık ifade seçicisi / emoji paneli dışarı tıklanınca ya da Esc ile kapanır.
+  useEffect(() => {
+    if (!ifadeSecici && !emojiAcik && !ifadeKart) return;
+    const kapat = (e: Event) => {
+      if (
+        e instanceof KeyboardEvent ? e.key === 'Escape' : !(e.target as Element).closest('.ifade-secici, .emoji-panel, .emoji-dugme, .ifade-alan')
+      ) {
+        setIfadeSecici(null);
+        setEmojiAcik(false);
+        setIfadeKart(null);
+      }
+    };
+    document.addEventListener('mousedown', kapat);
+    document.addEventListener('keydown', kapat);
+    return () => {
+      document.removeEventListener('mousedown', kapat);
+      document.removeEventListener('keydown', kapat);
+    };
+  }, [ifadeSecici, emojiAcik, ifadeKart]);
+
+  function gonder() {
+    if (!metin.trim()) return;
+    if (duzenlenen) {
+      if (metin.trim() !== duzenlenen.metin) calistir(api.mesajDuzenle(sohbetId, duzenlenen.mesaj_id, metin));
+      duzenlemeyiBitir();
+      return;
+    }
+    altta.current = true;
+    calistir(api.mesajGonder(sohbetId, metin, yanit?.mesaj_id));
+    setMetin('');
+    setYanit(null);
+    alan.current?.focus();
+  }
+
+  function duzenle(m: GecmisKayit) {
+    if (!duzenlenen) taslak.current = metinRef.current;
+    setYanit(null);
+    setIfadeSecici(null);
+    setEmojiAcik(false);
+    setDuzenlenen(m);
+    setMetin(m.metin ?? '');
+    requestAnimationFrame(() => {
+      const a = alan.current;
+      a?.focus();
+      a?.setSelectionRange(a.value.length, a.value.length);
+    });
+  }
+
+  function duzenlemeyiBitir() {
+    setDuzenlenen(null);
+    setMetin(taslak.current);
+    taslak.current = '';
+    alan.current?.focus();
+  }
+
+  function yanitla(m: GecmisKayit) {
+    if (duzenlenen) duzenlemeyiBitir();
+    setYanit(m);
+    setIfadeSecici(null);
+    alan.current?.focus();
+  }
+
+  // Açılan seçici görünür alanın dışında kalmasın.
+  useEffect(() => {
+    if (ifadeSecici) document.querySelector('.ifade-secici')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [ifadeSecici, ifadeGenis]);
+
+  /** Seçicinin üstte yeri yoksa (sohbetin başındaki mesajlar) aşağı açılır. */
+  function seciciYonu(dugme: Element, gereken: number) {
+    const satir = dugme.closest('.balon-satir')?.getBoundingClientRect();
+    const ust = kutu.current?.getBoundingClientRect().top ?? 0;
+    setIfadeAsagi(!!satir && satir.top - ust < gereken);
+  }
+
+  function ifadeSec(m: GecmisKayit, ifade: string) {
+    setIfadeSecici(null);
+    setIfadeKart(null);
+    // Aynı ifadeye yeniden basmak onu kaldırır.
+    calistir(api.ifadeBirak(sohbetId, m.mesaj_id, m.ifadeler?.ben === ifade ? '' : ifade));
+  }
+
+  /** Alıntıya tıklanınca asıl mesaja gidilir ve kısa süre vurgulanır. */
+  function mesajaGit(id: string) {
+    const el = document.getElementById(`m-${id}`);
+    if (!el) return;
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    setVurgu(id);
+    setTimeout(() => setVurgu((v) => (v === id ? null : v)), 1600);
+  }
+
+  function aramayiKapat() {
+    setAramaAcik(false);
+    setArama('');
+    setBulunanSira(0);
+    alan.current?.focus();
+  }
+
+  function emojiEkle(e: string) {
+    const a = alan.current;
+    const bas = a?.selectionStart ?? metin.length;
+    const son = a?.selectionEnd ?? metin.length;
+    setMetin(metin.slice(0, bas) + e + metin.slice(son));
+    requestAnimationFrame(() => {
+      a?.focus();
+      a?.setSelectionRange(bas + e.length, bas + e.length);
+    });
+  }
+
+  function dosyalar(liste: FileList) {
+    for (const f of Array.from(liste)) calistir(api.dosyaGonder(sohbetId, f));
+  }
+
+  function metniYaz(yeni: string) {
+    setMetin(yeni);
+    if (Date.now() - sonYaziyor.current > 3000) {
+      sonYaziyor.current = Date.now();
+      api.yaziyor(sohbetId);
+    }
+  }
+
+  function tus(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === 'Escape' && duzenlenen) duzenlemeyiBitir();
+    else if (e.key === 'Escape' && yanit) setYanit(null);
+    // Boş kutuda yukarı ok: son mesajımı düzenle (Telegram, Slack gibi).
+    if (e.key === 'ArrowUp' && !metin && !duzenlenen) {
+      const son = [...mesajlar].reverse().find((x) => x.yon === 'giden');
+      if (son && duzenlenebilir(son)) {
+        e.preventDefault();
+        duzenle(son);
+      }
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      gonder();
+    }
+  }
+
+  const uyeler = new Map((grup?.uyeler ?? []).map((u) => [u.id, u]));
+  const uye = (id?: number): Adli => (id !== undefined && uyeler.get(id)) || ESKI_UYE;
+  const baslik = grup ? grup.ad : kisi ? tamAd(kisi) : '';
+  /** Bir mesajı yazanın adı: ben, kişisel sohbette karşı kişi, grupta o üye. */
+  const yazanAdi = (ben: boolean, id?: number) => (ben ? 'Siz' : grup ? `${uye(id).ad} ${uye(id).soyad}` : baslik);
+
+  /** Aranan yazı (katlanmış); arama kapalıyken boş. */
+  const aranan = aramaAcik ? katla(arama.trim()) : '';
+  /** Arananı içeren mesajlar, eskiden yeniye. Pencereye yüklenen mesajlarda aranır. */
+  const bulunanlar = useMemo(
+    () =>
+      aranan
+        ? mesajlar.filter((m) => m.yon !== 'bilgi' && !m.silindi && [m.metin, m.dosya?.ad].some((s) => s !== undefined && katla(s).includes(aranan)))
+        : [],
+    [mesajlar, aranan],
+  );
+  const sira = Math.max(0, Math.min(bulunanSira, bulunanlar.length - 1));
+  const secili = bulunanlar[bulunanlar.length - 1 - sira]?.mesaj_id;
+
+  // Seçilen sonuç mesaj kutusunun ortasına kaydırılır.
+  useEffect(() => {
+    if (secili) document.getElementById(`m-${secili}`)?.scrollIntoView({ block: 'center' });
+  }, [secili]);
+
+  /**
+   * Mesaj listesi yalnızca görünümünü etkileyen durum değişince yeniden kurulur; yazı kutusuna basılan her tuşta
+   * yüzlerce balon yeniden çizilmez. İçindeki işleyiciler güncel taslağı `metinRef` üzerinden okur.
+   */
+  const mesajListesi = useMemo(
+    () =>
+      mesajlar.map((m, i) => {
+        const t = new Date(m.zaman);
+        // Gün değişince araya tarih çipi girer.
+        const ayrac = i === 0 || gunAnahtari(new Date(mesajlar[i - 1]!.zaman)) !== gunAnahtari(t) ? gunEtiketi(t, new Date()) : null;
+        return (
+          <div key={m.mesaj_id} style={{ display: 'contents' }}>
+            {ayrac && <div className="cip gun">{ayrac}</div>}
+            {m.yon === 'bilgi' ? (
+              <div className="cip bilgi">{m.metin}</div>
+            ) : (
+              <div
+                id={`m-${m.mesaj_id}`}
+                className={`balon-satir ${m.yon} ${m.ifadeler ? 'ifadeli' : ''} ${vurgu === m.mesaj_id ? 'vurgu' : ''} ${secili === m.mesaj_id ? 'bulunan' : ''}`}
+                onContextMenu={(e) => (e.preventDefault(), setMenu({ m, x: e.clientX, y: e.clientY }))}
+              >
+                <div className={`balon ${m.yon}`}>
+                  {grup && m.yon === 'gelen' && <b className="balon-gonderen">{yazanAdi(false, m.gonderen)}</b>}
+                  {m.silindi ? (
+                    <div className="metin silinmis">
+                      <Ikon ad="engel" boyut={14} />
+                      {m.yon === 'giden' ? 'Bu mesajı sildiniz' : 'Bu mesaj silindi'}
+                    </div>
+                  ) : (
+                    <>
+                      {m.iletildi && (
+                        <span className="iletildi">
+                          <Ikon ad="ilet" boyut={13} />
+                          İletildi
+                        </span>
+                      )}
+                      {m.yanit && (
+                        <button className="alinti" title="Yanıtlanan mesaja git" onClick={() => mesajaGit(m.yanit!.mesaj_id)}>
+                          <b>{yazanAdi(m.yanit.kimden === 'ben', m.yanit.kimden_id)}</b>
+                          {/* Yanıtlanan mesaj herkesten silinince özeti boşaltılır. */}
+                          {m.yanit.ozet ? <span>{m.yanit.ozet}</span> : <span className="silinmis">Bu mesaj silindi</span>}
+                        </button>
+                      )}
+                      {m.dosya && (
+                        <DosyaKarti dosya={m.dosya} aranan={aranan} kaydet={() => calistir(api.dosyaKaydet(sohbetId, m.mesaj_id))} />
+                      )}
+                      {m.metin !== undefined && (
+                        <div className="metin">
+                          <Vurgulu metin={m.metin} aranan={aranan} />
+                        </div>
+                      )}
+                    </>
+                  )}
+                  <div className="balon-alt">
+                    {m.duzenlendi && (
+                      <span className="duzenlendi" title={`Düzenlendi: ${saat(m.duzenlendi)}`}>
+                        düzenlendi
+                      </span>
+                    )}
+                    {saat(m.zaman)}
+                    {m.yon === 'giden' && !m.silindi && <Isaret durum={m.durum} grupta={grupta} />}
+                    {m.yon === 'giden' && !m.silindi && m.durum === 'hata' && (
+                      <button className="yeniden" onClick={() => calistir(api.yenidenGonder(sohbetId, m.mesaj_id))}>
+                        Yeniden dene
+                      </button>
+                    )}
+                  </div>
+                  {m.ifadeler && (
+                    <IfadeRozet
+                      ben={m.ifadeler.ben}
+                      digerleri={Object.entries(m.ifadeler)
+                        .filter(([kim]) => kim !== 'ben')
+                        .map(([kim, ifade]) => ({ kim, ifade, kisi: kim === 'karsi' ? (kisi ?? ESKI_UYE) : uye(Number(kim)) }))}
+                      acik={ifadeKart === m.mesaj_id}
+                      ac={() => {
+                        setIfadeSecici(null);
+                        setIfadeKart(ifadeKart === m.mesaj_id ? null : m.mesaj_id);
+                      }}
+                      kaldir={() => ifadeSec(m, m.ifadeler!.ben!)}
+                    />
+                  )}
+                </div>
+                <div className={`balon-eylem ${ifadeSecici === m.mesaj_id ? 'acik' : ''}`}>
+                  {!kapali && !m.silindi && (
+                    <>
+                      <button
+                        className="ikon-dugme kucuk"
+                        aria-label="İfade bırak"
+                        title="İfade bırak"
+                        onClick={(e) => {
+                          seciciYonu(e.currentTarget, 70);
+                          setIfadeGenis(false);
+                          setIfadeKart(null);
+                          setIfadeSecici(ifadeSecici === m.mesaj_id ? null : m.mesaj_id);
+                        }}
+                      >
+                        <Ikon ad="gulen" boyut={16} />
+                      </button>
+                      <button className="ikon-dugme kucuk" aria-label="Yanıtla" title="Yanıtla" onClick={() => yanitla(m)}>
+                        <Ikon ad="yanitla" boyut={16} />
+                      </button>
+                      {duzenlenebilir(m) && (
+                        <button
+                          className="ikon-dugme kucuk"
+                          aria-label="Düzenle"
+                          title="Düzenle (gönderdikten sonra 15 dakika)"
+                          onClick={() => duzenle(m)}
+                        >
+                          <Ikon ad="kalem" boyut={16} />
+                        </button>
+                      )}
+                    </>
+                  )}
+                  <button
+                    className="ikon-dugme kucuk"
+                    aria-label="Diğer işlemler"
+                    aria-haspopup="menu"
+                    title="Diğer işlemler: ilet, sil"
+                    onClick={(e) => {
+                      const r = e.currentTarget.getBoundingClientRect();
+                      setMenu({ m, x: r.left, y: r.bottom + 4 });
+                    }}
+                  >
+                    <Ikon ad="diger" boyut={16} />
+                  </button>
+                  {ifadeSecici === m.mesaj_id && (
+                    <IfadeSecici
+                      benim={m.ifadeler?.ben}
+                      asagi={ifadeAsagi}
+                      genis={ifadeGenis}
+                      sec={(ifade) => ifadeSec(m, ifade)}
+                      genislet={(dugme) => {
+                        if (!ifadeGenis) seciciYonu(dugme, 280);
+                        setIfadeGenis(!ifadeGenis);
+                      }}
+                    />
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      }),
+    [mesajlar, vurgu, grup, kisi, ifadeKart, ifadeSecici, ifadeGenis, ifadeAsagi, kapali, grupta, sohbetId, duzenlenen, dakika, aranan, secili],
+  );
+
+  if (grupta ? !grup : !kisi)
+    return (
+      <div className="bos" style={{ height: '100%', justifyContent: 'center' }}>
+        {uyeDegil ? 'Bu sohbetin üyesi değilsiniz ya da sohbet kapandı.' : <div className="donen" />}
+      </div>
+    );
+
+  return (
+    <div
+      className={`sohbet ${surukle ? 'surukle' : ''}`}
+      onDragOver={(e) => (e.preventDefault(), !kapali && setSurukle(true))}
+      onDragLeave={(e) => e.currentTarget === e.target && setSurukle(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setSurukle(false);
+        if (!kapali) dosyalar(e.dataTransfer.files);
+      }}
+    >
+      <SohbetUstu
+        grup={grup}
+        kisi={kisi}
+        uyeDegil={uyeDegil}
+        uyelerAcik={uyelerAcik}
+        uyeleriAc={() => setUyelerAcik(true)}
+        kisiEkle={() => setEkleAcik(true)}
+        numaraAcik={!!numara}
+        favoriDegistir={() => kisi && calistir(kisi.favori ? api.favoriCikar(sohbetId) : api.favoriEkle(sohbetId))}
+        numaraDegistir={() => (numara ? setNumara(null) : calistir(api.guvenlikNumarasi(sohbetId).then(setNumara)))}
+        aramaAcik={aramaAcik}
+        aramaDegistir={() => (aramaAcik ? aramayiKapat() : setAramaAcik(true))}
+        sessiz={sessiz}
+        sessizDegistir={() => calistir(api.sessizeAl(sohbetId, !sessiz))}
+      />
+
+      {aramaAcik && (
+        <AramaCubugu
+          alan={aramaAlani}
+          metin={arama}
+          yaz={(s) => (setArama(s), setBulunanSira(0))}
+          sira={sira}
+          toplam={bulunanlar.length}
+          eskiye={() => setBulunanSira(Math.max(0, Math.min(sira + 1, bulunanlar.length - 1)))}
+          yeniye={() => setBulunanSira(Math.max(sira - 1, 0))}
+          kapat={aramayiKapat}
+        />
+      )}
+
+      {numara && kisi && (
+        <div className="guvenlik">
+          <b>Güvenlik numarası</b>
+          <code>{numara}</code>
+          <span>Bu numarayı {kisi.ad} ile telefonda ya da yüz yüze karşılaştırın; aynıysa yazışmanıza kimse aracı olamaz.</span>
+        </div>
+      )}
+
+      <div
+        className="mesajlar"
+        ref={kutu}
+        onScroll={(e) => {
+          const k = e.currentTarget;
+          altta.current = k.scrollHeight - k.scrollTop - k.clientHeight < 80;
+        }}
+      >
+        <div className="cip sifre">
+          <Ikon ad="kilit" boyut={13} />
+          Mesajlar uçtan uca şifreli
+        </div>
+        {mesajlar.length === 0 && (
+          <div className="bos">
+            {grup ? <GrupAvatar boyut={64} /> : kisi && <Avatar kisi={kisi} boyut={64} />}
+            <div>
+              <b style={{ color: 'var(--yazi)' }}>{baslik}</b>
+              <br />
+              İlk mesajı siz gönderin. Mesajlar yalnızca bu bilgisayarda saklanır.
+            </div>
+          </div>
+        )}
+        {mesajListesi}
+        {yaziyor && grup && <div className="yaziyor-ad">{`${uye(yazan).ad} yazıyor…`}</div>}
+        {yaziyor && kisi && (
+          <div className="yaziyor" aria-label={`${kisi.ad} yazıyor`} title={`${kisi.ad} yazıyor`}>
+            <span />
+            <span />
+            <span />
+          </div>
+        )}
+      </div>
+
+      {hata && (
+        <div className="serit hata" role="alert">
+          <Ikon ad="uyari" boyut={15} />
+          {hata}
+        </div>
+      )}
+      {iletilen.length > 0 && (
+        <div className="serit basari" role="status">
+          <Ikon ad="ilet" boyut={15} />
+          <span className="serit-metin">
+            Mesaj iletildi:{' '}
+            {iletilen.map((h, i) => (
+              <Fragment key={h.id}>
+                {i > 0 && ', '}
+                <button className="serit-ad" title="Sohbeti aç" onClick={() => void api.sohbetAc(h.id)}>
+                  {h.ad}
+                </button>
+              </Fragment>
+            ))}
+          </span>
+          <button className="serit-kapat" aria-label="Kapat" title="Kapat" onClick={() => setIletilen([])}>
+            <Ikon ad="kapat" boyut={14} />
+          </button>
+        </div>
+      )}
+
+      {!kapali && duzenlenen && (
+        <div className="yanit-serit duzenleme">
+          <Ikon ad="kalem" boyut={16} />
+          <div className="alinti">
+            <b>Mesajı düzenle</b>
+            <span>{duzenlenen.metin}</span>
+          </div>
+          <button className="ikon-dugme kucuk" aria-label="Düzenlemeyi iptal et" title="Düzenlemeyi iptal et (Esc)" onClick={duzenlemeyiBitir}>
+            <Ikon ad="kapat" boyut={16} />
+          </button>
+        </div>
+      )}
+
+      {!kapali && yanit && (
+        <div className="yanit-serit">
+          <div className="alinti">
+            <b>{yazanAdi(yanit.yon === 'giden', yanit.gonderen)}</b>
+            <span>{ozetMetni(yanit)}</span>
+          </div>
+          <button className="ikon-dugme kucuk" aria-label="Yanıtı iptal et" title="Yanıtı iptal et (Esc)" onClick={() => setYanit(null)}>
+            <Ikon ad="kapat" boyut={16} />
+          </button>
+        </div>
+      )}
+
+      {!kapali && emojiAcik && (
+        <div className="emoji-panel" role="menu" aria-label="İfadeler">
+          {EMOJILER.map((e) => (
+            <button key={e} role="menuitem" onClick={() => emojiEkle(e)}>
+              {e}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {bilgiMesaji && grup && (
+        <MesajBilgisi
+          uyeler={grup.uyeler.filter((u) => u.id !== benId)}
+          durumlar={mesajlar.find((m) => m.mesaj_id === bilgiMesaji)?.uyeler ?? {}}
+          kapat={() => setBilgiMesaji(null)}
+        />
+      )}
+      {(uyelerAcik || ekleAcik) && grup && (
+        <GrupUyeleri grup={grup} benId={benId} ekleAcik={ekleAcik} kapat={() => (setUyelerAcik(false), setEkleAcik(false))} />
+      )}
+      {ekleAcik && kisi && <CokluSohbetAc benId={benId} kisi={kisi} oneri={liste?.kisiler ?? []} kapat={() => setEkleAcik(false)} />}
+      {menu && (
+        <BaglamMenusu x={menu.x} y={menu.y} kapat={menuKapat}>
+          {!kapali && !menu.m.silindi && (
+            <button role="menuitem" className="menu-oge" onClick={() => yanitla(menu.m)}>
+              <Ikon ad="yanitla" boyut={17} />
+              Yanıtla
+            </button>
+          )}
+          {!kapali && duzenlenebilir(menu.m) && (
+            <button role="menuitem" className="menu-oge" onClick={() => duzenle(menu.m)}>
+              <Ikon ad="kalem" boyut={17} />
+              Düzenle
+            </button>
+          )}
+          {grup && !uyeDegil && menu.m.yon === 'giden' && !menu.m.silindi && (
+            <button role="menuitem" className="menu-oge" onClick={() => setBilgiMesaji(menu.m.mesaj_id)}>
+              <Ikon ad="bilgi" boyut={17} />
+              Mesaj bilgisi
+            </button>
+          )}
+          {!menu.m.silindi && (
+            <button role="menuitem" className="menu-oge" onClick={() => setIletilecek(menu.m)}>
+              <Ikon ad="ilet" boyut={17} />
+              İlet
+            </button>
+          )}
+          <button role="menuitem" className="menu-oge tehlike" onClick={() => setSilinecek(menu.m)}>
+            <Ikon ad="cop" boyut={17} />
+            Sil
+          </button>
+        </BaglamMenusu>
+      )}
+      {silinecek && (
+        <SilmeOnayi
+          mesaj={silinecek}
+          grupta={grupta}
+          herkesten={!kapali && herkestenSilinebilir(silinecek)}
+          benden={() => api.mesajSil(sohbetId, silinecek.mesaj_id)}
+          herkestenSil={() => api.herkestenSil(sohbetId, silinecek.mesaj_id)}
+          kapat={() => setSilinecek(null)}
+        />
+      )}
+      {iletilecek && liste && (
+        <IletPenceresi
+          mesaj={iletilecek}
+          liste={liste}
+          haric={sohbetId}
+          benId={benId}
+          ilet={(hedefler) => api.mesajIlet(sohbetId, iletilecek.mesaj_id, hedefler.map((h) => h.id)).then(() => setIletilen(hedefler))}
+          kapat={() => setIletilecek(null)}
+        />
+      )}
+
+      {uyeDegil ? (
+        <div className="engel-serit">
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Ikon ad="bilgi" boyut={16} />
+            {grup?.coklu ? 'Bu sohbetten çıktınız; yeni mesaj gönderemezsiniz.' : 'Artık bu grubun üyesi değilsiniz; yeni mesaj gönderemezsiniz.'}
+          </span>
+        </div>
+      ) : !engelli ? (
+        <Yazma
+          alan={alan}
+          metin={metin}
+          yaz={metniYaz}
+          tus={tus}
+          gonder={gonder}
+          duzenleniyor={!!duzenlenen}
+          emojiAcik={emojiAcik}
+          emojiDegistir={() => setEmojiAcik(!emojiAcik)}
+          dosyaSec={() => calistir(api.dosyaGonder(sohbetId))}
+        />
+      ) : (
+        <div className="engel-serit">
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Ikon ad="engel" boyut={16} />
+            Bu kişiyi engellediniz; mesajlaşamazsınız.
+          </span>
+          <button className="dugme ikincil kucuk" onClick={() => calistir(api.engelKaldir(sohbetId))}>
+            Engeli kaldır
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Silme onayı: kendi mesajım 24 saat içinde herkesten de silinebilir; her mesaj bu bilgisayardan silinebilir. */
+function SilmeOnayi({
+  mesaj,
+  grupta,
+  herkesten,
+  benden,
+  herkestenSil,
+  kapat,
+}: {
+  mesaj: GecmisKayit;
+  grupta: boolean;
+  /** "Herkesten sil" seçeneği sunulur mu. */
+  herkesten: boolean;
+  benden: () => Promise<unknown>;
+  herkestenSil: () => Promise<unknown>;
+  kapat: () => void;
+}) {
+  if (herkesten)
+    return (
+      <Onay
+        ikon="cop"
+        tehlike
+        baslik="Mesaj silinsin mi?"
+        not={
+          <>
+            Alıcı mesajı okuduysa ya da dosyayı kaydettiyse silmek bunu geri almaz.
+            {mesaj.dosya && ' Köprü dosyanın sunucudaki şifreli kopyasını hemen siler; dosyayı henüz kaydetmeyen alıcı artık kaydedemez.'}
+          </>
+        }
+        notUyari
+        onayMetni="Herkesten sil"
+        onayla={herkestenSil}
+        ikinci={{ metin: 'Benden sil', yap: benden }}
+        kapat={kapat}
+      >
+        <b>Herkesten sil</b> mesajı sizden ve alıcılardan kaldırır; yerinde “Bu mesaj silindi” yazar. <b>Benden sil</b> yalnızca bu bilgisayardaki
+        kopyayı siler.
+      </Onay>
+    );
+  const gonderilemedi = mesaj.yon === 'giden' && mesaj.durum === 'hata';
+  const suresiDoldu = mesaj.yon === 'giden' && !mesaj.silindi && !gonderilemedi && Date.now() - Date.parse(mesaj.zaman) > SILME_SURESI_MS;
+  return (
+    <Onay
+      ikon="cop"
+      tehlike
+      baslik="Mesaj silinsin mi?"
+      not={suresiDoldu ? 'Kendi mesajınızı gönderdikten sonra 24 saat içinde herkesten silebilirsiniz; bu mesajın süresi doldu.' : undefined}
+      onayMetni={mesaj.silindi || gonderilemedi ? 'Sil' : 'Benden sil'}
+      onayla={benden}
+      kapat={kapat}
+    >
+      {mesaj.silindi
+        ? '“Bu mesaj silindi” yazısı bu bilgisayardan kalkar.'
+        : gonderilemedi
+          ? 'Gönderilemeyen mesaj bu bilgisayardan silinir.'
+          : `Mesaj yalnızca bu bilgisayardan silinir; ${grupta ? 'diğer üyelerdeki kopyalar' : 'karşı taraftaki kopya'} kalır.`}
+    </Onay>
+  );
+}

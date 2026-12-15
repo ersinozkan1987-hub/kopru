@@ -1,0 +1,157 @@
+import { describe, expect, it } from 'vitest';
+import { ilerlerMi } from '../src/main/gecmis';
+
+describe('mesaj durumu sırası', () => {
+  it('yalnızca ileri gider', () => {
+    expect(ilerlerMi('gonderiliyor', 'gonderildi')).toBe(true);
+    expect(ilerlerMi('gonderildi', 'teslim')).toBe(true);
+    expect(ilerlerMi('teslim', 'okundu')).toBe(true);
+    expect(ilerlerMi('gonderildi', 'okundu')).toBe(true);
+    // geç gelen bildirimler durumu geri almaz
+    expect(ilerlerMi('okundu', 'teslim')).toBe(false);
+    expect(ilerlerMi('teslim', 'gonderildi')).toBe(false);
+    expect(ilerlerMi('okundu', 'okundu')).toBe(false);
+  });
+
+  it('gönderiliyor ile hata arasında yeniden deneme', () => {
+    expect(ilerlerMi('gonderiliyor', 'hata')).toBe(true);
+    expect(ilerlerMi('hata', 'gonderiliyor')).toBe(true);
+    expect(ilerlerMi('gonderildi', 'hata')).toBe(false);
+  });
+});
+
+describe('geçmiş dosyası', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { Gecmis } = await import('../src/main/gecmis');
+  const { hazir, yerelAnahtarUret } = await import('../src/main/kripto');
+
+  it('aynı sohbet aynı anda ilk kez okunup yazılsa da mesaj kaybolmaz, durumu güncellenir', async () => {
+    await hazir;
+    const dizin = await mkdtemp(join(tmpdir(), 'sydv-gecmis-'));
+    const g = new Gecmis(dizin, yerelAnahtarUret());
+    const m = { mesaj_id: 'x', yon: 'giden' as const, zaman: new Date().toISOString(), durum: 'gonderiliyor' as const, metin: 'x' };
+    // Açılışta liste okunurken aynı sohbete mesaj gelmesi.
+    await Promise.all([g.liste(9), g.kaydet(9, m), g.liste(9)]);
+    expect((await g.liste(9)).map((k) => k.mesaj_id)).toEqual(['x']);
+    expect(await g.durum(9, 'x', 'gonderildi')).toBe(true);
+    // Yeni bir nesne diskten okuyunca da aynı sonuç.
+    const g2 = new Gecmis(dizin, (g as unknown as { anahtar: string }).anahtar);
+    expect((await g2.liste(9))[0]).toMatchObject({ mesaj_id: 'x', durum: 'gonderildi' });
+    await rm(dizin, { recursive: true, force: true });
+  });
+
+  it('ifadeler eklenir, değişir, kaldırılır ve yeniden açılınca korunur', async () => {
+    await hazir;
+    const dizin = await mkdtemp(join(tmpdir(), 'sydv-gecmis-'));
+    const k = yerelAnahtarUret();
+    const g = new Gecmis(dizin, k);
+    await g.kaydet(3, { mesaj_id: 'm', yon: 'gelen', zaman: new Date().toISOString(), durum: 'gonderildi', metin: 'a' });
+    expect(await g.ifade(3, 'm', 'ben', '👍')).toEqual({ ben: '👍' });
+    expect(await g.ifade(3, 'm', 'ben', '👍')).toBeUndefined(); // değişiklik yok
+    expect(await g.ifade(3, 'm', 'karsi', '❤️')).toEqual({ ben: '👍', karsi: '❤️' });
+    expect(await g.ifade(3, 'm', 'ben', '')).toEqual({ karsi: '❤️' });
+    expect(await g.ifade(3, 'yok', 'ben', '👍')).toBeUndefined();
+    expect((await new Gecmis(dizin, k).liste(3))[0].ifadeler).toEqual({ karsi: '❤️' });
+    await g.ifade(3, 'm', 'karsi', '');
+    expect((await new Gecmis(dizin, k).liste(3))[0].ifadeler).toBeUndefined();
+    await rm(dizin, { recursive: true, force: true });
+  });
+
+  it('yalnızca kendi metin mesajı düzenlenir, eski düzenleme yenisini ezmez, yeniden açılınca korunur', async () => {
+    await hazir;
+    const dizin = await mkdtemp(join(tmpdir(), 'sydv-gecmis-'));
+    const k = yerelAnahtarUret();
+    const g = new Gecmis(dizin, k);
+    const z = (dk: number) => new Date(Date.UTC(2026, 0, 1, 10, dk)).toISOString();
+    await g.kaydet(3, { mesaj_id: 'benim', yon: 'giden', zaman: z(0), durum: 'gonderildi', metin: 'merhba' });
+    await g.kaydet(3, { mesaj_id: 'onun', yon: 'gelen', zaman: z(1), durum: 'gonderildi', metin: 'selam' });
+    await g.kaydet(3, { mesaj_id: 'dosya', yon: 'giden', zaman: z(2), durum: 'gonderildi', dosya: { dosya_id: 'd', ad: 'a.pdf', boyut: 1 } });
+    // Karşı taraf benim mesajımı ('giden') değiştiremez; ben de onunkini.
+    expect(await g.duzenle(3, 'benim', 'gelen', 'x', z(3))).toBeUndefined();
+    expect(await g.duzenle(3, 'onun', 'giden', 'x', z(3))).toBeUndefined();
+    expect(await g.duzenle(3, 'dosya', 'giden', 'x', z(3))).toBeUndefined();
+    expect(await g.duzenle(3, 'yok', 'giden', 'x', z(3))).toBeUndefined();
+    expect((await g.duzenle(3, 'benim', 'giden', 'merhaba', z(4)))?.metin).toBe('merhaba');
+    expect(await g.duzenle(3, 'benim', 'giden', 'merhaba', z(5))).toBeUndefined(); // değişiklik yok
+    expect(await g.duzenle(3, 'benim', 'giden', 'eski', z(3))).toBeUndefined(); // geç gelen eski düzenleme
+    expect((await g.duzenle(3, 'onun', 'gelen', 'selam!', z(6)))?.duzenlendi).toBe(z(6));
+    expect(await g.sonMu(3, 'dosya')).toBe(true);
+    const l = await new Gecmis(dizin, k).liste(3);
+    expect(l.map((m) => [m.metin, m.duzenlendi])).toEqual([
+      ['merhaba', z(4)],
+      ['selam!', z(6)],
+      [undefined, undefined],
+    ]);
+    await rm(dizin, { recursive: true, force: true });
+  });
+
+  it('mesaj silme: yalnızca kendi yönündeki mesaj herkesten silinir, silinen içerik diskte kalmaz, aynı mesaj geri gelmez', async () => {
+    await hazir;
+    const { readFile } = await import('node:fs/promises');
+    const { yerelCoz } = await import('../src/main/kripto');
+    const dizin = await mkdtemp(join(tmpdir(), 'sydv-gecmis-'));
+    const k = yerelAnahtarUret();
+    const g = new Gecmis(dizin, k);
+    const z = (dk: number) => new Date(Date.UTC(2026, 0, 1, 10, dk)).toISOString();
+    await g.kaydet(3, {
+      mesaj_id: 'a',
+      yon: 'giden',
+      zaman: z(0),
+      durum: 'teslim',
+      dosya: { dosya_id: 'd', ad: 'gizli.pdf', boyut: 1 },
+      dosya_gizli: { anahtar: 'QUJDRA', sha256: 'f'.repeat(64) },
+      ifadeler: { karsi: '👍' },
+    });
+    await g.kaydet(3, { mesaj_id: 'b', yon: 'gelen', zaman: z(1), durum: 'gonderildi', metin: 'tamam', yanit: { mesaj_id: 'a', ozet: '📎 gizli.pdf', kimden: 'ben' } });
+    await g.kaydet(3, { mesaj_id: 'c', yon: 'gelen', zaman: z(2), durum: 'gonderildi', metin: 'bende kalmasın' });
+
+    expect(await g.herkestenSil(3, 'a', 'gelen')).toBe(false); // karşı taraf benim mesajımı silemez
+    expect(await g.herkestenSil(3, 'b', 'giden')).toBe(false); // ben onunkini
+    expect(await g.herkestenSil(3, 'a', 'giden')).toBe(true);
+    expect(await g.herkestenSil(3, 'a', 'giden')).toBe(false);
+    // Silme sürerken gelen mesaj kaybolmaz.
+    const [silindi] = await Promise.all([
+      g.mesajSil(3, 'c'),
+      g.kaydet(3, { mesaj_id: 'e', yon: 'gelen', zaman: z(3), durum: 'gonderildi', metin: 'yeni' }),
+    ]);
+    expect(silindi).toBe(true);
+    expect(await g.mesajSil(3, 'c')).toBe(false);
+    // Silinene ifade bırakılmaz; aynı mesaj yeniden gelse de kaydedilmez.
+    expect(await g.ifade(3, 'a', 'karsi', '❤️')).toBeUndefined();
+    expect(await g.kaydet(3, { mesaj_id: 'a', yon: 'giden', zaman: z(0), durum: 'teslim', metin: 'geri geldi' })).toBe(false);
+
+    expect(await new Gecmis(dizin, k).liste(3)).toEqual([
+      { mesaj_id: 'a', yon: 'giden', zaman: z(0), durum: 'teslim', silindi: true },
+      { mesaj_id: 'b', yon: 'gelen', zaman: z(1), durum: 'gonderildi', metin: 'tamam', yanit: { mesaj_id: 'a', ozet: '', kimden: 'ben' } },
+      { mesaj_id: 'e', yon: 'gelen', zaman: z(3), durum: 'gonderildi', metin: 'yeni' },
+    ]);
+    const disk = (await readFile(join(dizin, '3.log'), 'utf8'))
+      .split('\n')
+      .filter(Boolean)
+      .map((s) => yerelCoz(s, k))
+      .join('\n');
+    expect(disk).not.toMatch(/QUJDRA|gizli\.pdf|bende kalmasın|👍/);
+    await rm(dizin, { recursive: true, force: true });
+  });
+
+  it('sohbet silinince mesajları ve sohbet listesindeki yeri kalkar, diğer sohbetler kalır', async () => {
+    await hazir;
+    const dizin = await mkdtemp(join(tmpdir(), 'sydv-gecmis-'));
+    const k = yerelAnahtarUret();
+    const g = new Gecmis(dizin, k);
+    const kayit = (id: string) => ({ mesaj_id: id, yon: 'gelen' as const, zaman: new Date().toISOString(), durum: 'gonderildi' as const, metin: id });
+    await g.kaydet(5, kayit('a'));
+    await g.kaydet(7, kayit('b'));
+    expect((await g.sohbetIdleri()).sort()).toEqual([5, 7]);
+    await g.sil(5);
+    expect(await g.sohbetIdleri()).toEqual([7]);
+    expect(await g.liste(5)).toEqual([]);
+    // yeniden açılan depo da silinmiş görür
+    const g2 = new Gecmis(dizin, k);
+    expect(await g2.liste(5)).toEqual([]);
+    expect((await g2.liste(7)).map((m) => m.metin)).toEqual(['b']);
+    await rm(dizin, { recursive: true, force: true });
+  });
+});

@@ -1,0 +1,43 @@
+import { useEffect, useRef, useState } from 'react';
+import type { Asama } from '../../ortak';
+import { api } from './api';
+import { Ana } from './Ana';
+import { Giris, OnayBekleniyor } from './Giris';
+import { Guncelleme } from './Guncelleme';
+import { HatirlatmaPenceresi } from './Hatirlatma';
+import { PinGir, PinOlustur } from './Pin';
+import { Sohbet } from './Sohbet';
+
+export function Uygulama() {
+  const sohbet = /^#\/sohbet\/(-?\d+)$/.exec(location.hash);
+  /** Zamanı gelen hatırlatıcıların küçük penceresi. */
+  const hatirlatma = location.hash === '#/hatirlatma';
+  const [asama, setAsama] = useState<Asama | null>(null);
+  /** Kilit her açıldığında artar: kilitliyken gizli duran sohbet penceresi kaçırdığı değişiklikleri yeniden okur. */
+  const [acilis, setAcilis] = useState(0);
+  const acildi = useRef(false);
+
+  useEffect(() => {
+    void api.asama().then(setAsama);
+    return api.olay((o) => {
+      if (o.t !== 'asama') return;
+      setAsama(o.asama);
+      if (o.asama === 'hazir') setAcilis((n) => n + 1);
+    });
+  }, []);
+
+  if (asama === null) return null;
+  if (asama === 'denetleniyor') return sohbet || hatirlatma ? null : <Guncelleme />;
+  // Köprü kilitlenince ana süreç bu pencereyi kapatır; o ana dek de içerik göstermez.
+  if (hatirlatma) return asama === 'hazir' ? <HatirlatmaPenceresi /> : null;
+  if (sohbet) {
+    if (asama === 'hazir') acildi.current = true;
+    // Kilitlenince ana süreç sohbet penceresini gizler; içerik yerinde kalır ki yarım yazılmış mesaj kaybolmasın.
+    return acildi.current && (asama === 'hazir' || asama === 'kilitli') ? <Sohbet sohbetId={Number(sohbet[1])} tazele={acilis} /> : null;
+  }
+  if (asama === 'giris') return <Giris />;
+  if (asama === 'onay_bekliyor') return <OnayBekleniyor />;
+  if (asama === 'pin_olustur') return <PinOlustur />;
+  if (asama === 'kilitli') return <PinGir />;
+  return <Ana />;
+}

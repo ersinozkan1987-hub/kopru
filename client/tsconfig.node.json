@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": { "types": ["node"], "module": "ESNext", "moduleResolution": "Bundler" },
+  "include": ["src/main", "src/preload", "src/ortak.ts", "src/hatirlatma.ts", "test", "program-test", "paket-test", "electron.vite.config.ts"]
+}

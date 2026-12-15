@@ -1,0 +1,293 @@
+// Kılavuz ekran görüntüleri için örnek veri ve sahte api. Kişiler ve yazışmalar uydurmadır.
+// Tipler gerçek arayüzle aynıdır: Api değişirse tip denetimi burada da uyarır, görüntüler yeniden alınır.
+import type { Cihazim, Duyuru, Grup, GrupAyrinti, ListeKisi, Vakif, Yetki, YonetimOzeti, YoneticiOzeti, YoneticilerOzeti } from '@sydv/shared';
+import { KOSUL_SURUM } from '@sydv/shared';
+import type { Api, Asama, Bekleme, Ben, GecmisKayit, KisiListesi, Olay } from '../src/ortak';
+import { ilkZaman, type Hatirlatici, type HatirlaticiGirdi } from '../src/hatirlatma';
+
+const DERINCE: Vakif = { id: 1, ad: 'DERİNCE', ilce: 'DERİNCE', il: 'KOCAELİ' };
+const KORFEZ: Vakif = { id: 2, ad: 'KÖRFEZ', ilce: 'KÖRFEZ', il: 'KOCAELİ' };
+const GEBZE: Vakif = { id: 3, ad: 'GEBZE', ilce: 'GEBZE', il: 'KOCAELİ' };
+
+const once = (dk: number) => new Date(Date.now() - dk * 60_000).toISOString();
+
+const kisi = (id: number, ad: string, soyad: string, unvan: string, vakif: Vakif, ek: Partial<ListeKisi> = {}): ListeKisi => ({
+  id,
+  ad,
+  soyad,
+  unvan,
+  vakif,
+  foto: 0,
+  favori: false,
+  engelli: false,
+  durum: 'cevrimici',
+  durum_mesaji: '',
+  son_gorulme: null,
+  ...ek,
+});
+
+const AYSE = kisi(2, 'AYŞE', 'DEMİR', 'Vakıf Müdürü', DERINCE, { favori: true });
+const MEHMET = kisi(3, 'MEHMET', 'KAYA', 'Büro Görevlisi', DERINCE, { durum: 'mesgul', durum_mesaji: 'Toplantıdayım' });
+const ZEYNEP = kisi(4, 'ZEYNEP', 'ARSLAN', 'Sosyal Yardım ve İnceleme Görevlisi', KORFEZ, { favori: true, durum: 'disarida', durum_mesaji: 'Hane ziyaretinde' });
+const HASAN = kisi(5, 'HASAN', 'ÇELİK', 'Sosyal Yardım ve İnceleme Görevlisi', GEBZE, { durum: 'cevrimdisi', son_gorulme: once(190) });
+const ELIF = kisi(6, 'ELİF', 'ŞAHİN', 'Büro Görevlisi', KORFEZ);
+const MURAT = kisi(8, 'MURAT', 'ÖZTÜRK', 'Büro Görevlisi', KORFEZ, { durum: 'cevrimdisi', son_gorulme: once(45) });
+const KISILER = [AYSE, MEHMET, ZEYNEP, HASAN, ELIF];
+
+const VAKIF_GRUBU: Grup = { id: 1, ad: 'DERİNCE SYDV', vakif: true, coklu: false, yonetici: false, uye_sayisi: 3 };
+const INCELEME: Grup = { id: 2, ad: 'Kocaeli inceleme görevlileri', vakif: false, coklu: false, yonetici: true, uye_sayisi: 3 };
+/** Vakıf ekranında "Hepsine yaz" ile açılmış çoklu sohbet. */
+const COKLU: Grup = { id: 3, ad: 'KÖRFEZ SYDV · Büro Görevlisi', vakif: false, coklu: true, yonetici: false, uye_sayisi: 3 };
+
+const YETKILER: Record<string, Yetki> = {
+  uye: { kurucu: false, duyuru: false, uyelik: false, iller: null },
+  mudur: { kurucu: false, duyuru: false, uyelik: false, iller: null },
+  kurucu: { kurucu: true, duyuru: true, uyelik: true, iller: null },
+};
+
+const benKim = (rol: string): Ben => ({
+  id: 1,
+  ad: 'ALİ',
+  soyad: 'YILMAZ',
+  unvan: rol === 'mudur' ? 'Vakıf Müdürü' : 'Sosyal Yardım ve İnceleme Görevlisi',
+  vakif: DERINCE,
+  foto: 0,
+  durum: 'cevrimici',
+  durum_mesaji: 'Masamdayım',
+  mudur: rol === 'mudur',
+  yonetici: rol === 'kurucu',
+  yetki: YETKILER[rol] ?? YETKILER.uye!,
+});
+
+const LISTE: KisiListesi = {
+  kisiler: KISILER,
+  gruplar: [VAKIF_GRUBU, INCELEME, COKLU],
+  eskiGruplar: [],
+  sohbetler: [2, -2, -3, 4, 3],
+  okunmamis: { 4: 2, [-2]: 1 },
+  ozetler: {
+    2: { metin: 'Teşekkürler, yarın imzaya sunarım.', zaman: once(4), giden: true },
+    [-2]: { metin: 'Zeynep: Toplantı notlarını ekledim.', zaman: once(18), giden: false },
+    [-3]: { metin: 'Elif: Ben hazırlıyorum, öğleden sonra gönderirim.', zaman: once(6), giden: false },
+    4: { metin: 'Dosyayı gönderdim, bakabilir misiniz?', zaman: once(35), giden: false },
+    3: { metin: 'Tamamdır.', zaman: once(60 * 26), giden: false },
+  },
+  tumu: [],
+  // Vakıf grubu sessizde: bildirim gelmez, okunmamış sayısı gri görünür.
+  sessiz: [-1],
+};
+
+const GECMIS: Record<number, GecmisKayit[]> = {
+  2: [
+    { mesaj_id: 'a1', yon: 'gelen', zaman: once(42), durum: 'okundu', metin: 'Günaydın Ali Bey, mütevelli heyeti gündemi hazır mı?' },
+    { mesaj_id: 'a2', yon: 'giden', zaman: once(40), durum: 'okundu', metin: 'Günaydın, hazır. Taslağı ekte gönderiyorum.' },
+    { mesaj_id: 'a3', yon: 'giden', zaman: once(39), durum: 'okundu', dosya: { dosya_id: 'd1', ad: 'Gündem taslağı.docx', boyut: 48_200 } },
+    {
+      mesaj_id: 'a4',
+      yon: 'gelen',
+      zaman: once(12),
+      durum: 'okundu',
+      metin: 'Üçüncü maddeyi ikinciyle birleştirelim, gerisi uygun.',
+      yanit: { mesaj_id: 'a3', ozet: 'Gündem taslağı.docx', kimden: 'ben' },
+      ifadeler: { ben: '👍' },
+    },
+    { mesaj_id: 'a5', yon: 'giden', zaman: once(4), durum: 'teslim', metin: 'Teşekkürler, yarın imzaya sunarım.' },
+  ],
+  [-2]: [
+    { mesaj_id: 'g1', yon: 'bilgi', zaman: once(60 * 30), durum: 'okundu', metin: 'Grubu siz kurdunuz' },
+    { mesaj_id: 'g2', yon: 'giden', zaman: once(95), durum: 'okundu', metin: 'Perşembe günkü il toplantısı saat 14.00’te.', uyeler: { 4: 'okundu', 5: 'teslim' } },
+    { mesaj_id: 'g3', yon: 'gelen', zaman: once(60), durum: 'okundu', metin: 'Katılacağım.', gonderen: 5 },
+    { mesaj_id: 'g4', yon: 'gelen', zaman: once(18), durum: 'okundu', metin: 'Toplantı notlarını ekledim.', gonderen: 4, ifadeler: { ben: '🙏' } },
+  ],
+  [-3]: [
+    {
+      mesaj_id: 'c1',
+      yon: 'giden',
+      zaman: once(14),
+      durum: 'okundu',
+      metin: 'Merhaba, vakfınıza devredilecek bir dosya için yazıyorum. Devir yazısını hanginiz hazırlayabilir?',
+      uyeler: { 6: 'okundu', 8: 'teslim' },
+    },
+    { mesaj_id: 'c2', yon: 'gelen', zaman: once(6), durum: 'okundu', metin: 'Ben hazırlıyorum, öğleden sonra gönderirim.', gonderen: 6 },
+    { mesaj_id: 'c3', yon: 'giden', zaman: once(5), durum: 'teslim', metin: 'Teşekkürler Elif Hanım.', uyeler: { 6: 'teslim', 8: 'teslim' } },
+  ],
+  // Arama, silme ve iletme görüntüleri: iletilmiş dosya, silinmiş mesaj, "rapor" dört mesajda geçer.
+  4: [
+    { mesaj_id: 'z1', yon: 'gelen', zaman: once(52), durum: 'okundu', metin: 'Merhaba Ali Bey, Derince’ye taşınan ailenin hane ziyaret raporu bizde.' },
+    { mesaj_id: 'z2', yon: 'gelen', zaman: once(51), durum: 'okundu', iletildi: true, dosya: { dosya_id: 'd2', ad: 'Hane ziyaret raporu.pdf', boyut: 312_000 } },
+    { mesaj_id: 'z3', yon: 'giden', zaman: once(46), durum: 'okundu', metin: 'Teşekkürler. Rapordaki adres güncel mi?' },
+    { mesaj_id: 'z4', yon: 'gelen', zaman: once(40), durum: 'okundu', silindi: true },
+    { mesaj_id: 'z5', yon: 'gelen', zaman: once(36), durum: 'okundu', metin: 'Adres güncel; telefon numarası raporun ikinci sayfasında.' },
+    { mesaj_id: 'z6', yon: 'gelen', zaman: once(35), durum: 'okundu', metin: 'Dosyayı gönderdim, bakabilir misiniz?' },
+  ],
+};
+
+const GRUPLAR: Record<number, GrupAyrinti> = {
+  1: { ...VAKIF_GRUBU, uyeler: [AYSE, MEHMET].map((k) => ({ ...k, yonetici: false })) },
+  2: { ...INCELEME, uyeler: [ZEYNEP, HASAN].map((k) => ({ ...k, yonetici: false })) },
+  3: { ...COKLU, uyeler: [ELIF, MURAT].map((k) => ({ ...k, yonetici: false })) },
+};
+
+const dkSonra = (dk: number) => Date.now() + dk * 60_000;
+/** Bugünden `gun` gün sonra, verilen saatte (yerel). */
+const gunSaat = (gun: number, saat: number) => {
+  const t = new Date();
+  return new Date(t.getFullYear(), t.getMonth(), t.getDate() + gun, saat).getTime();
+};
+const hatirlatici = (id: string, g: HatirlaticiGirdi, ek: Partial<Hatirlatici> = {}): Hatirlatici => ({
+  ...g,
+  id,
+  zaman: ilkZaman(g, Date.now()) ?? g.baslangic,
+  olusturma: Date.now(),
+  ...ek,
+});
+const HATIRLATICILAR: Hatirlatici[] = [
+  hatirlatici('h1', { baslik: 'Ödeme listesini müdüre gönder', onem: 'acil', baslangic: dkSonra(-12) }),
+  hatirlatici('h2', { baslik: 'Toplantı salonunu ayırt', onem: 'normal', baslangic: dkSonra(-3) }),
+  hatirlatici('h3', { baslik: 'Hane ziyareti raporunu tamamla', onem: 'onemli', baslangic: dkSonra(95) }),
+  hatirlatici('h4', { baslik: 'Aylık yardım listesini hazırla', not: 'Önceki ayın listesi ortak klasörde.', onem: 'onemli', baslangic: gunSaat(-40, 9), tekrar: { t: 'ayGunu', her: 1, sira: 1, gun: 'isgunu' } }),
+  hatirlatici('h5', { baslik: 'Haftalık değerlendirme toplantısı', onem: 'normal', baslangic: gunSaat(-14, 10), tekrar: { t: 'hafta', her: 1, gunler: [1] } }),
+  hatirlatici('h6', { baslik: 'Evrakları arşive teslim et', onem: 'normal', baslangic: gunSaat(-1, 15) }, { tamamlandi: gunSaat(-1, 15) + 20 * 60_000 }),
+];
+
+const DUYURULAR: Duyuru[] = [
+  {
+    id: 2,
+    hedef: 'herkes',
+    hedef_vakif: null,
+    hedef_unvanlar: null,
+    hedef_iller: null,
+    metin: '**Köprü’ye hoş geldiniz.** Yeni sürümde:\n- Profil fotoğrafını kadrajlama\n- Bilgisayarlarım ekranı\n- Duyuru önizlemesi',
+    zaman: once(50),
+    duzenlendi: null,
+    yazan: { id: 9, ad: 'KÖPRÜ', soyad: 'YÖNETİMİ', unvan: 'Genel yönetici', vakif: 'DERİNCE' },
+    benim: false,
+    okundu: false,
+    dosyalar: [],
+    sabit: true,
+    bitis: null,
+    onay: true,
+    yonetir: false,
+    anket: null,
+    okuyan: null,
+    hedef_sayisi: null,
+  },
+  {
+    id: 1,
+    hedef: 'vakif',
+    hedef_vakif: 'DERİNCE',
+    hedef_unvanlar: null,
+    hedef_iller: null,
+    metin: 'Yılsonu yemeği için hangi gün uygun?',
+    zaman: once(60 * 5),
+    duzenlendi: null,
+    yazan: { id: 2, ad: 'AYŞE', soyad: 'DEMİR', unvan: 'Vakıf Müdürü', vakif: 'DERİNCE' },
+    benim: false,
+    okundu: true,
+    dosyalar: [{ id: 'f1', ad: 'Yemek listesi.pdf', boyut: 182_000 }],
+    sabit: false,
+    bitis: null,
+    onay: false,
+    yonetir: false,
+    anket: {
+      coklu: false,
+      secenekler: [
+        { id: 1, metin: 'Cuma akşamı', oy: 2 },
+        { id: 2, metin: 'Cumartesi öğlen', oy: 1 },
+      ],
+      oyum: [1],
+      katilan: 3,
+    },
+    okuyan: null,
+    hedef_sayisi: null,
+  },
+];
+
+const YONETIM: YonetimOzeti = {
+  vakif: DERINCE,
+  basvurular: [
+    { id: 1, ad: 'FATMA', soyad: 'ÖZTÜRK', unvan: 'Büro Görevlisi', olusturma: once(25), cihaz_adi: 'DERINCE-PC-04', mevcut: null },
+  ],
+  davetler: [{ id: 1, ipucu: 'K7MP', olusturma: once(60 * 20), son: new Date(Date.now() + 6 * 86_400_000).toISOString(), mudur: false }],
+  uyeler: [
+    { id: 1, ad: 'ALİ', soyad: 'YILMAZ', unvan: 'Vakıf Müdürü', mudur: true },
+    { id: 3, ad: 'MEHMET', soyad: 'KAYA', unvan: 'Büro Görevlisi', mudur: false },
+    { id: 7, ad: 'SELİN', soyad: 'AYDIN', unvan: 'Sosyal Yardım ve İnceleme Görevlisi', mudur: false },
+  ],
+};
+
+const YONETICI: YoneticiOzeti = {
+  bekleyen: 1,
+  vakiflar: [
+    { ...GEBZE, mudur: 0, uye: 4, basvuru: 1, bekleyen: 1 },
+    { ...DERINCE, mudur: 1, uye: 3, basvuru: 0, bekleyen: 0 },
+    { ...KORFEZ, mudur: 1, uye: 6, basvuru: 0, bekleyen: 0 },
+  ],
+};
+
+const YONETICILER: YoneticilerOzeti = {
+  yoneticiler: [
+    { id: 1, ad: 'ALİ', soyad: 'YILMAZ', unvan: 'Sosyal Yardım ve İnceleme Görevlisi', vakif: 'DERİNCE', yetki: YETKILER.kurucu! },
+    { id: 4, ad: 'ZEYNEP', soyad: 'ARSLAN', unvan: 'Sosyal Yardım ve İnceleme Görevlisi', vakif: 'KÖRFEZ', yetki: { kurucu: false, duyuru: true, uyelik: true, iller: ['KOCAELİ'] } },
+    { id: 6, ad: 'ELİF', soyad: 'ŞAHİN', unvan: 'Büro Görevlisi', vakif: 'KÖRFEZ', yetki: { kurucu: false, duyuru: true, uyelik: false, iller: null } },
+  ],
+  kayit: [
+    { id: 2, zaman: once(60 * 3), yapan: 'ZEYNEP ARSLAN', islem: 'mudur_yapildi', kisi: 'AYŞE DEMİR', vakif: 'DERİNCE', ayrinti: '' },
+    { id: 1, zaman: once(60 * 28), yapan: 'ALİ YILMAZ', islem: 'yetki_verildi', kisi: 'ZEYNEP ARSLAN', vakif: null, ayrinti: 'İl sorumlusu · KOCAELİ' },
+  ],
+  iller: ['KOCAELİ', 'SAKARYA', 'İSTANBUL'],
+};
+
+const CIHAZLAR: Cihazim[] = [
+  { id: 1, ad: 'DERINCE-PC-02', olusturma: once(60 * 24 * 40), son_gorulme: once(1), bu: true, bagli: true },
+  { id: 2, ad: 'EV-DIZUSTU', olusturma: once(60 * 24 * 9), son_gorulme: once(60 * 14), bu: false, bagli: false },
+];
+
+export function sahteApi(q: URLSearchParams): Api {
+  const sahne = q.get('sahne') ?? 'ana';
+  const rol = q.get('rol') ?? 'uye';
+  // ?kabul=bekliyor: metinleri henüz kabul etmemiş üye (kabul penceresi görünür).
+  const ben: Ben = { ...benKim(rol), kosul: q.get('kabul') === 'bekliyor' ? 0 : KOSUL_SURUM };
+  const asama: Asama = sahne === 'giris' ? 'giris' : sahne === 'bekleme' ? 'onay_bekliyor' : sahne === 'pin' ? 'kilitli' : sahne === 'pin_olustur' ? 'pin_olustur' : 'hazir';
+  const dinleyenler = new Set<(o: Olay) => void>();
+  const bekleme: Bekleme = { tur: 'cihaz', kod: '482913' };
+
+  const tanimli: Partial<Api> = {
+    asama: async () => asama,
+    surum: async () => '0.1.51',
+    yeniSurum: async () => null,
+    guncellemeDurumu: async () => null,
+    bildirimSesi: async () => true,
+    bekleme: async () => bekleme,
+    basvurum: async () => null,
+    vakifAra: async () => [DERINCE, KORFEZ, GEBZE].map((v) => ({ ...v, mudur_var: v.id !== 3 })),
+    ben: async () => ben,
+    kisiler: async () => LISTE,
+    kisi: async (id) => KISILER.find((k) => k.id === id) ?? null,
+    ara: async () => ({ kisiler: [ZEYNEP, ELIF], vakiflar: [{ ...KORFEZ, personel_sayisi: 3 }] }),
+    vakifPersonel: async () => [
+      { unvan: 'Büro Görevlisi', kisiler: [ELIF, MURAT] },
+      { unvan: 'Sosyal Yardım ve İnceleme Görevlisi', kisiler: [ZEYNEP] },
+    ],
+    engellenenler: async () => [],
+    gecmis: async (id) => GECMIS[id] ?? [],
+    grup: async (id) => GRUPLAR[id] ?? null,
+    foto: async () => null,
+    duyurular: async () => DUYURULAR,
+    hatirlaticilar: async () => HATIRLATICILAR,
+    cihazIstekleri: async () => [],
+    cihazlarim: async () => CIHAZLAR,
+    yonetim: async () => YONETIM,
+    yoneticiVakiflar: async () => YONETICI,
+    yoneticiler: async () => YONETICILER,
+    pinGir: async () => ({ ok: true }),
+    pinDegistir: async () => ({ ok: true }),
+    bagli: async () => true,
+    giris: async () => ({ ok: true }),
+    olay: (f) => (dinleyenler.add(f), () => void dinleyenler.delete(f)),
+    yaziyor: () => {},
+    hataBildir: (m) => console.error('[arayüz hatası]', m),
+  };
+  // Tanımlanmayan çağrılar (gönder, kaydet, sil...) sessizce başarılı döner: görüntü alınırken bir şey değişmez.
+  return new Proxy(tanimli, { get: (h, ad) => h[ad as keyof Api] ?? (async () => undefined) }) as Api;
+}

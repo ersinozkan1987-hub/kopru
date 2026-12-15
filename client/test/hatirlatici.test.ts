@@ -1,0 +1,343 @@
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { Hatirlatici, HatirlaticiGirdi } from '../src/hatirlatma';
+import { HATIRLATICI_UST, Hatirlaticilar, ISRAR_MS, YOKLAMA_UST_MS } from '../src/main/hatirlatici';
+import { hazir, yerelAnahtarUret, yerelCoz, yerelSifrele } from '../src/main/kripto';
+
+const DK = 60_000;
+/** 10 Aralık 2026 Perşembe 09:00 (yerel). */
+const T0 = new Date(2026, 11, 10, 9, 0).getTime();
+
+beforeAll(() => hazir);
+
+/** Saati ve zamanlayıcısı elle yürütülen servis. */
+async function kur(o: { dizin?: string; anahtar?: string; simdi?: number } = {}) {
+  const dizin = o.dizin ?? (await mkdtemp(join(tmpdir(), 'sydv-hatirlatici-')));
+  const anahtar = o.anahtar ?? yerelAnahtarUret();
+  const yol = join(dizin, 'hatirlaticilar.bin');
+  const saat = { t: o.simdi ?? T0 };
+  const uyarilar: { kim: string[]; israr: boolean; an: number }[] = [];
+  const durum = { degisim: 0 };
+  let bekleyen: { f: () => void; ms: number } | null = null;
+  const h = new Hatirlaticilar(yol, anahtar, {
+    uyar: (liste, israr) => uyarilar.push({ kim: liste.map((x) => x.baslik), israr, an: saat.t - T0 }),
+    degisti: () => durum.degisim++,
+    simdi: () => saat.t,
+    zamanla: (f, ms) => {
+      const b = { f, ms };
+      bekleyen = b;
+      return () => {
+        if (bekleyen === b) bekleyen = null;
+      };
+    },
+  });
+  /** Saati ilerletir; süresi dolan zamanlayıcıyı, gerçekte olacağı anda çalıştırır. */
+  const ilerle = (ms: number) => {
+    let kalan = ms;
+    while (bekleyen && bekleyen.ms <= kalan) {
+      const b: { f: () => void; ms: number } = bekleyen;
+      bekleyen = null;
+      saat.t += b.ms;
+      kalan -= b.ms;
+      b.f();
+    }
+    saat.t += kalan;
+    if (bekleyen) bekleyen.ms -= kalan;
+  };
+  const tek = async (baslik: string): Promise<Hatirlatici> => (await h.hepsi()).find((x) => x.baslik === baslik)!;
+  return { h, dizin, anahtar, yol, saat, uyarilar, durum, ilerle, tek, bekleyenMs: () => bekleyen?.ms ?? null };
+}
+
+const girdi = (baslik: string, baslangic: number, ek: Partial<HatirlaticiGirdi> = {}): HatirlaticiGirdi => ({ baslik, onem: 'normal', baslangic, ...ek });
+const diskte = async (yol: string, anahtar: string) => JSON.parse(yerelCoz((await readFile(yol, 'utf8')).trim(), anahtar)) as Hatirlatici[];
+
+describe('hatırlatıcı servisi: uyarı', () => {
+  it('zamanı gelince bir kez uyarır; zamanlayıcı en çok 30 saniye bekler', async () => {
+    const s = await kur();
+    await s.h.kaydet(girdi('Toplantı', T0 + 10 * DK));
+    expect(s.durum.degisim).toBe(1);
+    expect(s.bekleyenMs()).toBe(YOKLAMA_UST_MS);
+    s.ilerle(10 * DK - 1);
+    expect(s.uyarilar).toEqual([]);
+    s.ilerle(1);
+    expect(s.uyarilar).toEqual([{ kim: ['Toplantı'], israr: false, an: 10 * DK }]);
+    expect(s.h.vadesiGelenSayisi()).toBe(1);
+    s.ilerle(60 * DK);
+    expect(s.uyarilar).toHaveLength(1);
+  });
+
+  it('acil hatırlatıcı 5 dakikada bir ısrar eder; 4:59’da etmez', async () => {
+    const s = await kur();
+    await s.h.kaydet(girdi('İlaç', T0 + DK, { onem: 'acil' }));
+    s.ilerle(DK);
+    expect(s.uyarilar).toHaveLength(1);
+    s.ilerle(ISRAR_MS - 1000);
+    expect(s.uyarilar).toHaveLength(1);
+    s.ilerle(1000);
+    expect(s.uyarilar.at(-1)).toEqual({ kim: ['İlaç'], israr: true, an: DK + ISRAR_MS });
+    s.ilerle(ISRAR_MS);
+    expect(s.uyarilar).toHaveLength(3);
+    await s.h.tamamla((await s.tek('İlaç')).id);
+    s.ilerle(4 * ISRAR_MS);
+    expect(s.uyarilar).toHaveLength(3);
+  });
+
+  it('aynı anda gelenler tek uyarıda toplanır, acil önce', async () => {
+    const s = await kur();
+    await s.h.kaydet(girdi('Normal', T0 + DK));
+    await s.h.kaydet(girdi('Acil', T0 + DK, { onem: 'acil' }));
+    s.ilerle(DK);
+    expect(s.uyarilar).toEqual([{ kim: ['Acil', 'Normal'], israr: false, an: DK }]);
+    // Yalnızca acil olan ısrar eder.
+    s.ilerle(ISRAR_MS);
+    expect(s.uyarilar.at(-1)).toEqual({ kim: ['Acil'], israr: true, an: DK + ISRAR_MS });
+  });
+
+  it('ertelenen hatırlatıcı ertelenen zamanda yeniden uyarır', async () => {
+    const s = await kur();
+    await s.h.kaydet(girdi('Rapor', T0 + DK));
+    s.ilerle(DK);
+    await s.h.ertele((await s.tek('Rapor')).id, s.saat.t + 15 * DK);
+    expect(s.h.vadesiGelenSayisi()).toBe(0);
+    s.ilerle(15 * DK - 1);
+    expect(s.uyarilar).toHaveLength(1);
+    s.ilerle(1);
+    expect(s.uyarilar.at(-1)).toEqual({ kim: ['Rapor'], israr: false, an: 16 * DK });
+  });
+
+  it('geçmiş zamana kurulan hatırlatıcı hemen uyarır', async () => {
+    const s = await kur();
+    await s.h.kaydet(girdi('Geçti', T0 - DK));
+    expect(s.uyarilar).toEqual([{ kim: ['Geçti'], israr: false, an: 0 }]);
+  });
+
+  it('saat geri alınırsa bekleyen hatırlatıcı yeniden uyarır', async () => {
+    const s = await kur();
+    await s.h.kaydet(girdi('Bekleyen', T0 - 60 * DK));
+    expect(s.uyarilar).toHaveLength(1);
+    s.saat.t = T0 - 30 * DK;
+    s.ilerle(YOKLAMA_UST_MS);
+    expect(s.uyarilar).toHaveLength(2);
+    s.ilerle(10 * DK);
+    expect(s.uyarilar).toHaveLength(2);
+  });
+});
+
+describe('hatırlatıcı servisi: tekrar', () => {
+  it('tamamlanmayan tekrar her yeni zamanda yeniden uyarır; tamamlanınca sıradakine ilerler', async () => {
+    const s = await kur();
+    await s.h.kaydet(girdi('Su iç', T0 + 60 * DK, { tekrar: { t: 'aralik', dk: 60 } }));
+    s.ilerle(60 * DK);
+    s.ilerle(60 * DK);
+    s.ilerle(90 * DK);
+    expect(s.uyarilar.map((u) => [u.an / DK, u.israr])).toEqual([[60, false], [120, false], [180, false]]);
+    // Bekleyen tek uyarı vardır: kaçırılanlar birikmez.
+    await s.h.tamamla((await s.tek('Su iç')).id);
+    expect((await s.tek('Su iç')).zaman).toBe(T0 + 240 * DK);
+    expect(s.h.vadesiGelenSayisi()).toBe(0);
+    s.ilerle(30 * DK);
+    expect(s.uyarilar.at(-1)!.an).toBe(240 * DK);
+  });
+
+  it('erteleme, ertelenen zamana kadarki tekrarları yutar', async () => {
+    const s = await kur();
+    await s.h.kaydet(girdi('Su iç', T0 + 60 * DK, { tekrar: { t: 'aralik', dk: 60 } }));
+    s.ilerle(60 * DK);
+    await s.h.ertele((await s.tek('Su iç')).id, T0 + 150 * DK);
+    s.ilerle(89 * DK);
+    expect(s.uyarilar).toHaveLength(1);
+    s.ilerle(DK);
+    expect(s.uyarilar.at(-1)!.an).toBe(150 * DK);
+  });
+
+  it('zamanından önce tamamlanan tekrar atlanır', async () => {
+    const s = await kur();
+    await s.h.kaydet(girdi('Günlük', T0 + 60 * DK, { tekrar: { t: 'gun', her: 1 } }));
+    await s.h.tamamla((await s.tek('Günlük')).id);
+    const h = await s.tek('Günlük');
+    expect(new Date(h.zaman).getDate()).toBe(11);
+    expect(h.tamamlandi).toBeUndefined();
+  });
+
+  it('serinin sonuncusu tamamlanınca hatırlatıcı tamamlanır; geri alınınca yeniden bekler ama bildirim çıkmaz', async () => {
+    const s = await kur();
+    await s.h.kaydet(girdi('İki kez', T0 + DK, { tekrar: { t: 'aralik', dk: 10 }, bitis: { kez: 2 } }));
+    s.ilerle(DK);
+    const id = (await s.tek('İki kez')).id;
+    await s.h.tamamla(id);
+    expect((await s.tek('İki kez')).zaman).toBe(T0 + 11 * DK);
+    s.ilerle(10 * DK);
+    await s.h.tamamla(id);
+    expect((await s.tek('İki kez')).tamamlandi).toBe(T0 + 11 * DK);
+    expect(s.h.vadesiGelenSayisi()).toBe(0);
+    const adet = s.uyarilar.length;
+    await s.h.tamamla(id, true);
+    expect((await s.tek('İki kez')).tamamlandi).toBeUndefined();
+    expect(s.h.vadesiGelenSayisi()).toBe(1);
+    s.ilerle(60 * DK);
+    expect(s.uyarilar).toHaveLength(adet);
+  });
+
+  it('ileride zamanı kalmayan tekrar kurulamaz', async () => {
+    const s = await kur();
+    const gecmis = girdi('Bitti', T0 - 10 * 24 * 60 * DK, { tekrar: { t: 'gun', her: 1 }, bitis: { kez: 3 } });
+    await expect(s.h.kaydet(gecmis)).rejects.toThrow('ileride kalan zamanı yok');
+    expect(await s.h.hepsi()).toEqual([]);
+  });
+});
+
+describe('hatırlatıcı servisi: düzenleme', () => {
+  it('yalnızca başlık, not ya da önem değişirse bekleyen zaman ve erteleme korunur', async () => {
+    const s = await kur();
+    await s.h.kaydet(girdi('Eski', T0 + DK, { not: 'not' }));
+    s.ilerle(DK);
+    const { id } = await s.tek('Eski');
+    await s.h.ertele(id, T0 + 30 * DK);
+    await s.h.kaydet(girdi('Yeni', T0 + DK, { onem: 'onemli' }), id);
+    expect(await s.tek('Yeni')).toEqual({ id, baslik: 'Yeni', onem: 'onemli', baslangic: T0 + DK, zaman: T0 + DK, ertelendi: T0 + 30 * DK, olusturma: T0 });
+  });
+
+  it('zaman değişirse erteleme ve tamamlanma kalkar, uyarı yeni zamanda gelir', async () => {
+    const s = await kur();
+    await s.h.kaydet(girdi('İş', T0 + DK));
+    s.ilerle(DK);
+    const { id } = await s.tek('İş');
+    await s.h.tamamla(id);
+    await s.h.kaydet(girdi('İş', T0 + 20 * DK), id);
+    const h = await s.tek('İş');
+    expect([h.zaman, h.tamamlandi, h.ertelendi]).toEqual([T0 + 20 * DK, undefined, undefined]);
+    s.ilerle(19 * DK);
+    expect(s.uyarilar.at(-1)!.an).toBe(20 * DK);
+  });
+
+  it('haftanın günleri sıralanır, boş not ve tekrarsız bitiş atılır', async () => {
+    const s = await kur();
+    await s.h.kaydet({ ...girdi('  Boşluklu  ', T0 + DK), not: '  ', bitis: { kez: 3 } });
+    await s.h.kaydet(girdi('Haftalık', T0 + DK, { tekrar: { t: 'hafta', her: 1, gunler: [5, 1, 5] } }));
+    expect(await s.tek('Boşluklu')).toEqual({ id: expect.any(String), baslik: 'Boşluklu', onem: 'normal', baslangic: T0 + DK, zaman: T0 + DK, olusturma: T0 });
+    expect((await s.tek('Haftalık')).tekrar).toEqual({ t: 'hafta', her: 1, gunler: [1, 5] });
+  });
+
+  it('geçersiz istek reddedilir, hiçbir şey yazılmaz', async () => {
+    const s = await kur();
+    const kotu: unknown[] = [
+      girdi('', T0),
+      girdi('x'.repeat(201), T0),
+      girdi('x', Number.NaN),
+      girdi('x', -1),
+      { ...girdi('x', T0), onem: 'cok' },
+      girdi('x', T0, { tekrar: { t: 'gun', her: 0 } }),
+      girdi('x', T0, { tekrar: { t: 'aralik', dk: 0.5 } }),
+      girdi('x', T0, { tekrar: { t: 'hafta', her: 1, gunler: [8] } }),
+      girdi('x', T0, { tekrar: { t: 'ayGunu', her: 1, sira: 5 as 4, gun: 1 } }),
+      girdi('x', T0, { tekrar: { t: 'gun', her: 1 }, bitis: { tarih: '12.12.2026' } }),
+      'metin',
+      null,
+    ];
+    for (const g of kotu) expect(() => s.h.kaydet(g), JSON.stringify(g)).toThrow();
+    await expect(s.h.kaydet(girdi('x', T0), 'yok')).rejects.toThrow('bulunamadı');
+    await expect(s.h.ertele('yok', T0)).rejects.toThrow('bulunamadı');
+    expect(() => s.h.ertele('yok', 'yarın')).toThrow();
+    expect(() => s.h.sil('tek')).toThrow();
+    await expect(stat(s.yol)).rejects.toThrow();
+  });
+
+  it('silinenler listeden kalkar', async () => {
+    const s = await kur();
+    await s.h.kaydet(girdi('A', T0 + DK));
+    await s.h.kaydet(girdi('B', T0 + DK));
+    await s.h.kaydet(girdi('C', T0 + DK));
+    await s.h.sil([(await s.tek('A')).id, (await s.tek('C')).id, 'yok']);
+    expect((await s.h.hepsi()).map((x) => x.baslik)).toEqual(['B']);
+    s.ilerle(DK);
+    expect(s.uyarilar).toEqual([{ kim: ['B'], israr: false, an: DK }]);
+  });
+});
+
+describe('hatırlatıcı servisi: dosya', () => {
+  it('şifreli saklanır; program yeniden açılınca zamanı geçmiş olanlar uyarılır', async () => {
+    const s = await kur();
+    await s.h.kaydet(girdi('Gizli başlık', T0 + DK, { tekrar: { t: 'ayGunu', her: 1, sira: 1, gun: 5 }, bitis: { kez: 12 } }));
+    await s.h.kaydet(girdi('Sonra', T0 + 600 * DK));
+    await s.h.kapat();
+    expect(await readFile(s.yol, 'utf8')).not.toContain('Gizli');
+    expect(await diskte(s.yol, s.anahtar)).toEqual(await s.h.hepsi());
+
+    const s2 = await kur({ dizin: s.dizin, anahtar: s.anahtar, simdi: T0 + 40 * 24 * 60 * DK });
+    expect(s2.h.vadesiGelenSayisi()).toBe(0);
+    await s2.h.hazirla();
+    // Aynı önemde, zamanı eski olan önce: tekrarın ilk zamanı 1 Ocak'tır.
+    expect(s2.uyarilar).toEqual([{ kim: ['Sonra', 'Gizli başlık'], israr: false, an: 40 * 24 * 60 * DK }]);
+    expect((await s2.h.hepsi()).map((x) => x.baslik)).toEqual(['Gizli başlık', 'Sonra']);
+  });
+
+  it('başka anahtarla yazılmış dosya silinmez, kenara alınır; liste boş başlar', async () => {
+    const s = await kur();
+    await s.h.kaydet(girdi('Eski', T0 + DK));
+    await s.h.kapat();
+    const eskiDosya = await readFile(s.yol, 'utf8');
+
+    const s2 = await kur({ dizin: s.dizin });
+    expect(await s2.h.hepsi()).toEqual([]);
+    await s2.h.kaydet(girdi('Yeni', T0 + DK));
+    expect(await readFile(`${s.yol}.bozuk`, 'utf8')).toBe(eskiDosya);
+    expect((await diskte(s2.yol, s2.anahtar)).map((x) => x.baslik)).toEqual(['Yeni']);
+  });
+
+  it('bozuk kayıt atlanır, sağlamlar yüklenir', async () => {
+    const s = await kur();
+    await s.h.kaydet(girdi('Sağlam', T0 + DK));
+    await s.h.kapat();
+    const kayitlar = await diskte(s.yol, s.anahtar);
+    const bozuklar = [{ ...kayitlar[0]!, id: 'b1', onem: 'bilinmeyen' }, { ...kayitlar[0]!, id: 'b2', zaman: 'yarın' }, 'metin'];
+    await writeFile(s.yol, yerelSifrele(JSON.stringify([...bozuklar, ...kayitlar]), s.anahtar));
+    const s2 = await kur({ dizin: s.dizin, anahtar: s.anahtar });
+    expect((await s2.h.hepsi()).map((x) => x.baslik)).toEqual(['Sağlam']);
+  });
+
+  it('dosya okunamıyorsa hiçbir şey yazılmaz; okunabilir olunca sürer', async () => {
+    const s = await kur();
+    // Dosyanın yerinde klasör var: okuma "yok" dışında bir hatayla biter.
+    await mkdir(s.yol);
+    await expect(s.h.hazirla()).rejects.toThrow('okunamıyor');
+    await expect(s.h.kaydet(girdi('x', T0 + DK))).rejects.toThrow('okunamıyor');
+    expect((await stat(s.yol)).isDirectory()).toBe(true);
+    await rm(s.yol, { recursive: true });
+    await s.h.kaydet(girdi('x', T0 + DK));
+    expect(await diskte(s.yol, s.anahtar)).toHaveLength(1);
+    s.ilerle(DK);
+    expect(s.uyarilar).toHaveLength(1);
+  });
+
+  it('kapatıldıktan sonra yazmaz ve uyarmaz', async () => {
+    const s = await kur();
+    await s.h.kaydet(girdi('A', T0 + DK));
+    // Sırada bekleyen değişiklik de kapanıştan sonra yazılmaz.
+    const bekleyen = s.h.kaydet(girdi('B', T0 + DK));
+    await s.h.kapat();
+    await expect(bekleyen).rejects.toThrow('Oturum kapalı');
+    expect((await diskte(s.yol, s.anahtar)).map((x) => x.baslik)).toEqual(['A']);
+    await rm(s.yol);
+    await expect(s.h.kaydet(girdi('C', T0 + DK))).rejects.toThrow('Oturum kapalı');
+    await expect(stat(s.yol)).rejects.toThrow();
+    expect(s.bekleyenMs()).toBeNull();
+    s.ilerle(10 * DK);
+    expect(s.uyarilar).toEqual([]);
+  });
+
+  it(`en çok ${HATIRLATICI_UST} hatırlatıcı tutulur`, async () => {
+    const s = await kur();
+    await s.h.kaydet(girdi('İlk', T0 + DK));
+    await s.h.kapat();
+    const [ilk] = await diskte(s.yol, s.anahtar);
+    const dolu = Array.from({ length: HATIRLATICI_UST }, (_, i) => ({ ...ilk!, id: `h${i}` }));
+    await writeFile(s.yol, yerelSifrele(JSON.stringify(dolu), s.anahtar));
+    const s2 = await kur({ dizin: s.dizin, anahtar: s.anahtar });
+    await expect(s2.h.kaydet(girdi('Fazla', T0 + DK))).rejects.toThrow('En çok');
+    await s2.h.sil(['h0']);
+    await s2.h.kaydet(girdi('Sığdı', T0 + DK));
+    expect(await s2.h.hepsi()).toHaveLength(HATIRLATICI_UST);
+  });
+});
