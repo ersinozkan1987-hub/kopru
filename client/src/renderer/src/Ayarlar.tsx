@@ -312,16 +312,23 @@ function AyarSatiri({
 
 /**
  * Hesabın oturum açık olduğu bilgisayarlar. Ötekilerdeki oturum buradan kapatılır (PIN ister) ve bu bilgisayardaki mesaj
- * geçmişi onlara gönderilebilir (yeni bilgisayar onaylanırken aktarılmadıysa).
+ * geçmişi onlara gönderilebilir (yeni bilgisayar onaylanırken aktarılmadıysa). Hesaba başka yerden eklenen bilgisayar
+ * burada işaretlenir; kullanıcı tanıdığını söyleyene ya da oturumunu kapatana kadar ana penceredeki uyarı durur.
  */
-function Bilgisayarlarim({ kapat }: { kapat: () => void }) {
+export function Bilgisayarlarim({ kapat }: { kapat: () => void }) {
   const [liste, setListe] = useState<Cihazim[] | null>(null);
+  const [yeni, setYeni] = useState<number[]>([]);
   const [hata, setHata] = useState('');
   const [durum, setDurum] = useState<Record<number, string>>({});
   const [kapatilacak, setKapatilacak] = useState<Cihazim | null>(null);
   const pinKapat = useCallback(() => setKapatilacak(null), []);
   const yukle = useCallback(() => api.cihazlarim().then(setListe, (e) => setHata(hataMetni(e))), []);
   useEffect(() => void yukle(), [yukle]);
+  useEffect(() => {
+    void api.yeniCihazlar().then(setYeni, () => {});
+    // Pencere açıkken eklenen bilgisayar listeye girer; oturumu kapatılan uyarıdan düşer.
+    return api.olay((o) => o.t === 'yeni_cihazlar' && (setYeni(o.liste), void yukle()));
+  }, [yukle]);
   const aktar = (c: Cihazim) => {
     setHata('');
     setDurum((d) => ({ ...d, [c.id]: 'Geçmiş gönderiliyor…' }));
@@ -350,11 +357,25 @@ function Bilgisayarlarim({ kapat }: { kapat: () => void }) {
         o bilgisayarda yeniden giriş yapmanız gerekir.
       </p>
       {hata && <HataKutusu metin={hata} />}
+      {yeni.length > 0 && (
+        <div className="kutu uyari" role="alert">
+          <Ikon ad="uyari" boyut={16} />
+          <span>
+            Hesabınıza yeni bir bilgisayar eklendi; aşağıda <b>Yeni eklendi</b> diye işaretli. Siz eklediyseniz <b>Tanıyorum</b>’a basın. Siz
+            eklemediyseniz o bilgisayarın oturumunu kapatın ve müdürünüze ya da Köprü yönetimine haber verin.
+          </span>
+        </div>
+      )}
       {liste?.map((c) => (
         <div key={c.id} className="satir" style={{ padding: '6px 0' }}>
           <div className="satir-orta">
             <div className="satir-ad">{c.ad}</div>
             <div className="alt-yazi">{c.bu ? 'Bu bilgisayar' : durum[c.id] || gorulme(c)}</div>
+            {yeni.includes(c.id) && (
+              <div style={{ marginTop: 4 }}>
+                <span className="etiket uyari">Yeni eklendi</span>
+              </div>
+            )}
           </div>
           {!c.bu && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 'none' }}>
@@ -375,6 +396,11 @@ function Bilgisayarlarim({ kapat }: { kapat: () => void }) {
       ))}
       {liste?.length === 1 && <p className="not">Hesabınız yalnızca bu bilgisayarda açık.</p>}
       <div className="dugmeler">
+        {yeni.length > 0 && (
+          <button className="dugme uyari kucuk" onClick={() => api.cihazlariTanidim().catch((e) => setHata(hataMetni(e)))}>
+            Tanıyorum
+          </button>
+        )}
         <button className="dugme kucuk" onClick={kapat}>
           Kapat
         </button>

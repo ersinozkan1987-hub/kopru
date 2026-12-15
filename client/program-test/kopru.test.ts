@@ -460,6 +460,36 @@ describe('ikinci bilgisayar', () => {
     await kendiDurumu(ayse2, 'cevrimici');
   });
 
+  it('başka bilgisayarımdan eklenen bilgisayarın uyarısı ana pencerede durur: kilit açılınca da görünür, "Tanıyorum" ile kalkar', async () => {
+    const serit = (p: Program) => p.ana.getByRole('button', { name: /Hesabınıza yeni bir bilgisayar eklendi/ });
+    // Üçüncü bilgisayarı ilk bilgisayar PIN ile onaylar: o uyarılmaz, hesabın öteki bilgisayarı uyarılır.
+    const ayse3 = await programAc(sunucu);
+    try {
+      await ikinciBilgisayariEkle(ayse3, ayse, { ...AYSE, kod: await sunucu.davet() });
+      await serit(ayse2).waitFor();
+      expect(await ayse2.bildirimler()).toContainEqual({ baslik: 'Yeni bilgisayar', metin: expect.stringContaining('oturumunu kapatın') });
+      await ayse3.ana.locator('.profil-ad', { hasText: 'Ayşe Deneme' }).waitFor();
+      expect(await serit(ayse).count()).toBe(0);
+      expect((await ayse.bildirimler()).map((b) => b.baslik)).not.toContain('Yeni bilgisayar');
+
+      // Bildirim gözden kaçmış olabilir (bilgisayar kilitliydi): uyarı kilit açılınca da yerindedir.
+      await ayse2.ekraniKilitle();
+      await kilidiAc(ayse2);
+      await serit(ayse2).click();
+      const pencere = ayse2.ana.getByRole('dialog', { name: 'Bilgisayarlarım' });
+      await pencere.locator('.etiket.uyari', { hasText: 'Yeni eklendi' }).waitFor();
+      expect(await pencere.locator('.etiket.uyari').count()).toBe(1);
+      await pencere.getByRole('button', { name: 'Tanıyorum' }).click();
+      await serit(ayse2).waitFor({ state: 'detached' });
+      expect(await pencere.locator('.etiket.uyari').count()).toBe(0);
+      await pencere.locator('.dugmeler').getByRole('button', { name: 'Kapat' }).click();
+      await kendiDurumu(ayse2, 'cevrimici');
+      await kendiDurumu(ayse, 'cevrimici');
+    } finally {
+      await ayse3.kapat();
+    }
+  });
+
   it.fails('BİLİNEN KUSUR: boşta duran ikinci bilgisayar, kullanılan bilgisayardaki Çevrimiçi durumunu bozmaz', async () => {
     // İkinci bilgisayara 10 dakikadır dokunulmuyor; program bunu 30 saniyede bir denetler. Ayşe ilk bilgisayarın
     // başında olduğu için Çevrimiçi kalmalı. Bugün ikinci bilgisayar hesabın tamamını Dışarıda yapıyor.

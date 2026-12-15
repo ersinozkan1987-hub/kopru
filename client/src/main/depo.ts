@@ -24,6 +24,8 @@ export interface Kimlik {
   onay_kodu?: string;
   /** Görülmüş cihaz Signal kimlikleri: kullanıcı → cihaz → kimlik_pub (değişirse uyarı). */
   bilinen: Record<string, Record<string, string>>;
+  /** Hesaba başka yerden eklenen, bu bilgisayarda henüz "tanıyorum" denmemiş cihazlar: uyarı kullanıcı kapatana kadar durur. */
+  yeni_cihazlar?: number[];
   /** Bu bilgisayarda sessize alınan sohbetler; kullanıcıyla birlikte silinir (başka kullanıcıya geçmez). */
   sessiz?: number[];
 }

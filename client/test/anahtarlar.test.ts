@@ -7,9 +7,13 @@ const cihaz = (kullanici_id: number, cihaz_id: number, kimlik_pub = `pub-${cihaz
 
 /** Sunucunun yayımladığı listeler testte elle değiştirilir; bilgi satırları ve bildirimler kaydedilir. */
 function kur() {
-  const kimlik = { kullanici_id: BEN, cihaz_id: 10, bilinen: {} as Record<string, Record<string, string>> };
+  const kimlik: { kullanici_id: number; cihaz_id: number; bilinen: Record<string, Record<string, string>>; yeni_cihazlar?: number[] } = {
+    kullanici_id: BEN,
+    cihaz_id: 10,
+    bilinen: {},
+  };
   const sunucu = { kisi: new Map<number, CihazAnahtari[]>(), grup: new Map<number, CihazAnahtari[]>() };
-  const olan = { bilgi: [] as [number, string][], bildirim: [] as string[], kayit: 0, saat: 0 };
+  const olan = { bilgi: [] as [number, string][], bildirim: [] as string[], yeni: [] as number[][], kayit: 0, saat: 0 };
   const defter = new AnahtarDefteri({
     kimlik: () => kimlik,
     kaydet: async () => void olan.kayit++,
@@ -21,6 +25,7 @@ function kur() {
     },
     bilgi: async (id, metin) => void olan.bilgi.push([id, metin]),
     bildirim: (baslik) => void olan.bildirim.push(baslik),
+    yeniCihazlar: (liste) => void olan.yeni.push(liste),
     simdi: () => olan.saat,
   });
   return { defter, kimlik, sunucu, olan };
@@ -62,7 +67,78 @@ describe('anahtar defteri', () => {
     await defter.getir(2);
     await defter.getir(BEN);
     expect(olan.bilgi.map(([id, m]) => [id, m.includes('yeni bir cihazdan')])).toEqual([[2, true]]);
-    expect(olan.bildirim).toEqual(['Yeni cihaz']);
+    expect(olan.bildirim).toEqual(['Yeni bilgisayar']);
+  });
+
+  it('hesabıma eklenen cihazın uyarısı kullanıcı tanıyana kadar durur ve diske yazılır', async () => {
+    const { defter, kimlik, sunucu, olan } = kur();
+    sunucu.kisi.set(BEN, [cihaz(BEN, 10), cihaz(BEN, 9)]);
+    await defter.getir(BEN);
+    // İlk görülen liste (bu bilgisayar hesaba yeni girdi) uyarı değildir.
+    expect(defter.yeniCihazlar()).toEqual([]);
+    expect(olan).toMatchObject({ bildirim: [], yeni: [], kayit: 1 });
+
+    sunucu.kisi.set(BEN, [cihaz(BEN, 10), cihaz(BEN, 9), cihaz(BEN, 11)]);
+    await defter.getir(BEN);
+    expect(kimlik.yeni_cihazlar).toEqual([11]);
+    expect(olan).toMatchObject({ bildirim: ['Yeni bilgisayar'], yeni: [[11]], kayit: 2 });
+    // Aynı liste yeniden gelince bildirim yinelenmez, uyarı durur.
+    await defter.getir(BEN);
+    expect(defter.yeniCihazlar()).toEqual([11]);
+    expect(olan).toMatchObject({ bildirim: ['Yeni bilgisayar'], yeni: [[11]], kayit: 2 });
+
+    // İkincisi grup listesiyle öğrenilir: öncekiyle birlikte bekler.
+    sunucu.kisi.set(BEN, [cihaz(BEN, 10), cihaz(BEN, 9), cihaz(BEN, 11), cihaz(BEN, 12)]);
+    sunucu.grup.set(5, [...sunucu.kisi.get(BEN)!, cihaz(2, 20)]);
+    await defter.grupGetir(5);
+    expect(defter.yeniCihazlar()).toEqual([11, 12]);
+    expect(olan.yeni.at(-1)).toEqual([11, 12]);
+
+    const kayit = olan.kayit;
+    await defter.tanindi();
+    expect(kimlik.yeni_cihazlar).toEqual([]);
+    expect(olan.yeni.at(-1)).toEqual([]);
+    expect(olan.kayit).toBe(kayit + 1);
+    // Tanınan cihaz için yeniden uyarılmaz; bekleyen yokken "tanıdım" bir şey yazmaz.
+    await defter.getir(BEN);
+    await defter.tanindi();
+    expect(defter.yeniCihazlar()).toEqual([]);
+    expect(olan.kayit).toBe(kayit + 1);
+  });
+
+  it('oturumu kapatılan cihaz uyarıdan düşer', async () => {
+    const { defter, kimlik, sunucu, olan } = kur();
+    sunucu.kisi.set(BEN, [cihaz(BEN, 10)]);
+    await defter.getir(BEN);
+    sunucu.kisi.set(BEN, [cihaz(BEN, 10), cihaz(BEN, 11), cihaz(BEN, 12)]);
+    await defter.getir(BEN);
+    expect(defter.yeniCihazlar()).toEqual([11, 12]);
+    const kayit = olan.kayit;
+    sunucu.kisi.set(BEN, [cihaz(BEN, 10), cihaz(BEN, 12)]);
+    await defter.getir(BEN);
+    expect(kimlik.yeni_cihazlar).toEqual([12]);
+    expect(olan.yeni.at(-1)).toEqual([12]);
+    expect(olan.kayit).toBe(kayit + 1);
+    expect(olan.bildirim).toEqual(['Yeni bilgisayar']);
+  });
+
+  it('bu bilgisayardan onaylanan cihaz uyarılmaz; onay başarısız olursa sonradan eklenen uyarılır', async () => {
+    const { defter, sunucu, olan } = kur();
+    sunucu.kisi.set(BEN, [cihaz(BEN, 10)]);
+    await defter.getir(BEN);
+    // Sunucunun "cihazlar değişti" haberi onay isteğinin yanıtından önce gelir.
+    await defter.onaylarken(11, async () => {
+      sunucu.kisi.set(BEN, [cihaz(BEN, 10), cihaz(BEN, 11)]);
+      await defter.getir(BEN);
+    });
+    expect(defter.yeniCihazlar()).toEqual([]);
+    expect(olan).toMatchObject({ bildirim: [], yeni: [] });
+
+    await expect(defter.onaylarken(12, () => Promise.reject(new Error('ağ yok')))).rejects.toThrow('ağ yok');
+    sunucu.kisi.set(BEN, [cihaz(BEN, 10), cihaz(BEN, 11), cihaz(BEN, 12)]);
+    await defter.getir(BEN);
+    expect(defter.yeniCihazlar()).toEqual([12]);
+    expect(olan.bildirim).toEqual(['Yeni bilgisayar']);
   });
 
   it('grup: diğer üyelerin cihazları hedef olur, süresi dolunca yeniden istenir', async () => {

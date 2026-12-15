@@ -7,7 +7,7 @@ import { api, hataMetni } from './api';
 import { Ikon } from './Ikon';
 import { Avatar, KaldirOnayi, KapatOnayi, MetinKabul, Onay, tamAd, sydv } from './ortak';
 import { PinPenceresi } from './Pin';
-import { Ayarlar } from './Ayarlar';
+import { Ayarlar, Bilgisayarlarim } from './Ayarlar';
 import { Yonetim } from './Yonetim';
 import { Yonetici } from './Yonetici';
 import { KisiListesi } from './KisiListesi';
@@ -29,6 +29,9 @@ export function Ana() {
   const [ayarlar, setAyarlar] = useState(false);
   const [onay, setOnay] = useState<'kaldir' | 'kapat' | null>(null);
   const [istekler, setIstekler] = useState<CihazIstegi[]>([]);
+  // Hesaba başka yerden eklenen bilgisayarlar: kullanıcı "tanıyorum" diyene ya da oturumunu kapatana kadar uyarı durur.
+  const [yeniCihazlar, setYeniCihazlar] = useState<number[]>([]);
+  const [bilgisayarlar, setBilgisayarlar] = useState(false);
   // Müdürde: vakıf yönetimi özeti (bekleyen başvuru sayısı ana ekranda da görünür).
   const [ozet, setOzet] = useState<YonetimOzeti | null>(null);
   const [yonetim, setYonetim] = useState(false);
@@ -126,12 +129,17 @@ export function Ana() {
       .cihazIstekleri()
       .then(setIstekler)
       .catch(() => {});
+    void api
+      .yeniCihazlar()
+      .then(setYeniCihazlar)
+      .catch(() => {});
     return api.olay((o) => {
       if (o.t === 'ben') setBen(o.ben);
       if (o.t === 'kisiler') setListe(o);
       if (o.t === 'baglanti') setBagli(o.bagli);
       if (o.t === 'kapat_sor') (setAyarlar(false), setOnay('kapat'));
       if (o.t === 'cihaz_istekleri') setIstekler(o.liste);
+      if (o.t === 'yeni_cihazlar') setYeniCihazlar(o.liste);
     });
   }, []);
 
@@ -174,6 +182,13 @@ export function Ana() {
         </button>
       </div>
 
+      {yeniCihazlar.length > 0 && (
+        <button className="okunmamis-serit" onClick={() => setBilgisayarlar(true)}>
+          <Ikon ad="uyari" boyut={16} />
+          Hesabınıza yeni bir bilgisayar eklendi
+          <span className="sag">Göster</span>
+        </button>
+      )}
       {q && okunmamisToplam > 0 && (
         <button className="okunmamis-serit" onClick={() => setQ('')}>
           <Ikon ad="mesaj" boyut={16} />
@@ -241,6 +256,7 @@ export function Ana() {
           yoneticileriAc={() => (setAyarlar(false), setYoneticilerPaneli(true))}
         />
       )}
+      {bilgisayarlar && <Bilgisayarlarim kapat={() => setBilgisayarlar(false)} />}
       {yoneticiPaneli && (
         <Yonetici kapat={() => setYoneticiPaneli(false)} degisti={() => (bekleyenYenile(), mudur && void ozetYenile().catch(() => {}))} />
       )}

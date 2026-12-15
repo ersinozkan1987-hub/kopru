@@ -128,6 +128,7 @@ export class Mesajlasma {
       },
       bilgi: (id, metin) => this.bilgi(id, metin),
       bildirim: (baslik, metin) => this.b.bildirim({ sohbetId: SOHBETSIZ, baslik, metin, onemli: true }),
+      yeniCihazlar: (liste) => this.b.yay({ t: 'yeni_cihazlar', liste }),
     });
     this.hat = new MesajHatti({
       ben: () => (this.kapali ? null : { kullanici_id: b.kimlik.kullanici_id, cihaz_id: b.kimlik.cihaz_id }),

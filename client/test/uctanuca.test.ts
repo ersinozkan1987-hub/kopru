@@ -399,6 +399,10 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     await a2.c.pinOlustur(PIN);
     await hazir(a2);
     await bekle(() => a2.bildirimler.includes('Mesaj geçmişiniz aktarıldı'), 'geçmiş aktarımı');
+    // Onayı bu bilgisayardan PIN ile verdim: "yeni bilgisayar eklendi" diye uyarılmam.
+    await bekle(() => a.c.mesaj.anahtarlar.cihazlar(aId)?.length === 2, 'onaylayan yeni cihazı öğrendi');
+    expect(a.c.mesaj.anahtarlar.yeniCihazlar()).toEqual([]);
+    expect(a.bildirimler).not.toContain('Yeni bilgisayar');
     expect((await a2.c.mesaj.gecmis(bId)).map((m) => m.metin ?? m.dosya?.ad)).toEqual(['selam', 've aleyküm selam', 'rapor.txt', 'yokken yazdım']);
 
     // Burak, Ayşe'nin yeni cihazını öğrenir (sohbete bilgi satırı düşer) ve mesajı iki cihaza da şifreler.
@@ -858,6 +862,35 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     const oteki = istekler.filter((i) => !yol(i).startsWith('/api/foto/'));
     expect(new Set(oteki.map(yol))).toContain('/api/kullanicilar');
     expect(oteki.filter((i) => i.cache !== 'no-store').map(yol)).toEqual([]);
+  });
+
+  it('hesabıma başka bilgisayarımdan eklenen cihazın uyarısı kalıcıdır: diske yazılır, oturumu kapatılınca kalkar', async () => {
+    const aId = a.c.ben!.id;
+    // Ayşe'nin yeni cihaz testinde açılan ikinci bilgisayarı; üçüncüsünü o onaylar.
+    // (İlk bilgisayarın yeniden açılmadan önceki, durdurulmuş kopyaları da listededir: cihaz numarasıyla ayrılır.)
+    const cihazNo = (i: Istemci) => (i.c as unknown as { kimlik: { cihaz_id: number } | null }).kimlik?.cihaz_id;
+    const a2 = istemciler.find((i) => i.c.ben?.id === aId && cihazNo(i) !== cihazNo(a))!;
+    const a3 = await istemci();
+    await a3.c.katil({ tc: tc(1), ad: 'Ayşe', soyad: 'Deneme', unvan: 'Büro Görevlisi', vakif_id: vakifId });
+    const istek = await bekle(async () => (await a2.c.sunucu.cihazIstekleri())[0], 'cihaz isteği');
+    expect(await a2.c.cihazOnayla(istek.id, false, PIN)).toEqual({ ok: true });
+
+    // Onayı vermeyen bilgisayar uyarılır; uyarı kimlik kaydına yazılır (program yeniden açılınca da durur).
+    expect((await a.olay('yeni_cihazlar', (o) => o.liste.length > 0)).liste).toEqual([istek.id]);
+    expect(a.bildirimler).toContain('Yeni bilgisayar');
+    const diskteki = async () => (JSON.parse(await readFile(join(a.dizin, 'kimlik.bin'), 'utf8')) as { yeni_cihazlar?: number[] }).yeni_cihazlar;
+    await bekle(async () => (await diskteki())?.[0] === istek.id, 'uyarı diske yazıldı');
+    // Onaylayan bilgisayar uyarılmaz.
+    await bekle(() => a2.c.mesaj.anahtarlar.cihazlar(aId)?.length === 3, 'onaylayan yeni cihazı öğrendi');
+    expect(a2.c.mesaj.anahtarlar.yeniCihazlar()).toEqual([]);
+    expect(a2.bildirimler).not.toContain('Yeni bilgisayar');
+
+    // Tanımadığım bilgisayarın oturumunu kapatırım: uyarı kendiliğinden kalkar.
+    expect(await a.c.cihazKapat(istek.id, PIN)).toEqual({ ok: true });
+    await a.olay('yeni_cihazlar', (o) => o.liste.length === 0);
+    await bekle(async () => (await diskteki())?.length === 0, 'uyarı diskten kalktı');
+    // Kapatılan bilgisayar verisini silip girişe döner (olay, temizlik bitince gelir).
+    await a3.olay('asama', (o) => o.asama === 'giris');
   });
 
   it('kullanıcı kaldırılınca yerel kimlik ve önbellek silinir, giriş ekranına dönülür', async () => {

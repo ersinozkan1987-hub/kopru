@@ -308,7 +308,8 @@ export class Cekirdek extends EventEmitter<{
   async cihazOnayla(id: number, gecmis: boolean, pin: string): Promise<PinSonucu> {
     const r = await this.pinDenetle(pin);
     if (!r.ok) return r;
-    await this.bagliAg.istek(`/api/cihaz/${id}/onay`, 'POST');
+    // Bu bilgisayardan PIN ile onaylanan cihaz için "yeni bilgisayar eklendi" uyarısı gösterilmez.
+    await this.mesaj.anahtarlar.onaylarken(id, () => this.bagliAg.istek(`/api/cihaz/${id}/onay`, 'POST'));
     await this.istekleriYay();
     if (gecmis) await this.mesaj.gecmisAktar(id);
     return { ok: true };

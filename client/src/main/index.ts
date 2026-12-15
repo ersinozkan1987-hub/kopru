@@ -582,6 +582,8 @@ tut('hesapSil', (pin: unknown) => cekirdek.hesapSil(metin(pin)));
 tut('cihazIstekleri', () => cekirdek.sunucu.cihazIstekleri());
 tut('cihazOnayla', (id: unknown, gecmis: unknown, pin: unknown) => cekirdek.cihazOnayla(sayi(id), gecmis === true, metin(pin)));
 tut('cihazlarim', () => cekirdek.sunucu.cihazlarim());
+tut('yeniCihazlar', () => cekirdek.mesaj.anahtarlar.yeniCihazlar());
+tut('cihazlariTanidim', () => cekirdek.mesaj.anahtarlar.tanindi());
 tut('cihazKapat', (id: unknown, pin: unknown) => cekirdek.cihazKapat(sayi(id), metin(pin)));
 tut('gecmisAktar', kisiyle((id) => cekirdek.mesaj.gecmisAktar(id)));
 tut('cihazReddet', kisiyle((id) => cekirdek.cihazReddet(id)));

@@ -160,6 +160,8 @@ export type Olay =
   | { t: 'yeni_surum'; surum: string }
   /** Hesaba eklenmek isteyen yeni cihazlar (onaylı cihazda gösterilir). */
   | { t: 'cihaz_istekleri'; liste: CihazIstegi[] }
+  /** Hesaba başka yerden eklenen, bu bilgisayarda henüz "tanıyorum" denmemiş cihazlar (boşsa uyarı kalkar). */
+  | { t: 'yeni_cihazlar'; liste: number[] }
   /** Müdüre: başvuru geldi ya da biri katıldı; yönetim ekranı yenilenir. */
   | { t: 'yonetim' }
   /** Tepsiden "Programı kapat" seçildi: ana pencere onay sorar. */
@@ -278,6 +280,10 @@ export interface Api {
   cihazOnayla(id: number, gecmis: boolean, pin: string): Promise<PinSonucu>;
   /** Hesabımın onaylı cihazları. */
   cihazlarim(): Promise<Cihazim[]>;
+  /** Hesabıma başka yerden eklenen, bu bilgisayarda henüz "tanıyorum" demediğim cihazlar. */
+  yeniCihazlar(): Promise<number[]>;
+  /** Eklenen cihazları tanıyorum: uyarı kalkar. */
+  cihazlariTanidim(): Promise<void>;
   /** Başka bir bilgisayarımdaki oturumu kapatır; PIN ister. */
   cihazKapat(id: number, pin: string): Promise<PinSonucu>;
   /** Bu bilgisayardaki mesaj geçmişini başka bir cihazıma aktarır; aktarılan mesaj sayısını döndürür. */
@@ -348,7 +354,7 @@ export const KANALLAR = [
   'pinOlustur', 'pinGir', 'pinDegistir', 'kilitle', 'bagli', 'kaldir', 'kosulKabul', 'hesapSil', 'ben', 'kisiler', 'kisi', 'ara', 'vakifPersonel', 'favoriEkle',
   'favoriCikar', 'engelle', 'engelKaldir', 'engellenenler', 'durumAyarla', 'sohbetAc', 'gecmis', 'mesajGonder',
   'yenidenGonder', 'dosyaGonder', 'dosyaKaydet', 'okundu', 'foto', 'fotoDegistir', 'fotoKaldir', 'sohbetSil',
-  'guvenlikNumarasi', 'bekleme', 'cihazIstekleri', 'cihazOnayla', 'cihazReddet', 'cihazlarim', 'cihazKapat', 'gecmisAktar', 'ifadeBirak',
+  'guvenlikNumarasi', 'bekleme', 'cihazIstekleri', 'cihazOnayla', 'cihazReddet', 'cihazlarim', 'yeniCihazlar', 'cihazlariTanidim', 'cihazKapat', 'gecmisAktar', 'ifadeBirak',
   'mesajDuzenle', 'mesajSil', 'herkestenSil', 'mesajIlet', 'sessizeAl', 'vakifAra', 'kodKullan', 'vakifDegistir', 'basvurum', 'basvurudanVazgec', 'yonetim',
   'basvuruOnayla', 'basvuruReddet', 'davetUret', 'davetIptal', 'uyeDuzelt', 'uyeCikar',
   'yoneticiVakiflar', 'mudurAyarla', 'grup', 'eskiGrup', 'grupOlustur', 'grupAdDegistir', 'grupUyeEkle', 'grupUyeCikar',

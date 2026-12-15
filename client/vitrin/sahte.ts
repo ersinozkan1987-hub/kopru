@@ -277,6 +277,9 @@ export function sahteApi(q: URLSearchParams): Api {
     hatirlaticilar: async () => HATIRLATICILAR,
     cihazIstekleri: async () => [],
     cihazlarim: async () => CIHAZLAR,
+    // ?uyari=cihaz: hesaba başka yerden bir bilgisayar eklenmiş (ana ekranda şerit, Bilgisayarlarım'da işaret).
+    yeniCihazlar: async () => (q.get('uyari') === 'cihaz' ? [2] : []),
+    cihazlariTanidim: async () => {},
     yonetim: async () => YONETIM,
     yoneticiVakiflar: async () => YONETICI,
     yoneticiler: async () => YONETICILER,
