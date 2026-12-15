@@ -3,7 +3,7 @@ import { AYDINLATMA_ADRESI, type Cihazim, type ListeKisi } from '@sydv/shared';
 import type { Ben } from '../../ortak';
 import { api, hataMetni } from './api';
 import { FotoKirp } from './FotoKirp';
-import { Ikon } from './Ikon';
+import { Ikon, type IkonAdi } from './Ikon';
 import { Avatar, MetinBaglantisi, Pencerecik, vakifAdi, zamanKisa, useEsc, HataKutusu, tamAd, sydv } from './ortak';
 import { PinDegistir, PinPenceresi } from './Pin';
 import { KodGir, VakifDegistir } from './Uyelik';
@@ -82,10 +82,10 @@ export function Ayarlar({
   if (uyelik === 'kod') return <KodGir kapat={() => setUyelik(null)} />;
   if (uyelik === 'vakif') return <VakifDegistir ben={ben} kapat={() => setUyelik(null)} />;
 
+  const yonetimVar = !!(ben.yetki?.kurucu || ben.yetki?.uyelik || ben.mudur);
   return (
     <div className="perde alt" onClick={kapat}>
-      <div className="panel" role="dialog" aria-label="Ayarlar" onClick={(e) => e.stopPropagation()}>
-        <div className="panel-tutamak" />
+      <div className="panel ayarlar" role="dialog" aria-label="Ayarlar" onClick={(e) => e.stopPropagation()}>
         <input
           ref={fotoGirdisi}
           type="file"
@@ -96,130 +96,130 @@ export function Ayarlar({
             e.target.value = '';
           }}
         />
-        <div className="panel-profil">
-          <div className="foto-alani">
-            <Avatar kisi={ben} boyut={64} vurgu />
-            <button className="foto-dugme" aria-label="Profil fotoğrafını değiştir" title="Profil fotoğrafını değiştir" onClick={foto}>
-              <Ikon ad="kamera" boyut={14} />
-            </button>
-          </div>
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div className="profil-ad">{tamAd(ben)}</div>
-            <div className="alt-yazi" style={{ whiteSpace: 'normal' }}>
-              {ben.unvan}
-            </div>
-            <div className="alt-yazi">{`${sydv(ben.vakif.ad)} · ${ben.vakif.il}`}</div>
-          </div>
-          {/* Panel pencereyi doldurduğunda dışına tıklanacak yer kalmaz: kapatma düğmesi her zaman görünür. */}
-          <button className="ikon-dugme kucuk dolgu panel-kapat" aria-label="Ayarları kapat" title="Kapat (Esc)" onClick={kapat}>
-            <Ikon ad="kapat" boyut={16} />
+        {/* Panel pencereyi doldurduğunda dışına tıklanacak yer kalmaz: başlık ve kapatma düğmesi kaydırırken de üstte kalır. */}
+        <div className="ayar-ust">
+          <h2>Ayarlar</h2>
+          <button className="ikon-dugme" aria-label="Ayarları kapat" title="Kapat (Esc)" onClick={kapat}>
+            <Ikon ad="kapat" boyut={18} />
           </button>
         </div>
 
         {hata && <HataKutusu metin={hata} />}
 
-        {ben.yetki?.kurucu && (
-          <div className="liste-kart" style={{ marginBottom: 6 }}>
-            <button className="satir-dugme" onClick={yoneticileriAc}>
-              <span className="bilgi-ikon renk-vurgu">
-                <Ikon ad="kalkan" boyut={17} />
-              </span>
-              <span className="metin-alani">Yöneticiler</span>
-              <span className="sayi">Yetkiler, işlem kaydı</span>
-            </button>
+        <div className="ayar-kart ayar-profil">
+          <div className="ayar-profil-ust">
+            <Avatar kisi={ben} boyut={64} vurgu />
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div className="profil-ad">{tamAd(ben)}</div>
+              <div className="alt-yazi" style={{ whiteSpace: 'normal' }}>
+                {ben.unvan}
+              </div>
+              <div className="alt-yazi">{`${sydv(ben.vakif.ad)} · ${ben.vakif.il}`}</div>
+            </div>
           </div>
-        )}
-        {ben.yetki?.uyelik && (
-          <div className="liste-kart" style={{ marginBottom: 6 }}>
-            <button className="satir-dugme" onClick={yoneticiyiAc}>
-              <span className="bilgi-ikon renk-vurgu">
-                <Ikon ad="kalkan" boyut={17} />
-              </span>
-              <span className="metin-alani">Köprü yönetimi</span>
-              {yoneticiBekleyen > 0 ? <span className="rozet">{yoneticiBekleyen}</span> : <span className="sayi">Vakıflar, müdürler</span>}
+          <div className="ayar-profil-dugmeler">
+            <button className="dugme yumusak" onClick={foto}>
+              <Ikon ad="kamera" boyut={17} />
+              {ben.foto ? 'Fotoğrafı değiştir' : 'Fotoğraf ekle'}
             </button>
+            {!!ben.foto && (
+              <button className="dugme ikincil" aria-label="Profil fotoğrafını kaldır" onClick={() => void api.fotoKaldir()}>
+                Kaldır
+              </button>
+            )}
           </div>
-        )}
-        {ben.mudur && (
-          <div className="liste-kart" style={{ marginBottom: 6 }}>
-            <button className="satir-dugme" onClick={yonetimiAc}>
-              <span className="bilgi-ikon renk-vurgu">
-                <Ikon ad="bina" boyut={17} />
-              </span>
-              <span className="metin-alani">Vakıf yönetimi</span>
-              {basvuruSayisi > 0 ? <span className="rozet">{basvuruSayisi}</span> : <span className="sayi">Başvurular, davet kodları</span>}
-            </button>
-          </div>
-        )}
-
-        <div className="liste-kart">
-          <PanelSatiri ikon={<Ikon ad="resim" boyut={17} />} renk="renk-mavi" onClick={foto}>
-            {ben.foto ? 'Profil fotoğrafını değiştir' : 'Profil fotoğrafı ekle'}
-          </PanelSatiri>
-          {!!ben.foto && (
-            <PanelSatiri ikon={<Ikon ad="cop" boyut={17} />} renk="renk-gri" onClick={() => void api.fotoKaldir()} ok={false}>
-              Profil fotoğrafını kaldır
-            </PanelSatiri>
-          )}
-          <button className="satir-dugme" role="switch" aria-checked={ses} onClick={() => void api.bildirimSesi(!ses).then(setSes)}>
-            <span className="bilgi-ikon renk-sari">
-              <Ikon ad={ses ? 'ses' : 'sessiz'} boyut={17} />
-            </span>
-            <span className="metin-alani">Bildirim sesi</span>
-            <span className={`anahtar ${ses ? 'acik' : ''}`} aria-hidden="true" />
-          </button>
-          <PanelSatiri ikon={<Ikon ad="kilit" boyut={17} />} renk="renk-gok" onClick={() => setPin(true)}>
-            PIN’i değiştir
-          </PanelSatiri>
-          <PanelSatiri ikon={<Ikon ad="engel" boyut={17} />} renk="renk-kirmizi" onClick={() => setEngelliler(true)}>
-            Engellenen kişiler
-          </PanelSatiri>
-          <PanelSatiri ikon={<Ikon ad="indir" boyut={17} />} renk="renk-gok" onClick={() => setAktarim(true)}>
-            Bilgisayarlarım
-          </PanelSatiri>
-          <PanelSatiri ikon={<Ikon ad="anahtar" boyut={17} />} renk="renk-gok" onClick={() => setUyelik('kod')}>
-            Davet kodu gir
-          </PanelSatiri>
-          <PanelSatiri ikon={<Ikon ad="bina" boyut={17} />} renk="renk-gok" onClick={() => setUyelik('vakif')}>
-            Vakıf ya da ünvan değiştir
-          </PanelSatiri>
-          <PanelSatiri ikon={<Ikon ad="bilgi" boyut={17} />} renk="renk-yesil" onClick={() => void api.baglantiAc(YARDIM_ADRESI)}>
-            Yardım ve kullanım kılavuzu
-          </PanelSatiri>
-          <PanelSatiri ikon={<Ikon ad="kalkan" boyut={17} />} renk="renk-yesil" onClick={() => void api.baglantiAc(AYDINLATMA_ADRESI)}>
-            Aydınlatma metni ve kullanım koşulları
-          </PanelSatiri>
-          <PanelSatiri ikon={<Ikon ad="kod" boyut={17} />} renk="renk-yesil" onClick={() => setLisans(true)}>
-            Lisans ve kaynak kodu
-          </PanelSatiri>
-          <button className="satir-dugme" onClick={guncelle} disabled={!!guncDurum && guncDurum !== 'Programınız güncel'}>
-            <span className="bilgi-ikon renk-yesil">
-              <Ikon ad="indir" boyut={17} />
-            </span>
-            <span className="metin-alani">Güncellemeleri denetle</span>
-            <span className="sayi">{guncDurum || `Sürüm ${surum}`}</span>
-          </button>
-          <PanelSatiri ikon={<Ikon ad="cikis" boyut={17} />} renk="renk-gri" onClick={() => sor('kapat')} ok={false}>
-            Programı kapat
-          </PanelSatiri>
         </div>
 
-        {/* Sarı: hesap durur, yalnız bu bilgisayardaki oturum ve geçmiş gider. Kırmızı: hesap her yerden, geri dönüşsüz silinir. */}
-        <button className="dugme uyari" style={{ marginTop: 8 }} onClick={() => sor('kaldir')}>
-          <Ikon ad="kullaniciSil" boyut={17} />
-          Hesabımı bu bilgisayardan kaldır
-        </button>
-        <button className="dugme tehlike" onClick={() => setHesapSil(true)}>
-          <Ikon ad="cop" boyut={17} />
-          Hesabımı sil
-        </button>
+        {yonetimVar && (
+          <AyarGrubu baslik="Yönetim">
+            {ben.yetki?.kurucu && (
+              <AyarSatiri ikon="kisiler" ton="vurgu" deger="Yetkiler, işlem kaydı" onClick={yoneticileriAc}>
+                Yöneticiler
+              </AyarSatiri>
+            )}
+            {ben.yetki?.uyelik && (
+              <AyarSatiri ikon="kalkan" ton="vurgu" deger="Vakıflar, müdürler" rozet={yoneticiBekleyen} onClick={yoneticiyiAc}>
+                Köprü yönetimi
+              </AyarSatiri>
+            )}
+            {ben.mudur && (
+              <AyarSatiri ikon="bina" ton="vurgu" deger="Başvurular, davet kodları" rozet={basvuruSayisi} onClick={yonetimiAc}>
+                Vakıf yönetimi
+              </AyarSatiri>
+            )}
+          </AyarGrubu>
+        )}
 
-        <div className="panel-alt">
-          <span>Köprü {surum}</span>
-          <span>
-            <Ikon ad="kilit" boyut={13} />
-            Uçtan uca şifreli
-          </span>
+        <AyarGrubu baslik="Hesabım">
+          <AyarSatiri ikon="kimlik" onClick={() => setUyelik('vakif')}>
+            Vakıf ya da ünvan değiştir
+          </AyarSatiri>
+          <AyarSatiri ikon="anahtar" onClick={() => setUyelik('kod')}>
+            Davet kodu gir
+          </AyarSatiri>
+          <AyarSatiri ikon="bilgisayar" aciklama="Oturumlar ve geçmiş aktarımı" onClick={() => setAktarim(true)}>
+            Bilgisayarlarım
+          </AyarSatiri>
+        </AyarGrubu>
+
+        <AyarGrubu baslik="Güvenlik ve bildirim">
+          <AyarSatiri ikon="kilit" onClick={() => setPin(true)}>
+            PIN’i değiştir
+          </AyarSatiri>
+          <AyarSatiri ikon="engel" onClick={() => setEngelliler(true)}>
+            Engellenen kişiler
+          </AyarSatiri>
+          <button className="ayar-satir" role="switch" aria-checked={ses} onClick={() => void api.bildirimSesi(!ses).then(setSes)}>
+            <Ikon ad={ses ? 'ses' : 'sessiz'} boyut={20} />
+            <span className="ayar-metin">
+              <span>Bildirim sesi</span>
+            </span>
+            <span className={`anahtar ${ses ? 'acik' : ''}`} aria-hidden="true" />
+          </button>
+        </AyarGrubu>
+
+        <AyarGrubu baslik="Yardım ve hakkında">
+          <AyarSatiri ikon="bilgi" son="disari" onClick={() => void api.baglantiAc(YARDIM_ADRESI)}>
+            Yardım ve kullanım kılavuzu
+          </AyarSatiri>
+          <AyarSatiri ikon="belge" son="disari" onClick={() => void api.baglantiAc(AYDINLATMA_ADRESI)}>
+            Aydınlatma metni ve kullanım koşulları
+          </AyarSatiri>
+          <AyarSatiri ikon="kod" onClick={() => setLisans(true)}>
+            Lisans ve kaynak kodu
+          </AyarSatiri>
+          <AyarSatiri
+            ikon="tekrar"
+            deger={guncDurum || `Sürüm ${surum}`}
+            son={null}
+            onClick={guncelle}
+            disabled={!!guncDurum && guncDurum !== 'Programınız güncel'}
+          >
+            Güncellemeleri denetle
+          </AyarSatiri>
+        </AyarGrubu>
+
+        {/* Sarı: hesap durur, yalnız bu bilgisayardaki oturum ve geçmiş gider. Kırmızı: hesap her yerden, geri dönüşsüz silinir. */}
+        <AyarGrubu baslik="Oturum ve hesap">
+          <AyarSatiri ikon="guc" aciklama="Kapalıyken mesaj bildirimi ve hatırlatma gelmez." son={null} onClick={() => sor('kapat')}>
+            Programı kapat
+          </AyarSatiri>
+          <AyarSatiri
+            ikon="kullaniciSil"
+            ton="uyari"
+            aciklama="Hesabınız durur. Bu bilgisayardaki oturum, mesaj geçmişi ve hatırlatıcılar silinir."
+            onClick={() => sor('kaldir')}
+          >
+            Hesabımı bu bilgisayardan kaldır
+          </AyarSatiri>
+          <AyarSatiri ikon="cop" ton="tehlike" aciklama="Hesabınız her yerden silinir. Geri alınamaz." onClick={() => setHesapSil(true)}>
+            Hesabımı sil
+          </AyarSatiri>
+        </AyarGrubu>
+
+        <div className="ayar-alt">
+          <Ikon ad="kilit" boyut={13} />
+          Uçtan uca şifreli
         </div>
       </div>
       {fotoDosyasi && <FotoKirp dosya={fotoDosyasi} kaydet={(jpeg) => api.fotoDegistir(jpeg)} kapat={fotoKapat} />}
@@ -255,26 +255,55 @@ function Lisans({ surum, kapat }: { surum: string; kapat: () => void }) {
   );
 }
 
-function PanelSatiri({
+/** Ayarlar ekranında başlıklı bir grup: beyaz kart içinde alt alta satırlar. */
+function AyarGrubu({ baslik, children }: { baslik: string; children: ReactNode }) {
+  return (
+    <section className="ayar-grup">
+      <h3>{baslik}</h3>
+      <div className="ayar-kart">{children}</div>
+    </section>
+  );
+}
+
+function AyarSatiri({
   ikon,
-  renk,
+  ton,
+  aciklama,
+  deger,
+  rozet = 0,
+  son = 'sag',
   onClick,
-  ok = true,
+  disabled,
   children,
 }: {
-  ikon: ReactNode;
-  renk: string;
+  ikon: IkonAdi;
+  /** vurgu: yönetim satırı. uyari ve tehlike: geri alınmayan hesap işlemleri. */
+  ton?: 'vurgu' | 'uyari' | 'tehlike';
+  /** Adın altında, satırın ne yaptığını söyleyen cümle. */
+  aciklama?: string;
+  /** Sağdaki soluk yazı (ör. sürüm). */
+  deger?: string;
+  /** Sıfırdan büyükse `deger` yerine sayı rozeti gösterilir. */
+  rozet?: number;
+  /** Sondaki işaret: alt pencere açar (sag), tarayıcıda açılır (disari) ya da yok. */
+  son?: 'sag' | 'disari' | null;
   onClick: () => void;
-  ok?: boolean;
+  disabled?: boolean;
   children: ReactNode;
 }) {
+  const yazi = rozet > 0 ? undefined : deger;
   return (
-    <button className="satir-dugme" onClick={onClick}>
-      <span className={`bilgi-ikon ${renk}`}>{ikon}</span>
-      <span className="metin-alani">{children}</span>
-      {ok && (
-        <span className="ok">
-          <Ikon ad="sag" boyut={16} />
+    <button className={`ayar-satir${ton ? ` ${ton}` : ''}${yazi ? ' degerli' : ''}`} onClick={onClick} disabled={disabled}>
+      <Ikon ad={ikon} boyut={20} />
+      <span className="ayar-metin">
+        <span>{children}</span>
+        {aciklama && <small>{aciklama}</small>}
+      </span>
+      {rozet > 0 && <span className="rozet">{rozet}</span>}
+      {yazi && <span className="ayar-deger">{yazi}</span>}
+      {son && (
+        <span className="ayar-son" title={son === 'disari' ? 'Tarayıcıda açılır' : undefined}>
+          <Ikon ad={son} boyut={16} />
         </span>
       )}
     </button>

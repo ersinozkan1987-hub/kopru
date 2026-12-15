@@ -1,8 +1,11 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { homedir, tmpdir } from 'node:os';
+import { basename, join, resolve } from 'node:path';
 import { FuseV1Options, getCurrentFuseWire } from '@electron/fuses';
 import { chromium, type Browser } from 'playwright-core';
 import { NtExecutable, NtExecutableResource, Resource } from 'resedit';
@@ -19,6 +22,10 @@ import { tc } from '../test/tc';
  * Paketlenmiş programın ana sürecine bağlanılamaz (--inspect sigortayla kapalı); pencereleri
  * --remote-debugging-port üzerinden sürülür. Program kendi veri klasörüyle ve bellekteki deneme sunucusuyla açılır;
  * bu bilgisayardaki gerçek Köprü profiline ve canlı sunucuya dokunmaz.
+ *
+ * Güncelleme de burada sınanır: paket, yerelde sunulan bir "yeni sürümü" gerçekten bulur, indirir ve kurmaya
+ * başlar. Kendini güncelleyemeyen bir sürüm yayınlanırsa geri dönüşü yoktur; kurulu her bilgisayara elle kurulum
+ * gerekir (0.1.73 ve 0.1.74 böyle çıktı).
  */
 
 const PAKET = resolve(import.meta.dirname, '../release/win-unpacked');
@@ -127,6 +134,102 @@ async function paketiAc(sunucu: Sunucu, ortam: NodeJS.ProcessEnv = {}, secenekle
   };
 }
 
+/*
+ * Gerçek güncelleme denemesinin "yeni sürümü". Program yalnızca yayınlayanın gizli anahtarıyla imzalı bildirimi kabul
+ * eder (src/main/imza.ts); bu yüzden deneme bildirimi de o anahtarla imzalanır (yayındaki gibi, deploy/imzala.mjs).
+ * Bildirimin gösterdiği "kurulum dosyası" burada derlenen zararsız bir programdır: çalışınca yanına bir iz dosyası
+ * yazar, başka bir şey yapmaz. İmzalı bildirim diske yazılmaz, bellekten sunulur; içindeki özet yalnızca o an
+ * derlenen dosyayı tutar, başka bir dosyayla işe yaramaz.
+ */
+const ANAHTAR = process.env.SYDV_MESAJ_ANAHTAR ?? join(homedir(), '.sydv_mesaj', 'guncelleme_ozel.pem');
+const DENEME_SURUMU = '999.0.0';
+const DENEME_DOSYASI = 'Kopru-Guncelleme-Denemesi.exe';
+const IZ_DOSYASI = 'kuruldu.txt';
+const DENEME_KAYNAGI = `using System;
+using System.IO;
+static class DenemeKurulum {
+  static int Main(string[] a) {
+    File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "${IZ_DOSYASI}"), string.Join(" ", a));
+    return 0;
+  }
+}
+`;
+
+interface YeniSurum {
+  adres: string;
+  /** Programın bu sunucudan istediği yollar (hata ayıklamak için). */
+  istekler: string[];
+  kapat(): Promise<void>;
+}
+
+/** Deneme kurulum dosyasını derler, bildirimini imzalar ve ikisini /indir/ altında sunar. */
+async function yeniSurumSun(dizin: string): Promise<YeniSurum> {
+  const kaynak = join(dizin, 'Deneme.cs');
+  const exe = join(dizin, DENEME_DOSYASI);
+  await writeFile(kaynak, DENEME_KAYNAGI);
+  // Windows'un parçası olan derleyici; güncelleme penceresi de bununla derlenir (guncelleme-penceresi/derle.bat).
+  const csc = join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+  execFileSync(csc, ['/nologo', '/target:winexe', `/out:${exe}`, kaynak], { stdio: 'pipe' });
+  const kurulum = await readFile(exe);
+  const sha512 = createHash('sha512').update(kurulum).digest('base64');
+  const yml =
+    [
+      `version: ${DENEME_SURUMU}`,
+      'files:',
+      `  - url: ${DENEME_DOSYASI}`,
+      `    sha512: ${sha512}`,
+      `    size: ${kurulum.length}`,
+      `path: ${DENEME_DOSYASI}`,
+      `sha512: ${sha512}`,
+      `releaseDate: '${new Date().toISOString()}'`,
+    ].join('\n') + '\n';
+  const imza = sign(null, Buffer.from(yml, 'utf8'), createPrivateKey(await readFile(ANAHTAR))).toString('base64') + '\n';
+  const dosyalar = new Map<string, string | Buffer>([
+    ['/indir/latest.yml', yml],
+    ['/indir/latest.yml.imza', imza],
+    [`/indir/${DENEME_DOSYASI}`, kurulum],
+  ]);
+  const istekler: string[] = [];
+  const http = createServer((istek, yanit) => {
+    const yol = decodeURIComponent(new URL(istek.url ?? '/', 'http://x').pathname);
+    const govde = dosyalar.get(yol);
+    istekler.push(`${yol} ${govde === undefined ? 404 : 200}`);
+    if (govde === undefined) yanit.writeHead(404).end();
+    else yanit.writeHead(200, { 'content-length': Buffer.byteLength(govde) }).end(govde);
+  });
+  await new Promise<void>((coz) => http.listen(0, '127.0.0.1', coz));
+  return {
+    adres: `http://127.0.0.1:${(http.address() as AddressInfo).port}`,
+    istekler,
+    kapat: () =>
+      new Promise((coz) => {
+        http.closeAllConnections();
+        http.close(() => coz());
+      }),
+  };
+}
+
+/** Deneme kurulum dosyasının bıraktığı iz: yolu ve içeriği (programın ona verdiği seçenekler). */
+async function izBul(kok: string): Promise<{ yol: string; icerik: string } | null> {
+  for (const g of await readdir(kok, { recursive: true }).catch(() => [] as string[]))
+    if (basename(g) === IZ_DOSYASI) return { yol: join(kok, g), icerik: await readFile(join(kok, g), 'utf8') };
+  return null;
+}
+
+const guncellemeDizinleri: string[] = [];
+/**
+ * Güncelleme denemesinden kalan süreçleri kapatır: program, kurulumdan önce "Köprü güncelleniyor" penceresini
+ * (kopru-guncelleme.exe) indirme klasörüne kopyalayıp oradan açar. Yalnızca bu denemenin klasöründen çalışanlar
+ * kapatılır (klasörün adı benzersizdir); kurulu Köprü'nün süreçlerine dokunulmaz.
+ */
+function denemeSurecleriniKapat(dizin: string) {
+  ps(
+    `Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.Contains($env:AD) } | ` +
+      `ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
+    { AD: basename(dizin) },
+  );
+}
+
 let sunucu: Sunucu;
 let oncekiKayit: string | null;
 let tarayici: Browser | null = null;
@@ -143,6 +246,7 @@ afterAll(async () => {
     s.kill();
     await new Promise((r) => s.once('exit', r));
   }
+  for (const d of guncellemeDizinleri) denemeSurecleriniKapat(d);
   baslangicKaydiniGeriYaz(oncekiKayit);
   for (const d of dizinler) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
   await sunucu?.kapat();
@@ -179,6 +283,50 @@ describe('yayınlanacak paket', () => {
       'url: https://mesaj.ersinozkan.com/indir/',
       "updaterCacheDirName: '@sydvclient-updater'",
     ]);
+  });
+
+  it('paket kendini güncelleyebilir: yeni sürümü bulur, imzasını doğrular, indirir ve kurulumu başlatır', async () => {
+    // Yayınlanacak paketin kendisi gerçek bir güncellemeden geçirilir; gerçek olmayan tek şey kurulum dosyasıdır.
+    // Anahtar yoksa test atlanmaz, kırılır: güncellemesi denenmemiş paket yayınlanmaz.
+    expect(existsSync(ANAHTAR), `İmza anahtarı yok (${ANAHTAR}): gerçek güncelleme denenemedi`).toBe(true);
+    const surum = (JSON.parse(await readFile(resolve(import.meta.dirname, '../package.json'), 'utf8')) as { version: string }).version;
+    const dizin = await mkdtemp(join(tmpdir(), 'kopru-paket-guncelleme-'));
+    dizinler.push(dizin);
+    guncellemeDizinleri.push(dizin);
+    // Kütüphane indirdiğini %LOCALAPPDATA% altındaki önbelleğine koyar; kurulu Köprü'nün önbelleğine karışmasın.
+    const yerel = join(dizin, 'yerel');
+    await mkdir(yerel);
+    const yeni = await yeniSurumSun(dizin);
+    try {
+      const p = await paketiAc(sunucu, { SUNUCU_ADRESI: yeni.adres, LOCALAPPDATA: yerel });
+      const gunluk = () => readFile(join(p.dizin, 'hata.log'), 'utf8').catch(() => '');
+      // Program güncellemeyi kurmak için kendiliğinden kapanır. Bildirimi kabul etmezse güncellemesiz açılır;
+      // indiremez ya da doğrulayamazsa hata ekranında açık kalır.
+      let sonuc: 'kapandı' | 'kuramadı' | 'açık kaldı' = 'açık kaldı';
+      let kapandi = false;
+      void p.cikis.then(() => (kapandi = true));
+      for (const son = Date.now() + 60_000; Date.now() < son; await bekle(300)) {
+        if (kapandi) sonuc = 'kapandı';
+        else if (/güncelleme (kurulamadı|denetlenemedi)/.test(await gunluk())) sonuc = 'kuramadı';
+        if (sonuc !== 'açık kaldı') break;
+      }
+      if (sonuc !== 'kapandı') await p.kapat();
+      const yazilan = await gunluk();
+      expect(sonuc, `Program güncellemeyi kuramadı.\nİstekler: ${yeni.istekler.join(', ')}\nGünlük:\n${yazilan}\n${p.yazdiklari()}`).toBe('kapandı');
+      expect(yazilan).toContain(`güncelleme indirildi: ${DENEME_SURUMU}`);
+      expect(yazilan).toContain(`güncelleme kuruluyor: ${surum} → ${DENEME_SURUMU}`);
+
+      // Kurulum dosyası gerçekten çalıştırıldı: indirildiği klasöre izini bıraktı. O klasör, güncelleme ayar
+      // dosyasındaki önbellek klasörüdür; program kurulumu sessiz ve "bitince yeniden aç" seçenekleriyle başlatır.
+      let iz: Awaited<ReturnType<typeof izBul>> = null;
+      for (const son = Date.now() + 15_000; !iz && Date.now() < son; await bekle(300)) iz = await izBul(yerel);
+      expect(iz, `Kurulum dosyası çalıştırılmadı.\nGünlük:\n${yazilan}`).not.toBeNull();
+      expect(iz!.yol).toContain('@sydvclient-updater');
+      expect(iz!.icerik).toBe('--updated /S --force-run');
+    } finally {
+      denemeSurecleriniKapat(dizin);
+      await yeni.kapat();
+    }
   });
 
   it('lisans metni ve içindeki kitaplıkların bildirimleri programla birlikte gelir', async () => {

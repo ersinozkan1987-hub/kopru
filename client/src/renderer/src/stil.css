@@ -397,15 +397,6 @@ html:has(.karsilama), body:has(.karsilama), html:has(.giris-adim), body:has(.gir
 /* Panel pencereye sığmayınca alttaki düğmeler ezilmez; panel kayar. */
 .panel > .dugme { flex: none; }
 .panel-tutamak { width: 40px; height: 4px; border-radius: 4px; background: var(--cizgi-koyu); align-self: center; margin-bottom: 8px; }
-.panel-profil { display: flex; align-items: center; gap: 14px; padding: 6px 6px 12px; position: sticky; top: -10px; z-index: 1; background: var(--kart); }
-.panel-profil .profil-ad { font-size: 17px; font-weight: 700; }
-.panel-kapat { align-self: flex-start; flex: none; }
-.foto-alani { position: relative; flex: none; }
-.foto-dugme {
-  position: absolute; right: -4px; bottom: -4px; width: 30px; height: 30px; border-radius: 50%; border: 3px solid var(--kart);
-  background: var(--yazi); color: #fff; display: flex; align-items: center; justify-content: center; padding: 0; cursor: pointer;
-}
-.foto-dugme:hover { background: var(--vurgu); }
 .liste-kart { background: var(--zemin); border-radius: 16px; padding: 4px; display: flex; flex-direction: column; }
 .satir-dugme {
   display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 0 12px; border: 0; border-radius: 12px;
@@ -420,8 +411,48 @@ html:has(.karsilama), body:has(.karsilama), html:has(.giris-adim), body:has(.gir
 .anahtar::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.25); transition: transform 0.15s; }
 .anahtar.acik { background: var(--vurgu); }
 .anahtar.acik::after { transform: translateX(16px); }
-.panel-alt { display: flex; justify-content: space-between; font-size: 12px; color: var(--soluk); padding: 10px 4px 0; }
-.panel-alt span { display: flex; align-items: center; gap: 6px; }
+
+/* ---------- Ayarlar paneli: başlıklı gruplar, zemin üstünde beyaz kartlar ---------- */
+.panel.ayarlar { background: var(--zemin); gap: 18px; padding: 0 16px 18px; }
+/* Panelin içi kaydığı için kartlar ezilmesin (overflow: hidden olanın en küçük boyu sıfırdır). */
+.panel.ayarlar > * { flex: none; }
+.ayar-ust { display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 1; background: var(--zemin); padding: 12px 0 8px; margin-bottom: -10px; }
+.ayar-ust h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+.ayar-ust .ikon-dugme { background: var(--kart); border: 1px solid var(--cizgi); }
+.ayar-ust .ikon-dugme:hover { background: #e8ecf3; }
+.ayar-kart { background: var(--kart); border: 1px solid var(--cizgi); border-radius: 16px; overflow: hidden; }
+.ayar-profil { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.ayar-profil-ust { display: flex; align-items: center; gap: 14px; }
+.ayar-profil .profil-ad { font-size: 18px; font-weight: 700; }
+.ayar-profil .alt-yazi { font-size: 13px; }
+.ayar-profil-dugmeler { display: flex; gap: 8px; }
+.ayar-profil-dugmeler .dugme { border-radius: 12px; font-size: 14px; }
+.ayar-profil-dugmeler .dugme.yumusak { flex: 1; background: var(--vurgu-acik); color: var(--vurgu-koyu); }
+.ayar-profil-dugmeler .dugme.yumusak:hover { background: #d2ece7; }
+.ayar-grup { display: flex; flex-direction: column; gap: 8px; }
+.ayar-grup h3 { margin: 0 0 0 6px; font-size: 13px; font-weight: 600; color: var(--soluk); }
+.ayar-satir {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 8px 14px; border: 0;
+  background: transparent; color: var(--yazi); font-size: 15px; line-height: 1.35; text-align: left; cursor: pointer;
+}
+.ayar-satir + .ayar-satir { border-top: 1px solid #eef2f7; }
+.ayar-satir:hover:not(:disabled) { background: #f8fafc; }
+.ayar-satir:disabled { cursor: default; }
+.ayar-satir:focus-visible { outline: 3px solid var(--vurgu-golge); outline-offset: -3px; }
+/* Renk yalnızca anlam taşıdığı yerde: yönetim yeşil, bu bilgisayardan kaldırma sarı, hesabı silme kırmızı. */
+.ayar-satir > .ikon { color: var(--yazi-2); }
+.ayar-satir.vurgu > .ikon { color: var(--vurgu); }
+.ayar-satir.uyari > .ikon { color: #b45309; }
+.ayar-satir.tehlike > .ikon { color: var(--kirmizi-koyu); }
+.ayar-metin { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; font-weight: 500; }
+.ayar-metin small { font-size: 13px; font-weight: 400; color: var(--soluk); }
+.ayar-satir.uyari .ayar-metin > span { color: #8a4b00; font-weight: 600; }
+.ayar-satir.tehlike .ayar-metin > span { color: var(--kirmizi-koyu); font-weight: 600; }
+/* Sağında yazı olan satırda ad kısalmaz; dar pencerede sağdaki yazı üç noktayla kesilir. */
+.ayar-satir.degerli .ayar-metin { flex: none; }
+.ayar-deger { flex: 1; min-width: 0; text-align: right; font-size: 13px; color: var(--soluk); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ayar-son { display: flex; flex: none; color: var(--pasif); }
+.ayar-alt { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; color: var(--soluk); }
 
 /* Animasyonlar saydamlık kullanmaz: pencere arka plandayken durursa da içerik görünür kalır. */
 @keyframes belir { from { transform: scale(0.97); } to { transform: none; } }

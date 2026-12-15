@@ -146,6 +146,22 @@ const YOLLAR = {
   tekrar: <path d="m17 2 4 4-4 4M3 11V10a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3" />,
   onay: <path d="m5 12.5 4.5 4.5L19 7.5" />,
   kod: <path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 6l-3 12" />,
+  kimlik: (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <circle cx="9" cy="11" r="2" />
+      <path d="M6 16c.5-1.5 1.7-2 3-2s2.5.5 3 2M15 10h3M15 14h3" />
+    </>
+  ),
+  bilgisayar: (
+    <>
+      <rect x="3" y="4" width="18" height="12" rx="2" />
+      <path d="M8 20h8M12 16v4" />
+    </>
+  ),
+  belge: <path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6" />,
+  // Dışarı ok: satır programın dışında (tarayıcıda) açılır.
+  disari: <path d="M14 5h5v5M19 5l-8 8M11 7H6v11h11v-5" />,
 } as const;
 
 export type IkonAdi = keyof typeof YOLLAR;

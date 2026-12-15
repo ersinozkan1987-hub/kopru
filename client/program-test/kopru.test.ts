@@ -55,6 +55,29 @@ afterAll(async () => {
   await sunucu?.kapat();
 });
 
+describe('ayarlar', () => {
+  it('Ayarlar başlıklı gruplarla açılır; bildirim sesi anahtarı kapatılıp açılır', async () => {
+    await ayse.ana.getByRole('button', { name: 'Ayarlar', exact: true }).click();
+    const panel = ayse.ana.getByRole('dialog', { name: 'Ayarlar' });
+    await panel.waitFor();
+    // Ayşe müdür ya da yönetici değil: "Yönetim" grubu görünmez.
+    expect(await panel.getByRole('heading', { level: 3 }).allInnerTexts()).toEqual([
+      'Hesabım',
+      'Güvenlik ve bildirim',
+      'Yardım ve hakkında',
+      'Oturum ve hesap',
+    ]);
+    const ses = panel.getByRole('switch', { name: 'Bildirim sesi' });
+    expect(await ses.getAttribute('aria-checked')).toBe('true');
+    await ses.click();
+    await expect.poll(() => ses.getAttribute('aria-checked')).toBe('false');
+    await ses.click();
+    await expect.poll(() => ses.getAttribute('aria-checked')).toBe('true');
+    await ayse.ana.keyboard.press('Escape');
+    await panel.waitFor({ state: 'detached' });
+  });
+});
+
 describe('lisans bildirimi', () => {
   it('Ayarlar → Lisans ve kaynak kodu telif ve garanti notunu gösterir; kaynak bağlantısı kılavuzdaki yerini açar', async () => {
     // Bağlantı varsayılan tarayıcıyı açmasın: açılacak adres kaydedilir.
