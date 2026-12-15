@@ -169,6 +169,18 @@ describe('yayınlanacak paket', () => {
     expect(bilgi!.getStringValues(dil!)).toMatchObject({ FileDescription: 'Köprü', ProductName: 'Köprü' });
   });
 
+  it('güncelleme ayar dosyası pakette: kurulu program yeni sürümü indirebilir', async () => {
+    // electron-updater indirmeye başlarken resources/app-update.yml dosyasını okur; yoksa indirme "ENOENT" ile durur
+    // ve kurulu program kendini güncelleyemez (0.1.73 ve 0.1.74 böyle yayınlandı). Önbellek klasörünün adı önceki
+    // sürümlerdekiyle aynı kalır: değişirse program eski kurulum dosyasını bulamaz, güncellemenin tamamını indirir.
+    const ayar = await readFile(join(PAKET, 'resources', 'app-update.yml'), 'utf8');
+    expect(ayar.trim().split('\n')).toEqual([
+      'provider: generic',
+      'url: https://mesaj.ersinozkan.com/indir/',
+      "updaterCacheDirName: '@sydvclient-updater'",
+    ]);
+  });
+
   it('lisans metni ve içindeki kitaplıkların bildirimleri programla birlikte gelir', async () => {
     const surum = (JSON.parse(await readFile(resolve(import.meta.dirname, '../package.json'), 'utf8')) as { version: string }).version;
     const lisans = await readFile(join(PAKET, 'LISANS.txt'), 'utf8');

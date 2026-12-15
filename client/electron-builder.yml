@@ -4,6 +4,8 @@ electronVersion: 45.5.0
 # hesap, anahtarlar, yazışma geçmişi). Değiştirilmez. Kullanıcının gördüğü ad "Köprü"dür: kısayol ve kaldırma adı
 # aşağıda, Görev Yöneticisi'ndeki ad build/gorunen-ad.cjs içinde, indirilen dosyanın adı kılavuz sayfasında verilir.
 productName: SYDV Mesaj
+# Güncelleme ayar dosyası (resources/app-update.yml): paket iki aşamada çıktığı için electron-builder kendisi yazmaz.
+afterPack: build/guncelleme-ayari.cjs
 directories:
   output: release
   buildResources: build
