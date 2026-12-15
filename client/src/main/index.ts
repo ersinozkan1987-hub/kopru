@@ -35,7 +35,7 @@ import {
 import { HATIRLATMA_KANALLARI, KANALLAR, KILIT_KANALLARI, SOHBET_KANALLARI, type GirisIstegi, type GuncellemeDurumu, type Olay, type SecilenDosya } from '../ortak';
 import { onbellegiTemizle } from './ag';
 import { Cekirdek } from './cekirdek';
-import { guvenliDosyaAdi, SOHBETSIZ } from './mesajlasma';
+import { guvenliDosyaAdi, internettenGeldi, SOHBETSIZ } from './mesajlasma';
 import { ayarOku, ayarYaz } from './depo';
 import { Guncelleyici } from './guncelleme';
 import { ZodError } from 'zod';
@@ -231,6 +231,29 @@ function hatirlatmaKapat() {
   hatirlatmaBildirimi = null;
 }
 
+/**
+ * Gösterilmiş mesaj bildirimleri. Kilit açıkken çıkan bildirim mesajın metnini taşır ve Windows'un bildirim alanında
+ * kalır; Köprü kilitlenince hepsi kapatılır ki bilgisayarın başına geçen biri eski mesajları oradan okuyamasın.
+ * Bildirim ekrandan kendiliğinden kalkınca ('close' olayı) listeden düşürülmez: o an bildirim alanına geçmiştir,
+ * oradan ancak `close()` ile kalkar. Windows bir programın en çok 20 bildirimini saklar; fazlası burada da eskiden
+ * başlayarak kapatılır.
+ */
+const acikBildirimler = new Set<Notification>();
+const BILDIRIM_UST = 20;
+function bildirimGoster(n: Notification) {
+  acikBildirimler.add(n);
+  for (const eski of acikBildirimler) {
+    if (acikBildirimler.size <= BILDIRIM_UST) break;
+    acikBildirimler.delete(eski);
+    eski.close();
+  }
+  n.show();
+}
+function bildirimleriKapat() {
+  for (const n of acikBildirimler) n.close();
+  acikBildirimler.clear();
+}
+
 function herkese(o: Olay) {
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('olay', o);
 }
@@ -346,7 +369,10 @@ cekirdek.on('olay', (o) => {
   if (o.t === 'ben' || o.t === 'asama') tepsiMenusu();
   if (o.t === 'hatirlaticilar') hatirlatmaGuncelle();
   if (o.t !== 'asama') return;
-  if (o.asama !== 'hazir') hatirlatmaKapat();
+  if (o.asama !== 'hazir') {
+    hatirlatmaKapat();
+    bildirimleriKapat();
+  }
   if (o.asama === 'kilitli') sohbetleriGizle();
   if (o.asama === 'hazir') kilitAcildi();
   if (o.asama === 'giris') {
@@ -360,12 +386,13 @@ cekirdek.on('olay', (o) => {
 /** Bildirim sesi ayarlardan kapatılabilir (ayarlar.json: ses_kapali). */
 let sesKapali = false;
 
-cekirdek.on('bildirim', ({ sohbetId, baslik, metin }) => {
+cekirdek.on('bildirim', ({ sohbetId, baslik, metin, onemli }) => {
   // Görev çubuğu simgesi, pencereye dönülene kadar yanıp söner (Meşgul'de de; sessizdir).
   // Sohbet penceresi açıksa o, değilse ana pencere; kilitliyken sohbet pencereleri gizlidir.
   const hedef = (cekirdek.asama === 'kilitli' ? undefined : sohbetler.get(sohbetId)) ?? anaPencere;
   if (hedef && !hedef.isDestroyed() && !hedef.isFocused()) hedef.flashFrame(true);
-  if (cekirdek.ben?.durum === 'mesgul') return;
+  // "Meşgul" mesaj bildirimlerini susturur; hesabın güvenliğiyle ilgili uyarı (yeni giriş isteği) yine çıkar.
+  if (cekirdek.ben?.durum === 'mesgul' && !onemli) return;
   // Kilitliyken metin içeriksiz gelir (Cekirdek.bildir).
   const n = new Notification({ title: baslik, body: metin, icon: ikon(), silent: sesKapali });
   n.on('click', () => {
@@ -377,7 +404,7 @@ cekirdek.on('bildirim', ({ sohbetId, baslik, metin }) => {
     if (sohbetId !== SOHBETSIZ) sohbetAc(sohbetId);
     else anaPencereyiGoster();
   });
-  n.show();
+  bildirimGoster(n);
 });
 
 /**
@@ -410,6 +437,12 @@ function pencereIzinli(gonderen: Electron.WebContents, kanal: string): boolean {
   for (const w of sohbetler.values()) if (!w.isDestroyed() && w.webContents === gonderen) return SOHBET_IZINLI.has(kanal);
   return false;
 }
+
+/** Gönderen bu programın pencerelerinden biri mi: yanıt beklemeyen iletiler ('hata', 'yaziyor') için. */
+const bizimPencere = (gonderen: Electron.WebContents) =>
+  gonderen === anaPencere?.webContents ||
+  gonderen === hatirlatmaPenceresi?.webContents ||
+  [...sohbetler.values()].some((w) => !w.isDestroyed() && w.webContents === gonderen);
 
 /** İsteği yapan pencere; işleyiciler `istekPenceresi()` ile okur. */
 const istekBaglami = new AsyncLocalStorage<BrowserWindow | null>();
@@ -601,11 +634,15 @@ tut('dosyaKaydet', async (id: unknown, mesajId: unknown) => {
   const s = await dosyaKaydetPenceresi({ title: 'Dosyayı kaydet', defaultPath: join(app.getPath('downloads'), ad) });
   if (s.canceled || !s.filePath) return;
   await cekirdek.mesaj.dosyaKaydet(sohbetId, mesaj, s.filePath);
+  await internettenGeldi(s.filePath);
   shell.showItemInFolder(s.filePath);
 });
-ipcMain.on('hata', (_e, metin: unknown) => gunluk(`arayüz: ${String(metin).slice(0, 4000)}`));
-ipcMain.on('yaziyor', (_e, id: unknown) => {
-  if (Number.isInteger(id) && cekirdek.asama === 'hazir') cekirdek.yaziyor(id as number);
+ipcMain.on('hata', (e, metin: unknown) => {
+  // Devam satırları girintilenir: hata yığını okunur kalır, araya kayıt gibi görünen sahte satır sokulamaz.
+  if (bizimPencere(e.sender)) gunluk(`arayüz: ${String(metin).slice(0, 4000).replace(/\r?\n/g, '\n    ')}`);
+});
+ipcMain.on('yaziyor', (e, id: unknown) => {
+  if (bizimPencere(e.sender) && Number.isInteger(id) && cekirdek.asama === 'hazir') cekirdek.yaziyor(id as number);
 });
 tut('okundu', (id: unknown) => cekirdek.mesaj.okundu(sohbetNo(id)));
 tut('foto', (id: unknown, surum: unknown) => cekirdek.foto(sayi(id), Number(surum) || 0));
@@ -654,6 +691,7 @@ tut('duyuruDosyaKaydet', async (dosyaId: unknown, ad: unknown) => {
   const s = await dosyaKaydetPenceresi({ title: 'Eki kaydet', defaultPath: join(app.getPath('downloads'), guvenliDosyaAdi(metin(ad))) });
   if (s.canceled || !s.filePath) return;
   await cekirdek.sunucu.duyuruDosyaIndir(id, s.filePath);
+  await internettenGeldi(s.filePath);
   shell.showItemInFolder(s.filePath);
 });
 tut('duyuruOkudum', kisiyle((id) => cekirdek.sunucu.duyuruOkudum(id)));

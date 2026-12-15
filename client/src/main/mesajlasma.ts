@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { rm, stat } from 'node:fs/promises';
+import { rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, win32 } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import {
   DOSYA_UST_SINIR,
   DUZENLEME_SURESI_MS,
+  gorunmezleriAt,
   grupMu,
   grupSohbeti,
   IcerikSema,
@@ -26,7 +27,7 @@ import { ILETME_UST, type GecmisKayit, type Olay } from '../ortak';
 import { AgHatasi, type Ag } from './ag';
 import { AnahtarDefteri } from './anahtarlar';
 import { kimlikYaz, type Kimlik } from './depo';
-import { GecmisPaketSema, type DepoKayit, type Gecmis, type GecmisPaketi } from './gecmis';
+import { DUZENLEME_UST, GecmisPaketSema, type DepoKayit, type Gecmis, type GecmisPaketi } from './gecmis';
 import { yutVeKaydet } from './gunluk';
 import type { KisiDeposu } from './kisiDeposu';
 import { dosyaCoz, dosyaSifrele, guvenlikNumarasi, paketCoz, paketSifrele, ZarfHatasi } from './kripto';
@@ -42,6 +43,8 @@ export interface Bildirim {
   metin: string;
   /** Köprü kilitliyken `metin` yerine gösterilir: mesaj içeriği taşımaz. Yoksa `metin` zaten içerik taşımıyordur. */
   kilitliyken?: string;
+  /** Hesabın güvenliğiyle ilgili uyarı (yeni giriş isteği, hesaba eklenen cihaz): "Meşgul" durumu bunu susturmaz. */
+  onemli?: true;
 }
 
 export type Zarf = Extract<SunucuMesaj, { t: 'zarf' }>;
@@ -55,8 +58,18 @@ const ZARF_DENEME_UST = 5;
 const ONARIM_ARALIGI_MS = 60_000;
 /** Bir partide bundan çok sohbetten mesaj geldiyse (açılıştaki birikim) sohbet başına değil, tek özet bildirim çıkar. */
 const BILDIRIM_SOHBET_UST = 3;
-/** Herkesten silme süresine eklenen pay: mesaj bir bilgisayarımdan, silme öbüründen gidebilir; saatleri biraz farklıdır. */
+/** Düzenleme ve herkesten silme süresine alıcıda eklenen pay: istek sürenin son anında yola çıkmış, sunucuya gecikerek ulaşmış olabilir. */
 const SAAT_PAYI_MS = 5 * 60 * 1000;
+
+/**
+ * Zarfın sunucuya ulaştığı an. Gelen mesajın zamanı budur; içerikteki zaman gönderenin bildirdiğidir ve ona güvenilmez:
+ * ileri tarihli mesajlar sohbetin sonuna yapışıp gerçek mesajları görünen pencerenin dışına iter, geri tarihli mesaj eski
+ * yazışmanın arasına girer, düzenleme ve silme süreleri de gönderenin saatine kalırdı.
+ */
+function sunucuZamani(z: Zarf): string {
+  const t = Date.parse(z.zaman);
+  return new Date(Number.isNaN(t) ? Date.now() : t).toISOString();
+}
 
 /** Açık oturumun parçaları ve Cekirdek'in kişi listesi / pencere tarafındaki işleri. */
 export interface MesajBaglami {
@@ -114,7 +127,7 @@ export class Mesajlasma {
         }
       },
       bilgi: (id, metin) => this.bilgi(id, metin),
-      bildirim: (baslik, metin) => this.b.bildirim({ sohbetId: SOHBETSIZ, baslik, metin }),
+      bildirim: (baslik, metin) => this.b.bildirim({ sohbetId: SOHBETSIZ, baslik, metin, onemli: true }),
     });
     this.hat = new MesajHatti({
       ben: () => (this.kapali ? null : { kullanici_id: b.kimlik.kullanici_id, cihaz_id: b.kimlik.cihaz_id }),
@@ -227,7 +240,7 @@ export class Mesajlasma {
     this.ertelenen.delete(z.id);
     const icerik = taniniyor ? await this.icerigiCoz(z, kendi) : null;
     const sohbetId = icerik ? this.zarfinSohbeti(z, icerik) : null;
-    if (icerik && sohbetId !== null) await this.gelenIsleyici(sohbetId, kendi, icerik.gonderen_kullanici_id)[icerik.tur](icerik as never);
+    if (icerik && sohbetId !== null) await this.gelenIsleyici(sohbetId, kendi, icerik.gonderen_kullanici_id, sunucuZamani(z))[icerik.tur](icerik as never);
     // İşlenen de atılan da onaylanır; yoksa her bağlanışta yeniden gelir.
     return true;
   }
@@ -354,15 +367,27 @@ export class Mesajlasma {
 
   /**
    * Gelen içerik türü → işleyici. Yeni bir içerik türü eklendiğinde TypeScript burada işleyici ister;
-   * başka hiçbir yerde dallanma yoktur.
+   * başka hiçbir yerde dallanma yoktur. `zaman`: zarfın sunucuya ulaştığı an (bkz. sunucuZamani).
    */
   private gelenIsleyici(
     sohbetId: number,
     kendi: boolean,
     gonderen: number,
+    zaman: string,
   ): { [T in Icerik['tur']]: (i: Extract<Icerik, { tur: T }>) => Promise<void> } {
     const g = this.g;
     const grupta = grupMu(sohbetId);
+    /**
+     * Başkasının düzenleme ya da silme isteği: hedef onun yazdığı bir mesaj olmalı ve istek, mesaj sunucuya ulaştıktan
+     * sonraki `sure` içinde gelmiş olmalı. Süreyi gönderen program da denetler; burada yeniden denetlenir ki değiştirilmiş
+     * bir program eski mesajları sonradan değiştiremesin. Kendi diğer bilgisayarımın isteğinde süre aranmaz: hedef bu
+     * bilgisayarın saatiyle kaydedilmiş bir mesajım olabilir.
+     */
+    const hedefUygun = async (mesajId: string, sure: number) => {
+      const hedef = await g.bul(sohbetId, mesajId);
+      if (!hedef || (grupta && !kendi && hedef.gonderen !== gonderen)) return false;
+      return kendi || Date.parse(zaman) - Date.parse(hedef.zaman) <= sure + SAAT_PAYI_MS;
+    };
     return {
       teslim: async (i) => {
         // Kendi diğer cihazımın gönderdiği teslim bilgisi bu cihaz için anlamsız. Grup zarfıyla teslim/okundu gelmez.
@@ -413,23 +438,20 @@ export class Mesajlasma {
           });
         });
       },
-      metin: (i) =>
-        this.gelenKaydet(sohbetId, kendi, i, { metin: i.metin, ...this.yanitAlani(i.yanit, grupta), ...(i.iletildi && { iletildi: true }) }, i.metin.slice(0, 200)),
-      dosya: (i) => this.gelenKaydet(sohbetId, kendi, i, { ...dosyaAlanlari(i.dosya), ...(i.iletildi && { iletildi: true }) }, `Dosya: ${i.dosya.ad}`),
-      // Düzenlemedeki gibi yalnızca mesajı yazan siler ('giden' / 'gelen' denetimi geçmişte), gönderdikten sonraki 24 saat içinde.
-      // Süre iki zamanla ölçülür ve ikisi de gönderenin saatidir. Bildirim çıkmaz.
+      metin: async (i) =>
+        this.gelenKaydet(sohbetId, kendi, i, zaman, { metin: i.metin, ...(await this.yanitAlani(sohbetId, i.yanit)), ...(i.iletildi && { iletildi: true }) }, i.metin.slice(0, 200)),
+      dosya: (i) => this.gelenKaydet(sohbetId, kendi, i, zaman, { ...dosyaAlanlari(i.dosya), ...(i.iletildi && { iletildi: true }) }, `Dosya: ${i.dosya.ad}`),
+      // Düzenlemedeki gibi yalnızca mesajı yazan siler ('giden' / 'gelen' denetimi geçmişte; grupta 'gelen' mesajlar farklı
+      // kişilerindir, yazan üye aranır), gönderdikten sonraki 24 saat içinde. Bildirim çıkmaz.
       sil: async (i) => {
-        const hedef = await g.bul(sohbetId, i.hedef_mesaj_id);
-        if (!hedef || (grupta && !kendi && hedef.gonderen !== gonderen)) return;
-        if (Date.parse(i.zaman) - Date.parse(hedef.zaman) > SILME_SURESI_MS + SAAT_PAYI_MS) return;
+        if (!(await hedefUygun(i.hedef_mesaj_id, SILME_SURESI_MS))) return;
         if (await g.herkestenSil(sohbetId, i.hedef_mesaj_id, kendi ? 'giden' : 'gelen')) await this.silmeyiDuyur(sohbetId, i.hedef_mesaj_id, true);
       },
-      // Yalnızca gönderenin kendi mesajı değişir: karşı taraf ancak 'gelen', kendi diğer cihazım ancak 'giden' mesajı düzenleyebilir.
-      // Bildirim çıkmaz, okunmamış sayılmaz.
+      // Yalnızca gönderenin kendi mesajı değişir: karşı taraf ancak 'gelen', kendi diğer cihazım ancak 'giden' mesajı düzenleyebilir;
+      // gönderdikten sonraki 15 dakika içinde. Bildirim çıkmaz, okunmamış sayılmaz.
       duzenle: async (i) => {
-        // Grupta 'gelen' mesajlar farklı kişilerindir: yalnızca mesajı yazan üyenin düzenlemesi geçerlidir.
-        if (grupta && !kendi && (await g.bul(sohbetId, i.hedef_mesaj_id))?.gonderen !== gonderen) return;
-        await this.duzenlemeyiUygula(sohbetId, i.hedef_mesaj_id, kendi ? 'giden' : 'gelen', i.metin, i.zaman);
+        if (!(await hedefUygun(i.hedef_mesaj_id, DUZENLEME_SURESI_MS))) return;
+        await this.duzenlemeyiUygula(sohbetId, i.hedef_mesaj_id, kendi ? 'giden' : 'gelen', i.metin, zaman);
       },
       ifade: async (i) => {
         const ifadeler = await g.ifade(sohbetId, i.hedef_mesaj_id, kendi ? 'ben' : grupta ? String(gonderen) : 'karsi', i.ifade);
@@ -473,11 +495,30 @@ export class Mesajlasma {
     return true;
   }
 
-  /** İçerikteki yanıt bilgisini geçmiş kaydındaki biçime çevirir. */
-  private yanitAlani(y: YanitBilgisi | undefined, grupta: boolean): Partial<DepoKayit> {
+  /** Yanıtlanan mesajın geçmiş kaydındaki alıntısı: bu bilgisayardaki asıl mesajdan kurulur. */
+  private alinti(hedef: DepoKayit, grupta: boolean): NonNullable<DepoKayit['yanit']> {
+    const ben = hedef.yon === 'giden';
+    return {
+      mesaj_id: hedef.mesaj_id,
+      ozet: hedef.silindi ? '' : ozet(hedef),
+      kimden: ben ? 'ben' : 'karsi',
+      ...(grupta && !ben && hedef.gonderen !== undefined && { kimden_id: hedef.gonderen }),
+    };
+  }
+
+  /**
+   * Gelen mesajdaki yanıt bilgisi → geçmiş kaydı. Alıntının metni ve kimin yazdığı gönderenin bildirdiğidir; asıl mesaj bu
+   * bilgisayardaysa alıntı ondan kurulur: değiştirilmiş bir program, kimsenin yazmadığı bir sözü "şunu yazmıştınız" diye
+   * gösteremesin. Asıl mesaj burada yoksa (silinmiş, geçmiş aktarılmamış, sohbete sonradan katılmışım) bildirilen alıntı
+   * `yok` işaretiyle saklanır; pencere doğrulanamadığını söyler.
+   */
+  private async yanitAlani(sohbetId: number, y: YanitBilgisi | undefined): Promise<Partial<DepoKayit>> {
     if (!y) return {};
+    const grupta = grupMu(sohbetId);
+    const hedef = await this.g.bul(sohbetId, y.mesaj_id);
+    if (hedef && hedef.yon !== 'bilgi') return { yanit: this.alinti(hedef, grupta) };
     const ben = y.gonderen_kullanici_id === this.kimlik.kullanici_id;
-    return { yanit: { mesaj_id: y.mesaj_id, ozet: y.ozet, kimden: ben ? 'ben' : 'karsi', ...(grupta && !ben && { kimden_id: y.gonderen_kullanici_id }) } };
+    return { yanit: { mesaj_id: y.mesaj_id, ozet: y.ozet, kimden: ben ? 'ben' : 'karsi', ...(grupta && !ben && { kimden_id: y.gonderen_kullanici_id }), yok: true } };
   }
 
   private sohbeteEkle(sohbetId: number, son?: GecmisKayit) {
@@ -485,13 +526,13 @@ export class Mesajlasma {
     this.b.kisileriYay();
   }
 
-  /** Gelen metin ya da dosya: geçmişe yazılır, listeye eklenir, gerekirse bildirim çıkar. */
-  private async gelenKaydet(sohbetId: number, kendi: boolean, i: Icerik, alanlar: Partial<DepoKayit>, bildirimMetni: string) {
+  /** Gelen metin ya da dosya: geçmişe yazılır, listeye eklenir, gerekirse bildirim çıkar. `zaman`: zarfın sunucuya ulaştığı an. */
+  private async gelenKaydet(sohbetId: number, kendi: boolean, i: Icerik, zaman: string, alanlar: Partial<DepoKayit>, bildirimMetni: string) {
     const grupta = grupMu(sohbetId);
     const kayit: DepoKayit = {
       mesaj_id: i.mesaj_id,
       yon: kendi ? 'giden' : 'gelen',
-      zaman: i.zaman,
+      zaman,
       durum: 'gonderildi',
       ...(grupta && !kendi && { gonderen: i.gonderen_kullanici_id }),
       ...alanlar,
@@ -651,7 +692,8 @@ export class Mesajlasma {
     const yanit: YanitBilgisi | undefined =
       hedef && hedef.yon !== 'bilgi' && !hedef.silindi && yazan ? { mesaj_id: hedef.mesaj_id, ozet: ozet(hedef), gonderen_kullanici_id: yazan } : undefined;
     const i = this.icerikOlustur(sohbetId, { tur: 'metin', metin, ...(yanit && { yanit }) });
-    await this.kaydetVeGonder(sohbetId, i, { mesaj_id: i.mesaj_id, yon: 'giden', zaman: i.zaman, durum: 'gonderiliyor', metin, ...this.yanitAlani(yanit, grupMu(sohbetId)) });
+    const alinti = yanit && hedef && { yanit: this.alinti(hedef, grupMu(sohbetId)) };
+    await this.kaydetVeGonder(sohbetId, i, { mesaj_id: i.mesaj_id, yon: 'giden', zaman: i.zaman, durum: 'gonderiliyor', metin, ...alinti });
   }
 
   /** Mesaja ifade bırakır (boş ifade kaldırır); karşı tarafa ve kendi diğer cihazlarıma gider. */
@@ -671,6 +713,11 @@ export class Mesajlasma {
     const m = await this.g.bul(sohbetId, mesajId);
     if (!m || m.yon !== 'giden' || m.metin === undefined) throw new Error('Bu mesaj düzenlenemez');
     if (Date.now() - Date.parse(m.zaman) > DUZENLEME_SURESI_MS) throw new Error('Mesajlar gönderildikten sonra 15 dakika içinde düzenlenebilir');
+    // Sunucuya ulaşmış mesajın düzenlemesi bağlantı yokken beklemeye alınmaz: alıcı, süresi geçtikten sonra ulaşan
+    // düzenlemeyi uygulamaz; iki tarafta farklı metin kalırdı. Henüz gönderilmemiş mesaj düzenlenir, ikisi birlikte gider.
+    if ((m.duzenleme ?? 0) >= DUZENLEME_UST) throw new Error('Bu mesaj daha fazla düzenlenemez');
+    const yolda = m.durum === 'gonderiliyor' || m.durum === 'hata';
+    if (!yolda && (this.kapali || !this.b.ag.bagli)) throw new Error('Düzenlemek için sunucuya bağlı olmalısınız');
     const i = this.icerikOlustur(sohbetId, { tur: 'duzenle', hedef_mesaj_id: mesajId, metin });
     if (await this.duzenlemeyiUygula(sohbetId, mesajId, 'giden', metin, i.zaman)) void this.hat.gonder(sohbetId, i);
   }
@@ -746,7 +793,7 @@ export class Mesajlasma {
     await geciciDosyayla(async (gecici) => {
       const s = await dosyaSifrele(yol, gecici);
       const dosya_id = await this.ag.yukle(gecici);
-      const dosya = { dosya_id, ad: basename(yol), boyut: s.boyut, anahtar: s.anahtar, sha256: s.sha256 };
+      const dosya = { dosya_id, ad: gorunmezleriAt(basename(yol)) || 'dosya', boyut: s.boyut, anahtar: s.anahtar, sha256: s.sha256 };
       const i = this.icerikOlustur(sohbetId, { tur: 'dosya', dosya });
       await this.kaydetVeGonder(sohbetId, i, { mesaj_id: i.mesaj_id, yon: 'giden', zaman: i.zaman, durum: 'gonderiliyor', ...dosyaAlanlari(dosya) });
     });
@@ -846,11 +893,21 @@ async function geciciDosyayla<T>(f: (yol: string) => Promise<T>): Promise<T> {
  */
 export function guvenliDosyaAdi(ad: string): string {
   const temiz = win32
-    .basename(ad.replaceAll('/', '\\'))
-    .replace(/[<>:"|?*\x00-\x1f]/g, '_')
+    .basename(gorunmezleriAt(ad).replaceAll('/', '\\'))
+    .replace(/[<>:"|?*]/g, '_')
     .replace(/[. ]+$/, '')
     .slice(0, 200);
   return !temiz || /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(temiz) ? `dosya_${temiz}` : temiz;
+}
+
+/**
+ * Kullanıcının diske kaydettiği dosyaya Windows'un "internetten geldi" işaretini koyar (tarayıcıların indirdiklerine
+ * koyduğu Zone.Identifier akışı): Windows ve Office işaretli dosyayı açarken uyarır, çalıştırılabilir dosyayı SmartScreen'den
+ * geçirir, makroları kapalı tutar. İşaret NTFS'e özgüdür; yazılamazsa (USB bellek, ağ diski) dosya yine kaydedilmiştir.
+ */
+export async function internettenGeldi(yol: string): Promise<void> {
+  if (process.platform !== 'win32') return;
+  await writeFile(`${yol}:Zone.Identifier`, '[ZoneTransfer]\r\nZoneId=3\r\n').catch(yutVeKaydet('dosya işareti'));
 }
 
 /** Alıntıda ve bildirimde gösterilen kısa mesaj özeti. */

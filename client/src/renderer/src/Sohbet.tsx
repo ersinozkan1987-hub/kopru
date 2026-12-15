@@ -428,6 +428,8 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
                           <b>{yazanAdi(m.yanit.kimden === 'ben', m.yanit.kimden_id)}</b>
                           {/* Yanıtlanan mesaj herkesten silinince özeti boşaltılır. */}
                           {m.yanit.ozet ? <span>{m.yanit.ozet}</span> : <span className="silinmis">Bu mesaj silindi</span>}
+                          {/* Asıl mesaj bu bilgisayarda yok: alıntı, yanıtı gönderenin bildirdiğidir. */}
+                          {m.yanit.yok && <span className="silinmis">Asıl mesaj bu bilgisayarda yok; alıntı doğrulanamadı</span>}
                         </button>
                       )}
                       {m.dosya && (

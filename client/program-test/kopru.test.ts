@@ -158,6 +158,37 @@ describe('durum ve kilit', () => {
     await kilidiAc(ayse);
     await ayseninSohbeti.locator('.balon.gelen', { hasText: 'Gizli kalmalı' }).waitFor();
   });
+
+  it('Köprü kilitlenince daha önce çıkmış mesaj bildirimleri kapatılır: mesajın metni bildirim alanında kalmaz', async () => {
+    // Burak'ın bildirim alanında, kilit açıkken gelen ilk mesajın metni duruyor.
+    const ilk = { baslik: expect.stringContaining('Ayşe Deneme'), metin: 'Dosya hazır mı?' };
+    expect(await burak.kapananBildirimler()).not.toContainEqual(ilk);
+    await burak.ekraniKilitle();
+    await burak.ana.getByRole('heading', { name: 'Tekrar hoş geldiniz' }).waitFor();
+    expect(await burak.kapananBildirimler()).toContainEqual(ilk);
+    await kilidiAc(burak);
+    await kendiDurumu(burak, 'cevrimici');
+    await kisiDurumu(ayse, 'Burak Deneme', 'cevrimici');
+  });
+
+  it('kilitliyken sayfadan gelen giriş isteği geri çevrilir: kilit PIN girilmeden açılmaz, yazışma okunamaz', async () => {
+    await ayse.ekraniKilitle();
+    await ayse.ana.getByRole('heading', { name: 'Tekrar hoş geldiniz' }).waitFor();
+    // Giriş kanalı kilit denetiminden geçmez (giriş ekranı kilitsiz çalışır); hesabı olan programda çekirdek geri çevirir.
+    // Eski sürümde bu istek kimliği yenisiyle değiştirip açık duran oturumu PIN'siz kullanılır kılıyordu.
+    const giris = await ayse.ana.evaluate(
+      ([tcNo, kod]) => (globalThis as unknown as { api: Api }).api.giris({ tc: tcNo, ad: 'Yabancı', soyad: 'Deneme', unvan: 'Büro Görevlisi', kod }),
+      [tc(4711), await sunucu.davet()] as const,
+    );
+    expect(giris).toEqual({ ok: false, hata: 'Bu bilgisayarda zaten bir hesap var' });
+    const okuma = await ayse.ana.evaluate(() => {
+      const api = (globalThis as unknown as { api: Api }).api;
+      return Promise.all([api.asama(), api.gecmis(1).then(() => 'okundu', (e: unknown) => String(e))]);
+    });
+    expect(okuma).toEqual(['kilitli', expect.stringContaining('Köprü kilitli')]);
+    await kilidiAc(ayse);
+    await ayseninSohbeti.locator('.balon.gelen', { hasText: 'Gizli kalmalı' }).waitFor();
+  });
 });
 
 describe('hatırlatıcılar', () => {
@@ -414,9 +445,14 @@ describe('duyurular', () => {
 describe('ikinci bilgisayar', () => {
   let ayse2: Program;
 
-  it('yeni bilgisayardaki giriş, eski bilgisayarda aynı kod görülüp PIN ile onaylanınca açılır', async () => {
+  it('yeni bilgisayardaki giriş, eski bilgisayarda aynı kod görülüp PIN ile onaylanınca açılır; istek Meşgul’de de bildirilir', async () => {
+    // "Meşgul" mesaj bildirimlerini susturur; giriş isteği hesabın güvenliğiyle ilgilidir, yine bildirilir.
+    await durumSec(ayse, 'mesgul');
+    const once = (await ayse.bildirimler()).length;
     ayse2 = await programAc(sunucu);
     const kod = await ikinciBilgisayariEkle(ayse2, ayse, { ...AYSE, kod: await sunucu.davet() });
+    expect((await ayse.bildirimler()).slice(once)).toContainEqual({ baslik: 'Yeni giriş isteği', metin: expect.stringContaining('adlı bilgisayardan hesabınıza giriş') });
+    await durumSec(ayse, 'cevrimici');
     expect(kod.yenideki).toMatch(/^\d{6}$/);
     expect(kod.eskideki).toBe(kod.yenideki);
     await ayse2.ana.locator('.profil-ad', { hasText: 'Ayşe Deneme' }).waitFor();

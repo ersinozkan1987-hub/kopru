@@ -3,11 +3,19 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { GecmisKayit, Ifadeler, MesajDurumu, UyeDurumlari } from '../ortak';
 import { atomikYaz } from './atomik';
+import { yutVeKaydet } from './gunluk';
 import { yerelCoz, yerelSifrele } from './kripto';
 
-export type DepoKayit = GecmisKayit & { dosya_gizli?: { anahtar: string; sha256: string } };
+/** `duzenleme`: mesajın kaç kez düzenlendiği (bkz. DUZENLEME_UST). */
+export type DepoKayit = GecmisKayit & { dosya_gizli?: { anahtar: string; sha256: string }; duzenleme?: number };
 
-const disari = ({ dosya_gizli: _, ...m }: DepoKayit): GecmisKayit => m;
+const disari = ({ dosya_gizli: _, duzenleme: __, ...m }: DepoKayit): GecmisKayit => m;
+
+/**
+ * Bir mesaj en çok bu kadar kez düzenlenir. Her düzenleme kayıt dosyasına bir satır ekler ve bildirim çıkarmaz:
+ * sınır olmasa değiştirilmiş bir program, tek mesajı durmadan düzenleyerek karşı bilgisayarın diskini sessizce doldururdu.
+ */
+export const DUZENLEME_UST = 50;
 
 type Satir =
   | { k: 'm'; m: DepoKayit }
@@ -18,9 +26,10 @@ type Satir =
 
 /** Yalnızca metin mesajı ve yalnızca daha yeni düzenleme uygulanır (iki cihazdan gelen düzenlemeler sırasız gelebilir). */
 function duzenlemeUygula(m: DepoKayit, metin: string, zaman: string): boolean {
-  if (m.metin === undefined || (m.duzenlendi && zaman <= m.duzenlendi)) return false;
+  if (m.metin === undefined || (m.duzenlendi && zaman <= m.duzenlendi) || (m.duzenleme ?? 0) >= DUZENLEME_UST) return false;
   m.metin = metin;
   m.duzenlendi = zaman;
+  m.duzenleme = (m.duzenleme ?? 0) + 1;
   return true;
 }
 
@@ -94,7 +103,14 @@ export class Gecmis {
 
   private yukle(sohbetId: number): Promise<Map<string, DepoKayit>> {
     let is = this.onbellek.get(sohbetId);
-    if (!is) this.onbellek.set(sohbetId, (is = this.dosyadanOku(sohbetId)));
+    if (!is) {
+      const yeni = (is = this.dosyadanOku(sohbetId));
+      this.onbellek.set(sohbetId, yeni);
+      // Okunamayan dosyanın yüklemesi saklanmaz: sonraki istek yeniden dener.
+      yeni.catch(() => {
+        if (this.onbellek.get(sohbetId) === yeni) this.onbellek.delete(sohbetId);
+      });
+    }
     return is;
   }
 
@@ -103,8 +119,10 @@ export class Gecmis {
     let metin = '';
     try {
       metin = await readFile(this.yol(sohbetId), 'utf8');
-    } catch {
-      /* henüz yok */
+    } catch (e) {
+      // Yalnızca "dosya yok" boş geçmiştir. Şu an okunamayan dosya (kilitli, erişim yok) boş sayılsaydı sohbet boş
+      // görünür, sonraki silme ya da baştan yazma da duran yazışmanın üzerine bu boş hali yazardı.
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
     }
     for (const s of metin.split('\n')) {
       if (!s) continue;
@@ -280,7 +298,9 @@ export class Gecmis {
       const m = /^(-?\d+)\.log$/.exec(d);
       if (!m) continue;
       const sohbetId = Number(m[1]);
-      for (const kayit of (await this.yukle(sohbetId)).values())
+      // Şu an okunamayan sohbet oturumun açılmasını engellemez: bekleyen mesajı sonraki açılışta gönderilir.
+      const kayitlar = await this.yukle(sohbetId).catch(yutVeKaydet(`geçmiş okunamadı (${sohbetId})`));
+      for (const kayit of kayitlar?.values() ?? [])
         if (kayit.yon === 'giden' && kayit.durum === 'gonderiliyor') sonuc.push({ sohbetId, kayit });
     }
     return sonuc.sort((a, b) => zamanSirasi(a.kayit, b.kayit));

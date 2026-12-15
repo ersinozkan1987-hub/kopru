@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -715,6 +716,33 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     await bekle(() => b.bildirimMetinleri.includes('kilit açıkken'), 'metinli bildirim');
   });
 
+  it('hesap varken yeni giriş yapılamaz: kilitliyken gelen giriş isteği kimliği değiştirmez, kilidi açmaz, sunucuya gitmez', async () => {
+    const aId = a.c.ben!.id;
+    const kimlik = () => (b.c as unknown as { kimlik: unknown }).kimlik;
+    const [onceki, signal] = [kimlik(), await readFile(join(b.dizin, 'signal.bin'))];
+    const yabanci = { tc: tc(77), ad: 'Yabancı', soyad: 'Deneme', unvan: 'Büro Görevlisi' as const, vakif_id: vakifId };
+    const girisIstekleri = () => istekler.filter((i) => i.url.endsWith('/api/katil')).length;
+    const istekSayisi = girisIstekleri();
+    b.c.kilitle();
+    await expect(b.c.katil(yabanci)).rejects.toThrow('zaten bir hesap var');
+    expect(b.c.asama).toBe('kilitli');
+    expect(kimlik()).toBe(onceki);
+    // Şifreleme durumu da yerinde: eski sürümde yeni giriş bu dosyanın üzerine yazıyordu.
+    expect(await readFile(join(b.dizin, 'signal.bin'))).toEqual(signal);
+    expect(girisIstekleri()).toBe(istekSayisi);
+    expect(await b.c.pinGir(PIN)).toEqual({ ok: true });
+    // Kilit açıkken de olmaz: önce hesap bu bilgisayardan kaldırılır.
+    await expect(b.c.katil(yabanci)).rejects.toThrow('zaten bir hesap var');
+    expect((await b.c.mesaj.gecmis(aId)).at(-1)?.metin).toBe('kilit açıkken');
+    // Giriş onayı beklenirken de: bekleyen kimlik yerinde kalır.
+    const yeni = await istemci();
+    await yeni.c.katil({ ...yabanci, tc: tc(78) });
+    expect(yeni.c.asama).toBe('onay_bekliyor');
+    await expect(yeni.c.katil({ ...yabanci, tc: tc(79) })).rejects.toThrow('zaten bir hesap var');
+    await yeni.c.kaldir();
+    expect(yeni.c.asama).toBe('giris');
+  });
+
   it('hatırlatıcı kilit açıkken başlığıyla, kilitliyken içeriksiz uyarır; kilit açılınca bekleyenler durur', async () => {
     const uyarilar: { baslik: string; metin: string }[] = [];
     b.c.on('hatirlatma', (u) => uyarilar.push(u));
@@ -734,6 +762,82 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     expect(await readFile(join(b.dizin, 'hatirlaticilar.bin'), 'utf8')).not.toContain('Gizli');
     await b.c.hatirlatici.tamamla((await b.c.hatirlatici.hepsi())[0]!.id);
     expect(b.c.bekleyenHatirlatici).toBe(1);
+  });
+
+  it('değiştirilmiş program: mesajın zamanı sunucununkidir; süresi geçmiş mesaj karşı taraftan düzenlenemez, silinemez', async () => {
+    const [aId, bId] = [a.c.ben!.id, b.c.ben!.id];
+    // Ayşe'nin programı değiştirilmiş: içeriği kendi kurar, süre denetimi yapmadan gönderir.
+    const sahte = a.c.mesaj as unknown as {
+      icerikOlustur(sohbetId: number, tur: object): { mesaj_id: string; zaman: string };
+      hat: { gonder(sohbetId: number, icerik: object): Promise<void> };
+    };
+    const gonder = async (tur: object, zaman?: string) => {
+      const i = { ...sahte.icerikOlustur(bId, tur), ...(zaman && { zaman }) };
+      await sahte.hat.gonder(bId, i);
+      return i.mesaj_id;
+    };
+    const kayit = async (id: string) => (await b.c.mesaj.gecmis(aId)).find((m) => m.mesaj_id === id)!;
+    const sira = async () => (await b.c.mesaj.gecmis(aId)).map((m) => m.metin).filter((m) => m?.startsWith('zaman:'));
+
+    // On yıl ileri ve on yıl geri tarihli mesajlar alıcıda geldikleri anla, geliş sırasıyla durur.
+    const once = Date.now();
+    const ileri = await gonder({ tur: 'metin', metin: 'zaman: ileri' }, new Date(once + 10 * 365 * 86_400_000).toISOString());
+    const geri = await gonder({ tur: 'metin', metin: 'zaman: geri' }, new Date(once - 10 * 365 * 86_400_000).toISOString());
+    await a.c.mesaj.mesajGonder(bId, 'zaman: gerçek');
+    await b.olay('mesaj', (o) => o.kayit.metin === 'zaman: gerçek');
+    expect(await sira()).toEqual(['zaman: ileri', 'zaman: geri', 'zaman: gerçek']);
+    for (const id of [ileri, geri]) expect(Math.abs(Date.parse((await kayit(id)).zaman) - once)).toBeLessThan(60_000);
+
+    // Yeni mesaj süresi içinde düzenlenir ve silinir (dürüst programın yaptığı).
+    const yeni = await gonder({ tur: 'metin', metin: 'zaman: yeni' });
+    await gonder({ tur: 'duzenle', hedef_mesaj_id: yeni, metin: 'zaman: düzeltildi' });
+    await b.olay('mesaj_duzenle', (o) => o.mesaj_id === yeni && o.metin === 'zaman: düzeltildi');
+
+    // Burak'taki iki mesaj eskimiş olsun: biri 16 dakikalık, öteki 25 saatlik.
+    const depo = (b.c as unknown as { oturum: { gecmis: { bul(s: number, m: string): Promise<{ zaman: string } | undefined> } } }).oturum.gecmis;
+    const eskit = async (id: string, ms: number) => void ((await depo.bul(aId, id))!.zaman = new Date(Date.now() - ms).toISOString());
+    await eskit(ileri, 21 * 60_000);
+    await eskit(geri, 25 * 3_600_000);
+    // İçeriğe yazılan eski tarih de işe yaramaz: süre, isteğin sunucuya ulaştığı ana göre ölçülür.
+    await gonder({ tur: 'duzenle', hedef_mesaj_id: ileri, metin: 'sonradan değişti' }, new Date(Date.now() - 20 * 60_000).toISOString());
+    await gonder({ tur: 'sil', hedef_mesaj_id: geri }, new Date(Date.now() - 24 * 3_600_000).toISOString());
+    // 16 dakikalık mesaj hâlâ silinebilir (24 saat dolmadı).
+    const isaret = await gonder({ tur: 'metin', metin: 'zaman: işaret' });
+    await b.olay('mesaj', (o) => o.kayit.mesaj_id === isaret);
+    expect(await kayit(ileri)).toMatchObject({ metin: 'zaman: ileri' });
+    expect(await kayit(ileri)).not.toHaveProperty('duzenlendi');
+    expect(await kayit(geri)).toMatchObject({ metin: 'zaman: geri' });
+    await gonder({ tur: 'sil', hedef_mesaj_id: ileri });
+    await b.olay('mesaj_silindi', (o) => o.mesaj_id === ileri && o.herkesten);
+
+    // Sahte alıntı: Burak'ın yazdığı mesaja yazmadığı bir söz yakıştırılır. Alıntı Burak'taki asıl mesajdan kurulur.
+    await b.c.mesaj.mesajGonder(aId, 'toplantı saat kaçta?');
+    const asil = await mesajKimligi(b, aId, 'toplantı saat kaçta?');
+    await a.olay('mesaj', (o) => o.kayit.mesaj_id === asil);
+    const sahteAlinti = await gonder({ tur: 'metin', metin: 'buna ne dersin', yanit: { mesaj_id: asil, ozet: 'İstifa ediyorum', gonderen_kullanici_id: aId } });
+    // Burak'ta hiç olmayan bir mesajın alıntısı saklanır ama doğrulanamadığı işaretlenir.
+    const olmayan = await gonder({ tur: 'metin', metin: 'bunu sen yazdın', yanit: { mesaj_id: randomUUID(), ozet: 'Hiç yazılmadı', gonderen_kullanici_id: bId } });
+    await b.olay('mesaj', (o) => o.kayit.mesaj_id === olmayan);
+    expect((await kayit(sahteAlinti)).yanit).toEqual({ mesaj_id: asil, ozet: 'toplantı saat kaçta?', kimden: 'ben' });
+    expect((await kayit(olmayan)).yanit).toMatchObject({ ozet: 'Hiç yazılmadı', kimden: 'ben', yok: true });
+  });
+
+  it('sunucuya ulaşmış mesaj bağlantı yokken düzenlenmez; henüz gönderilmemiş mesaj düzenlenir ve son haliyle gider', async () => {
+    const [aId, bId] = [a.c.ben!.id, b.c.ben!.id];
+    await a.c.mesaj.mesajGonder(bId, 'ulaşmış mesaj');
+    const ulasan = await b.olay('mesaj', (o) => o.kayit.metin === 'ulaşmış mesaj');
+    a.durdur();
+    await bekle(() => !a.c.bagli, 'bağlantı kesildi');
+    await expect(a.c.mesaj.mesajDuzenle(bId, ulasan.kayit.mesaj_id, 'bağlantısız düzeltme')).rejects.toThrow('sunucuya bağlı');
+    await a.c.mesaj.mesajGonder(bId, 'yolda bekleyen');
+    await a.c.mesaj.mesajDuzenle(bId, await mesajKimligi(a, bId, 'yolda bekleyen'), 'yolda düzeltildi');
+    // Program yeniden açılır: bekleyen mesaj son haliyle gider.
+    const a9 = await istemci(a.dizin);
+    await a9.c.pinGir(PIN);
+    await hazir(a9);
+    await bekle(async () => (await b.c.mesaj.gecmis(aId)).some((m) => m.metin === 'yolda düzeltildi'), 'düzeltilmiş mesaj');
+    expect((await b.c.mesaj.gecmis(aId)).find((m) => m.mesaj_id === ulasan.kayit.mesaj_id)?.metin).toBe('ulaşmış mesaj');
+    a = a9;
   });
 
   it('Çevrimdışı yalnızca görünmezliktir: program bağlı kalır, durumdan PIN sorulmadan çıkılır', async () => {

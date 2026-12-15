@@ -150,8 +150,8 @@ export class Cekirdek extends EventEmitter<{
   }
 
   /** Bir sohbete bağlı olmayan bildirim: tıklanınca ana pencere açılır. */
-  private genelBildirim(baslik: string, metin: string, kilitliyken?: string) {
-    this.bildir({ sohbetId: SOHBETSIZ, baslik, metin, kilitliyken });
+  private genelBildirim(baslik: string, metin: string, kilitliyken?: string, onemli?: true) {
+    this.bildir({ sohbetId: SOHBETSIZ, baslik, metin, kilitliyken, onemli });
   }
 
   /**
@@ -291,7 +291,14 @@ export class Cekirdek extends EventEmitter<{
   private async istekleriYay() {
     const liste = await this.bagliAg.istek<CihazIstegi[]>('/api/cihaz/istekler');
     this.yay({ t: 'cihaz_istekleri', liste });
-    if (liste.length > 0) this.genelBildirim('Yeni giriş isteği', `${liste.at(-1)!.ad} bilgisayarından hesabınıza giriş yapılmak isteniyor.`);
+    // Bilgisayar adını isteği yapan taraf bildirir: kilitliyken (başkası da görebilir) bildirimde yer almaz.
+    if (liste.length > 0)
+      this.genelBildirim(
+        'Yeni giriş isteği',
+        `${liste.at(-1)!.ad} adlı bilgisayardan hesabınıza giriş yapılmak isteniyor.`,
+        'Hesabınıza yeni bir bilgisayardan giriş yapılmak isteniyor.',
+        true,
+      );
   }
 
   /**
@@ -317,26 +324,39 @@ export class Cekirdek extends EventEmitter<{
    * girişi onaya bırakır (hesabın çalışan cihazı varsa o cihaz, yoksa vakıf müdürü).
    */
   async katil(istek: GirisIstegi) {
-    await hazir;
-    const yerel_anahtar = yerelAnahtarUret();
-    // Signal kimliği bu cihazda üretilir; sunucuya yalnızca açık anahtarlar gider.
-    const { paket } = await SignalDepo.yeni(signalYolu(), yerel_anahtar);
-    // Giriş ekranı metinler kabul edilmeden bu isteği göndermez (Giris.tsx).
-    const y = await Ag.acik<KayitYanit>(this.adres, '/api/katil', { ...istek, cihaz_adi: hostname().slice(0, 100), paket, kosul: KOSUL_SURUM });
-    this.kimlik = {
-      sunucu: this.adres,
-      token: y.token,
-      kullanici_id: y.kullanici_id,
-      cihaz_id: y.cihaz_id,
-      yerel_anahtar,
-      bilinen: {},
-      ...(y.onay_bekliyor ? { onay_bekliyor: true, bekleyen: y.bekleyen ?? 'cihaz', onay_kodu: y.onay_kodu } : {}),
-    };
-    await kimlikYaz(this.kimlik);
-    this.kilitAcik = false;
-    if (this.kimlik.onay_bekliyor) this.onayiBekle();
-    this.yay({ t: 'asama', asama: this.asama });
+    // Giriş yalnızca bu bilgisayarda hesap yokken yapılır. Hesap varken (Köprü kilitliyken de) gelen giriş isteği
+    // kimliği PIN'siz yenisiyle değiştirir, açık duran oturumu da ("onay bekliyor" aşamasında kilit denetimi
+    // olmadığından) PIN sorulmadan kullanılır kılardı. Süren bir giriş varken ikincisi de başlamaz.
+    if (this.kimlik || this.girisSuruyor) throw new Error('Bu bilgisayarda zaten bir hesap var');
+    this.girisSuruyor = true;
+    try {
+      await hazir;
+      // Az önce kaldırılan hesabın dosyaları silinirken yenisi yazılmasın.
+      await this.temizlik;
+      const yerel_anahtar = yerelAnahtarUret();
+      // Signal kimliği bu cihazda üretilir; sunucuya yalnızca açık anahtarlar gider.
+      const { paket } = await SignalDepo.yeni(signalYolu(), yerel_anahtar);
+      // Giriş ekranı metinler kabul edilmeden bu isteği göndermez (Giris.tsx).
+      const y = await Ag.acik<KayitYanit>(this.adres, '/api/katil', { ...istek, cihaz_adi: hostname().slice(0, 100), paket, kosul: KOSUL_SURUM });
+      this.kimlik = {
+        sunucu: this.adres,
+        token: y.token,
+        kullanici_id: y.kullanici_id,
+        cihaz_id: y.cihaz_id,
+        yerel_anahtar,
+        bilinen: {},
+        ...(y.onay_bekliyor ? { onay_bekliyor: true, bekleyen: y.bekleyen ?? 'cihaz', onay_kodu: y.onay_kodu } : {}),
+      };
+      await kimlikYaz(this.kimlik);
+      this.kilitAcik = false;
+      if (this.kimlik.onay_bekliyor) this.onayiBekle();
+      this.yay({ t: 'asama', asama: this.asama });
+    } finally {
+      this.girisSuruyor = false;
+    }
   }
+
+  private girisSuruyor = false;
 
   vakifAra(q: string) {
     return Ag.acik<VakifSecenegi[]>(this.adres, `/api/vakiflar?q=${encodeURIComponent(q)}`);
@@ -497,7 +517,8 @@ export class Cekirdek extends EventEmitter<{
     const sohbetler = await this.gecmis.sohbetIdleri();
     this.kisiler.yenidenKur(kisiler, sohbetler);
     for (const id of sohbetler.slice(0, 200)) {
-      const son = (await this.gecmis.liste(id)).filter((m) => m.yon !== 'bilgi').at(-1);
+      // Dosyası şu an okunamayan sohbet listede özetsiz durur; ötekiler etkilenmez.
+      const son = (await this.gecmis.liste(id).catch(yutVeKaydet(`geçmiş okunamadı (${id})`)))?.filter((m) => m.yon !== 'bilgi').at(-1);
       if (son) this.kisiler.ozetAyarla(id, son);
     }
     return sohbetler;

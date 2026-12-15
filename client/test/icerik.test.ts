@@ -3,7 +3,7 @@ import { IcerikSema } from '@sydv/shared';
 
 // mesajlasma.ts Electron'u (net, safeStorage) içe aktarır; burada yalnızca saf yardımcı sınanır.
 vi.mock('electron', () => ({ app: {}, net: {}, safeStorage: {} }));
-const { guvenliDosyaAdi } = await import('../src/main/mesajlasma');
+const { guvenliDosyaAdi, internettenGeldi } = await import('../src/main/mesajlasma');
 
 const temel = {
   mesaj_id: '00000000-0000-4000-8000-000000000001',
@@ -79,6 +79,33 @@ describe('güvenli dosya adı', () => {
     expect(guvenliDosyaAdi('belge.txt. . ')).toBe('belge.txt');
     expect(guvenliDosyaAdi('CON.txt')).toBe('dosya_CON.txt');
     expect(guvenliDosyaAdi('..')).toBe('dosya_');
+  });
+
+  it('yazının yönünü çeviren ve görünmeyen karakterleri atar: ad ekranda göründüğü gibidir', () => {
+    // "rapor" + sağdan sola çevirme + "fdp.exe" ekranda "raporexe.pdf" görünür; asıl uzantı .exe'dir.
+    expect(guvenliDosyaAdi('rapor\u202efdp.exe')).toBe('raporfdp.exe');
+    expect(guvenliDosyaAdi('a\u200b\u2066b\u2069\ufeff.txt\u200e')).toBe('ab.txt');
+    expect(guvenliDosyaAdi('satır\nsonu\x00.txt')).toBe('satırsonu.txt');
+    const dosya = { dosya_id: '00000000-0000-4000-8000-000000000002', boyut: 10, anahtar: 'QUJD', sha256: 'a'.repeat(64) };
+    const gelen = IcerikSema.parse({ ...temel, tur: 'dosya', dosya: { ...dosya, ad: 'rapor\u202efdp.exe' } });
+    expect(gelen).toMatchObject({ dosya: { ad: 'raporfdp.exe' }, mesaj_id: temel.mesaj_id });
+    // Yalnızca görünmez karakterden oluşan ad geçersizdir.
+    expect(IcerikSema.safeParse({ ...temel, tur: 'dosya', dosya: { ...dosya, ad: '\u202e\u200b' } }).success).toBe(false);
+  });
+
+  it.runIf(process.platform === 'win32')('kaydedilen dosya Windows’un "internetten geldi" işaretini taşır', async () => {
+    const { mkdtemp, readFile, rm, writeFile } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dizin = await mkdtemp(join(tmpdir(), 'sydv-isaret-'));
+    const yol = join(dizin, 'gelen.docm');
+    await writeFile(yol, 'içerik');
+    await internettenGeldi(yol);
+    expect(await readFile(`${yol}:Zone.Identifier`, 'utf8')).toBe('[ZoneTransfer]\r\nZoneId=3\r\n');
+    expect(await readFile(yol, 'utf8')).toBe('içerik');
+    // Yazılamayan yer (olmayan dosya) hata vermez: kaydetme işi işaret yüzünden başarısız sayılmaz.
+    await expect(internettenGeldi(join(dizin, 'yok', 'x.txt'))).resolves.toBeUndefined();
+    await rm(dizin, { recursive: true, force: true });
   });
 });
 

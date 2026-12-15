@@ -41,8 +41,11 @@ export interface GecmisKayit {
   dosya?: Omit<DosyaBilgisi, 'anahtar' | 'sha256'>;
   /** Grup sohbetinde gelen mesajı yazan üye. */
   gonderen?: number;
-  /** Yanıtlanan mesajın alıntısı; kimden: alıntılanan mesajı kim yazdı (grupta başkasıysa kimden_id). */
-  yanit?: { mesaj_id: string; ozet: string; kimden: 'ben' | 'karsi'; kimden_id?: number };
+  /**
+   * Yanıtlanan mesajın alıntısı; kimden: alıntılanan mesajı kim yazdı (grupta başkasıysa kimden_id). Alıntı bu bilgisayardaki
+   * asıl mesajdan kurulur. `yok`: asıl mesaj burada bulunamadı; özet ve yazan, yanıtı gönderenin bildirdiğidir, doğrulanamaz.
+   */
+  yanit?: { mesaj_id: string; ozet: string; kimden: 'ben' | 'karsi'; kimden_id?: number; yok?: true };
   /** Mesaja bırakılan ifadeler (kişi başına bir tane). */
   ifadeler?: Ifadeler;
   /** Mesaj düzenlendiyse son düzenlemenin zamanı. */

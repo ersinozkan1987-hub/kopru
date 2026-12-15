@@ -87,6 +87,55 @@ describe('geçmiş dosyası', async () => {
     await rm(dizin, { recursive: true, force: true });
   });
 
+  it('bir mesaj en çok DUZENLEME_UST kez düzenlenir; sayı yeniden açılınca ve dosya baştan yazılınca da korunur', async () => {
+    await hazir;
+    const { DUZENLEME_UST } = await import('../src/main/gecmis');
+    const dizin = await mkdtemp(join(tmpdir(), 'sydv-gecmis-'));
+    const anahtar = yerelAnahtarUret();
+    const g = new Gecmis(dizin, anahtar);
+    const an = (n: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString();
+    await g.kaydet(4, { mesaj_id: 'm', yon: 'gelen', zaman: an(0), durum: 'gonderildi', metin: 'ilk' });
+    await g.kaydet(4, { mesaj_id: 'silinecek', yon: 'gelen', zaman: an(0), durum: 'gonderildi', metin: 'x' });
+    for (let n = 1; n < DUZENLEME_UST; n++) expect(await g.duzenle(4, 'm', 'gelen', `metin ${n}`, an(n))).toBeDefined();
+    // Sayı pencereye gitmez; diskte durur.
+    expect((await g.liste(4))[0]).not.toHaveProperty('duzenleme');
+    const g2 = new Gecmis(dizin, anahtar);
+    expect(await g2.duzenle(4, 'm', 'gelen', 'son hak', an(DUZENLEME_UST))).toBeDefined();
+    expect(await g2.duzenle(4, 'm', 'gelen', 'fazlası', an(DUZENLEME_UST + 1))).toBeUndefined();
+    // Başka bir mesaj silinince dosya baştan yazılır: sayı sıfırlanmaz.
+    await g2.mesajSil(4, 'silinecek');
+    const g3 = new Gecmis(dizin, anahtar);
+    expect(await g3.duzenle(4, 'm', 'gelen', 'yine fazlası', an(DUZENLEME_UST + 2))).toBeUndefined();
+    expect((await g3.liste(4)).map((m) => m.metin)).toEqual(['son hak']);
+    await rm(dizin, { recursive: true, force: true });
+  });
+
+  it('okunamayan dosya boş geçmiş sayılmaz: istek hata verir, yazışmanın üzerine yazılmaz; dosya okununca kaldığı yerden sürer', async () => {
+    await hazir;
+    const { mkdir, rename } = await import('node:fs/promises');
+    const dizin = await mkdtemp(join(tmpdir(), 'sydv-gecmis-'));
+    const anahtar = yerelAnahtarUret();
+    const m = (id: string) => ({ mesaj_id: id, yon: 'gelen' as const, zaman: new Date().toISOString(), durum: 'gonderildi' as const, metin: id });
+    await new Gecmis(dizin, anahtar).kaydet(7, m('eski'));
+    // Dosya şu an okunamıyor (yerinde bir klasör var: okuma "dosya yok" dışında bir hatayla biter).
+    await rename(join(dizin, '7.log'), join(dizin, 'sakli'));
+    await mkdir(join(dizin, '7.log'));
+    const g = new Gecmis(dizin, anahtar);
+    await expect(g.liste(7)).rejects.toThrow();
+    await expect(g.kaydet(7, m('yeni'))).rejects.toThrow();
+    await expect(g.mesajSil(7, 'eski')).rejects.toThrow();
+    // Okunamayan sohbet, gönderilmeyenlerin taranmasını (oturumun açılmasını) durdurmaz.
+    expect(await g.gonderilmeyenler()).toEqual([]);
+    await rm(join(dizin, '7.log'), { recursive: true });
+    await rename(join(dizin, 'sakli'), join(dizin, '7.log'));
+    // Başarısız yükleme saklanmadı: aynı nesne dosyayı yeniden okur, eski mesaj yerindedir.
+    expect(await g.kaydet(7, m('yeni'))).toBe(true);
+    expect((await g.liste(7)).map((k) => k.mesaj_id)).toEqual(['eski', 'yeni']);
+    // Hiç yazışılmamış sohbet (dosya yok) boş listedir.
+    expect(await g.liste(8)).toEqual([]);
+    await rm(dizin, { recursive: true, force: true });
+  });
+
   it('mesaj silme: yalnızca kendi yönündeki mesaj herkesten silinir, silinen içerik diskte kalmaz, aynı mesaj geri gelmez', async () => {
     await hazir;
     const { readFile } = await import('node:fs/promises');

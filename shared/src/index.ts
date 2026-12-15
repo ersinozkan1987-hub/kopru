@@ -46,7 +46,20 @@ const KodSema = z
   .transform(kodNormal)
   .pipe(z.string().regex(new RegExp(`^[${KOD_ALFABESI}]{${KOD_UZUNLUGU}}$`), 'Geçersiz davet kodu'));
 
-const adSema = z.string().trim().min(1).max(100);
+/**
+ * Yazının yönünü ya da görünümünü değiştiren görünmez karakterler: denetim karakterleri, yön işaretleri (RLO gibi),
+ * sıfır genişlikli karakterler. Başkasının bildirdiği kişi, grup, bilgisayar ve dosya adlarından atılır: sağdan sola
+ * çeviren işaretle yazılmış "rapor[RLO]fdp.exe" adı ekranda "raporexe.pdf" diye görünmesin. Mesaj metnine uygulanmaz.
+ */
+export const gorunmezleriAt = (s: string) => s.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '');
+
+/**
+ * Bilgisayar adı, giriş isteyen tarafın bildirdiği bir etikettir; doğrulanamaz ve hesap sahibine onay ekranında gösterilir.
+ * Yalnızca harf, rakam, nokta, tire ve alt çizgi kalır (boşluk yok: ad yerine inandırıcı bir cümle yazılamasın), en çok 40 karakter.
+ */
+export const cihazAdiTemizle = (s: string) => [...s.replace(/[^\p{L}\p{N}._-]/gu, '')].slice(0, 40).join('') || 'Bilgisayar';
+
+const adSema = z.string().max(400).transform(gorunmezleriAt).pipe(z.string().trim().min(1).max(100));
 /** Müdürün onaylarken ya da sonradan düzeltebildiği bilgiler. */
 export const KisiBilgiSema = z.object({ ad: adSema, soyad: adSema, unvan: z.enum(UYE_UNVANLARI) });
 export type KisiBilgi = z.infer<typeof KisiBilgiSema>;
@@ -107,7 +120,7 @@ export const KatilIstekSema = z
     unvan: z.enum(UNVANLAR),
     kod: KodSema.optional(),
     vakif_id: z.number().int().positive().optional(),
-    cihaz_adi: z.string().min(1).max(100),
+    cihaz_adi: z.string().min(1).max(100).transform(cihazAdiTemizle),
     paket: AnahtarPaketiSema,
     /** Kabul edilen metin sürümü (KOSUL_SURUM). Bu adımı bilmeyen eski sürümler göndermez ve geri çevrilir. */
     kosul: z.number().int().optional(),
@@ -296,7 +309,7 @@ export const ACK_UST = 500;
 
 /** Grup adı en çok bu kadar karakter olabilir. */
 export const GRUP_AD_UST = 60;
-const grupAdi = z.string().trim().min(1).max(GRUP_AD_UST);
+const grupAdi = z.string().max(400).transform(gorunmezleriAt).pipe(z.string().trim().min(1).max(GRUP_AD_UST));
 export const GrupOlusturSema = z.object({
   ad: grupAdi,
   uyeler: z.array(z.number().int().positive()).min(1).max(GRUP_UYE_UST - 1),
@@ -708,7 +721,8 @@ export const IcerikSema = z
       tur: z.literal('dosya'),
       dosya: z.object({
         dosya_id: z.string().uuid(),
-        ad: z.string().min(1).max(255),
+        // Görünmez karakterler atılır: yön işaretiyle "rapor[RLO]fdp.exe" adı ekranda "raporexe.pdf" görünmesin.
+        ad: z.string().max(255).transform(gorunmezleriAt).pipe(z.string().min(1)),
         boyut: z.number().int().nonnegative().max(DOSYA_UST_SINIR),
         anahtar: z.string().min(1).max(200),
         sha256: z.string().regex(/^[0-9a-f]{64}$/),

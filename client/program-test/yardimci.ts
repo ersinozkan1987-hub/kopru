@@ -60,6 +60,8 @@ export interface Program {
   dizin: string;
   /** Programın göstermek istediği Windows bildirimleri (testte ekrana çıkmaz, burada birikir). */
   bildirimler(): Promise<Bildirim[]>;
+  /** Programın kapattığı (bildirim alanından kaldırdığı) bildirimler. */
+  kapananBildirimler(): Promise<Bildirim[]>;
   /** Bilgisayarın kaç saniyedir kullanılmadığı (programın 30 saniyede bir sorduğu değer). */
   bostaKal(saniye: number): Promise<void>;
   /** Windows ekranı kilitlendi (Win+L). */
@@ -71,7 +73,7 @@ export interface Program {
 const acikProgramlar = new Set<Program>();
 const dizinler = new Set<string>();
 
-type AnaSurecDurumu = { __bildirimler: Bildirim[]; __bosta: number };
+type AnaSurecDurumu = { __bildirimler: Bildirim[]; __kapananlar: Bildirim[]; __bosta: number };
 
 /** Programı verilen veri klasörüyle (yoksa yeni, boş bir klasörle) açar. */
 export async function programAc(sunucu: Sunucu, dizin?: string): Promise<Program> {
@@ -96,9 +98,13 @@ export async function programAc(sunucu: Sunucu, dizin?: string): Promise<Program
   await app.evaluate(({ Notification, powerMonitor }) => {
     const g = globalThis as unknown as AnaSurecDurumu;
     g.__bildirimler = [];
+    g.__kapananlar = [];
     g.__bosta = 0;
     Notification.prototype.show = function () {
       g.__bildirimler.push({ baslik: this.title, metin: this.body });
+    };
+    Notification.prototype.close = function () {
+      g.__kapananlar.push({ baslik: this.title, metin: this.body });
     };
     powerMonitor.getSystemIdleTime = () => g.__bosta;
   });
@@ -108,6 +114,7 @@ export async function programAc(sunucu: Sunucu, dizin?: string): Promise<Program
     ana,
     dizin,
     bildirimler: () => app.evaluate(() => (globalThis as unknown as AnaSurecDurumu).__bildirimler),
+    kapananBildirimler: () => app.evaluate(() => (globalThis as unknown as AnaSurecDurumu).__kapananlar),
     bostaKal: (saniye) => app.evaluate((_, sn) => void ((globalThis as unknown as AnaSurecDurumu).__bosta = sn), saniye),
     ekraniKilitle: () => app.evaluate(({ powerMonitor }) => void powerMonitor.emit('lock-screen')),
     kapat: async () => {

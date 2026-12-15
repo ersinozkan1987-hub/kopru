@@ -399,7 +399,8 @@ function CihazIstegiOnayi({ istek, kapat }: { istek: CihazIstegi; kapat: () => v
       onayla={() => (setPin(true), false)}
       kapat={kapat}
     >
-      <b>{istek.ad}</b> bilgisayarından hesabınıza giriş yapılmak isteniyor. O ekrandaki kod bununla aynı olmalı:
+      <b>{istek.ad}</b> adlı bilgisayardan hesabınıza giriş yapılmak isteniyor. Bu adı o bilgisayar bildirir, doğruluğu denetlenemez: girişi ada değil
+      koda bakarak onaylayın. O ekrandaki kod bununla aynı olmalı:
       <span className="onay-kodu kucuk" style={{ justifyContent: 'center', marginTop: 10 }}>
         {istek.kod.slice(0, 3)}
         <span>{istek.kod.slice(3)}</span>
