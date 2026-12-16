@@ -26,12 +26,12 @@ const kisi = (id: number, ad: string, soyad: string, unvan: string, vakif: Vakif
   ...ek,
 });
 
-const AYSE = kisi(2, 'AYŞE', 'DEMİR', 'Vakıf Müdürü', DERINCE, { favori: true });
-const MEHMET = kisi(3, 'MEHMET', 'KAYA', 'Büro Görevlisi', DERINCE, { durum: 'mesgul', durum_mesaji: 'Toplantıdayım' });
-const ZEYNEP = kisi(4, 'ZEYNEP', 'ARSLAN', 'Sosyal Yardım ve İnceleme Görevlisi', KORFEZ, { favori: true, durum: 'disarida', durum_mesaji: 'Hane ziyaretinde' });
-const HASAN = kisi(5, 'HASAN', 'ÇELİK', 'Sosyal Yardım ve İnceleme Görevlisi', GEBZE, { durum: 'cevrimdisi', son_gorulme: once(190) });
-const ELIF = kisi(6, 'ELİF', 'ŞAHİN', 'Büro Görevlisi', KORFEZ);
-const MURAT = kisi(8, 'MURAT', 'ÖZTÜRK', 'Büro Görevlisi', KORFEZ, { durum: 'cevrimdisi', son_gorulme: once(45) });
+const AYSE = kisi(2, 'Ayşe', 'DEMİR', 'Vakıf Müdürü', DERINCE, { favori: true });
+const MEHMET = kisi(3, 'Mehmet', 'KAYA', 'Büro Görevlisi', DERINCE, { durum: 'mesgul', durum_mesaji: 'Toplantıdayım' });
+const ZEYNEP = kisi(4, 'Zeynep', 'ARSLAN', 'Sosyal Yardım ve İnceleme Görevlisi', KORFEZ, { favori: true, durum: 'disarida', durum_mesaji: 'Hane ziyaretinde' });
+const HASAN = kisi(5, 'Hasan', 'ÇELİK', 'Sosyal Yardım ve İnceleme Görevlisi', GEBZE, { durum: 'cevrimdisi', son_gorulme: once(190) });
+const ELIF = kisi(6, 'Elif', 'ŞAHİN', 'Büro Görevlisi', KORFEZ);
+const MURAT = kisi(8, 'Murat', 'ÖZTÜRK', 'Büro Görevlisi', KORFEZ, { durum: 'cevrimdisi', son_gorulme: once(45) });
 const KISILER = [AYSE, MEHMET, ZEYNEP, HASAN, ELIF];
 
 const VAKIF_GRUBU: Grup = { id: 1, ad: 'DERİNCE SYDV', vakif: true, coklu: false, yonetici: false, uye_sayisi: 3 };
@@ -47,7 +47,7 @@ const YETKILER: Record<string, Yetki> = {
 
 const benKim = (rol: string): Ben => ({
   id: 1,
-  ad: 'ALİ',
+  ad: 'Ali',
   soyad: 'YILMAZ',
   unvan: rol === 'mudur' ? 'Vakıf Müdürü' : 'Sosyal Yardım ve İnceleme Görevlisi',
   vakif: DERINCE,
@@ -160,7 +160,7 @@ const DUYURULAR: Duyuru[] = [
     metin: '**Köprü’ye hoş geldiniz.** Yeni sürümde:\n- Profil fotoğrafını kadrajlama\n- Bilgisayarlarım ekranı\n- Duyuru önizlemesi',
     zaman: once(50),
     duzenlendi: null,
-    yazan: { id: 9, ad: 'KÖPRÜ', soyad: 'YÖNETİMİ', unvan: 'Genel yönetici', vakif: 'DERİNCE' },
+    yazan: { id: 9, ad: 'Köprü', soyad: 'YÖNETİMİ', unvan: 'Genel yönetici', vakif: 'DERİNCE' },
     benim: false,
     okundu: false,
     dosyalar: [],
@@ -181,7 +181,7 @@ const DUYURULAR: Duyuru[] = [
     metin: 'Yılsonu yemeği için hangi gün uygun?',
     zaman: once(60 * 5),
     duzenlendi: null,
-    yazan: { id: 2, ad: 'AYŞE', soyad: 'DEMİR', unvan: 'Vakıf Müdürü', vakif: 'DERİNCE' },
+    yazan: { id: 2, ad: 'Ayşe', soyad: 'DEMİR', unvan: 'Vakıf Müdürü', vakif: 'DERİNCE' },
     benim: false,
     okundu: true,
     dosyalar: [{ id: 'f1', ad: 'Yemek listesi.pdf', boyut: 182_000 }],
@@ -206,13 +206,13 @@ const DUYURULAR: Duyuru[] = [
 const YONETIM: YonetimOzeti = {
   vakif: DERINCE,
   basvurular: [
-    { id: 1, ad: 'FATMA', soyad: 'ÖZTÜRK', unvan: 'Büro Görevlisi', olusturma: once(25), cihaz_adi: 'DERINCE-PC-04', mevcut: null },
+    { id: 1, ad: 'Fatma', soyad: 'ÖZTÜRK', unvan: 'Büro Görevlisi', olusturma: once(25), cihaz_adi: 'DERINCE-PC-04', mevcut: null },
   ],
   davetler: [{ id: 1, ipucu: 'K7MP', olusturma: once(60 * 20), son: new Date(Date.now() + 6 * 86_400_000).toISOString(), mudur: false }],
   uyeler: [
-    { id: 1, ad: 'ALİ', soyad: 'YILMAZ', unvan: 'Vakıf Müdürü', mudur: true },
-    { id: 3, ad: 'MEHMET', soyad: 'KAYA', unvan: 'Büro Görevlisi', mudur: false },
-    { id: 7, ad: 'SELİN', soyad: 'AYDIN', unvan: 'Sosyal Yardım ve İnceleme Görevlisi', mudur: false },
+    { id: 1, ad: 'Ali', soyad: 'YILMAZ', unvan: 'Vakıf Müdürü', mudur: true },
+    { id: 3, ad: 'Mehmet', soyad: 'KAYA', unvan: 'Büro Görevlisi', mudur: false },
+    { id: 7, ad: 'Selin', soyad: 'AYDIN', unvan: 'Sosyal Yardım ve İnceleme Görevlisi', mudur: false },
   ],
 };
 
@@ -227,13 +227,13 @@ const YONETICI: YoneticiOzeti = {
 
 const YONETICILER: YoneticilerOzeti = {
   yoneticiler: [
-    { id: 1, ad: 'ALİ', soyad: 'YILMAZ', unvan: 'Sosyal Yardım ve İnceleme Görevlisi', vakif: 'DERİNCE', yetki: YETKILER.kurucu! },
-    { id: 4, ad: 'ZEYNEP', soyad: 'ARSLAN', unvan: 'Sosyal Yardım ve İnceleme Görevlisi', vakif: 'KÖRFEZ', yetki: { kurucu: false, duyuru: true, uyelik: true, iller: ['KOCAELİ'] } },
-    { id: 6, ad: 'ELİF', soyad: 'ŞAHİN', unvan: 'Büro Görevlisi', vakif: 'KÖRFEZ', yetki: { kurucu: false, duyuru: true, uyelik: false, iller: null } },
+    { id: 1, ad: 'Ali', soyad: 'YILMAZ', unvan: 'Sosyal Yardım ve İnceleme Görevlisi', vakif: 'DERİNCE', yetki: YETKILER.kurucu! },
+    { id: 4, ad: 'Zeynep', soyad: 'ARSLAN', unvan: 'Sosyal Yardım ve İnceleme Görevlisi', vakif: 'KÖRFEZ', yetki: { kurucu: false, duyuru: true, uyelik: true, iller: ['KOCAELİ'] } },
+    { id: 6, ad: 'Elif', soyad: 'ŞAHİN', unvan: 'Büro Görevlisi', vakif: 'KÖRFEZ', yetki: { kurucu: false, duyuru: true, uyelik: false, iller: null } },
   ],
   kayit: [
-    { id: 2, zaman: once(60 * 3), yapan: 'ZEYNEP ARSLAN', islem: 'mudur_yapildi', kisi: 'AYŞE DEMİR', vakif: 'DERİNCE', ayrinti: '' },
-    { id: 1, zaman: once(60 * 28), yapan: 'ALİ YILMAZ', islem: 'yetki_verildi', kisi: 'ZEYNEP ARSLAN', vakif: null, ayrinti: 'İl sorumlusu · KOCAELİ' },
+    { id: 2, zaman: once(60 * 3), yapan: 'Zeynep ARSLAN', islem: 'mudur_yapildi', kisi: 'Ayşe DEMİR', vakif: 'DERİNCE', ayrinti: '' },
+    { id: 1, zaman: once(60 * 28), yapan: 'Ali YILMAZ', islem: 'yetki_verildi', kisi: 'Zeynep ARSLAN', vakif: null, ayrinti: 'İl sorumlusu · KOCAELİ' },
   ],
   iller: ['KOCAELİ', 'SAKARYA', 'İSTANBUL'],
 };
@@ -250,7 +250,8 @@ export function sahteApi(q: URLSearchParams): Api {
   const ben: Ben = { ...benKim(rol), kosul: q.get('kabul') === 'bekliyor' ? 0 : KOSUL_SURUM };
   const asama: Asama = sahne === 'giris' ? 'giris' : sahne === 'bekleme' ? 'onay_bekliyor' : sahne === 'pin' ? 'kilitli' : sahne === 'pin_olustur' ? 'pin_olustur' : 'hazir';
   const dinleyenler = new Set<(o: Olay) => void>();
-  const bekleme: Bekleme = { tur: 'cihaz', kod: '482913' };
+  // ?bekleme=mudur: kodsuz başvurunun müdür onayını beklediği ekran; yoksa ikinci bilgisayarın onay kodu.
+  const bekleme: Bekleme = q.get('bekleme') === 'mudur' ? { tur: 'mudur', kod: null } : { tur: 'cihaz', kod: '482913' };
 
   const tanimli: Partial<Api> = {
     asama: async () => asama,

@@ -149,7 +149,7 @@ export interface Kimlik {
   kod: string;
 }
 
-/** İlk açılış: karşılama → kimlik → davet kodu → "Katıl". */
+/** İlk açılış: karşılama → kimlik → yol ("Davet kodum var") → davet kodu → "Katıl". */
 async function kimlikGir(p: Pick<Program, 'ana'>, k: Kimlik) {
   const s = p.ana;
   await s.getByRole('button', { name: 'Başlayalım' }).click();
@@ -158,6 +158,7 @@ async function kimlikGir(p: Pick<Program, 'ana'>, k: Kimlik) {
   await s.getByLabel('Soyad', { exact: true }).fill(k.soyad);
   await s.locator('form select').selectOption('Büro Görevlisi');
   await s.getByRole('button', { name: 'Devam' }).click();
+  await s.getByRole('button', { name: 'Davet kodum var' }).click();
   await s.getByLabel('Davet kodu').fill(k.kod);
   await s.getByRole('checkbox').check();
   await s.getByRole('button', { name: 'Katıl' }).click();

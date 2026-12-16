@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { kodGoster, kodNormal, KOD_UZUNLUGU, MUDUR_UNVANI, UNVANLAR, type Basvurum, type Unvan, type VakifSecenegi } from '@sydv/shared';
+import { Fragment, useEffect, useState, type FormEvent } from 'react';
+import { kodNormal, KOD_UZUNLUGU, MUDUR_UNVANI, UNVANLAR, type Basvurum, type Unvan, type VakifSecenegi } from '@sydv/shared';
 import type { Ben } from '../../ortak';
 import { api, hataMetni } from './api';
 import { Ikon } from './Ikon';
@@ -7,20 +7,38 @@ import { HataKutusu, Pencerecik, sydv, useGonderim } from './ortak';
 
 /* Üyelikle ilgili ortak parçalar: giriş ekranı, ayarlar ve vakıf yönetimi bunları kullanır. */
 
-/** Yazılırken XXXX-XXXX biçimine getirilen davet kodu alanı; `deger` tiresiz, büyük harfli koddur. */
+/**
+ * Davet kodu alanı: kod 4-4 bölünmüş sekiz kutuda görünür, kaç karakter kaldığı bir bakışta anlaşılır. Yazılan yer
+ * kutuların üstünde duran tek bir girdidir (yazısı görünmez): yapıştırma, silme ve ekran okuyucu tek alan gibi
+ * çalışır. `deger` tiresiz, büyük harfli koddur.
+ */
 export function KodAlani({ deger, setDeger, autoFocus = false }: { deger: string; setDeger: (k: string) => void; autoFocus?: boolean }) {
   return (
-    <input
-      className="girdi kod-girdi"
-      value={deger.length > 4 ? kodGoster(deger) : deger}
-      onChange={(e) => setDeger(kodNormal(e.target.value).slice(0, KOD_UZUNLUGU))}
-      placeholder="XXXX-XXXX"
-      autoCapitalize="characters"
-      autoComplete="off"
-      spellCheck={false}
-      autoFocus={autoFocus}
-      aria-label="Davet kodu"
-    />
+    <div className="kod-alani">
+      <input
+        className="kod-girdi"
+        value={deger}
+        onChange={(e) => setDeger(kodNormal(e.target.value).slice(0, KOD_UZUNLUGU))}
+        // Yazı görünmediği için imleç hep sonda durur; tümünü seçmek (Ctrl+A) serbesttir.
+        onSelect={(e) => {
+          const g = e.currentTarget;
+          if (g.selectionStart === g.selectionEnd && g.selectionStart !== g.value.length) g.setSelectionRange(g.value.length, g.value.length);
+        }}
+        autoCapitalize="characters"
+        autoComplete="off"
+        spellCheck={false}
+        autoFocus={autoFocus}
+        aria-label="Davet kodu"
+      />
+      <div className="kod-kutular" aria-hidden="true">
+        {Array.from({ length: KOD_UZUNLUGU }, (_, i) => (
+          <Fragment key={i}>
+            {i === KOD_UZUNLUGU / 2 && <span className="kod-tire" />}
+            <span className={i === Math.min(deger.length, KOD_UZUNLUGU - 1) ? 'kod-kutu sirada' : 'kod-kutu'}>{deger[i]}</span>
+          </Fragment>
+        ))}
+      </div>
+    </div>
   );
 }
 

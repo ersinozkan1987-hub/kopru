@@ -162,6 +162,39 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .neden-baglanti { align-self: flex-start; background: none; border: 0; padding: 4px 0 0; color: var(--vurgu); font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .neden-baglanti:hover { color: var(--vurgu-koyu); text-decoration: underline; }
 .giris-alt-bolum { margin-top: auto; display: flex; flex-direction: column; gap: 12px; }
+.not.ortada { text-align: center; }
+/* Yol seçimi: iki büyük kart; karta tıklamak ilerletir. */
+.yollar { display: flex; flex-direction: column; gap: 12px; }
+.yol {
+  display: flex; align-items: flex-start; gap: 14px; padding: 16px; border-radius: 18px; text-align: left; cursor: pointer;
+  background: var(--kart); border: 1.5px solid var(--cizgi-koyu); box-shadow: var(--golge-1); color: var(--yazi);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.yol:hover, .yol:focus-visible { border-color: var(--vurgu); box-shadow: 0 0 0 4px var(--vurgu-golge); outline: none; }
+.yol > .ikon { margin-top: 13px; color: var(--soluk); }
+.yol-ikon { width: 44px; height: 44px; border-radius: 14px; flex: none; display: flex; align-items: center; justify-content: center; }
+.yol-metin { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.yol-metin b { font-size: 16px; font-weight: 700; }
+.yol-metin > span { font-size: 13.5px; line-height: 1.5; color: var(--soluk); }
+.yol-metin > .yol-rozet { align-self: flex-start; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 1.5; }
+.yol-rozet.hemen { background: #dcfce7; color: #166534; }
+.yol-rozet.bekler { background: #fff7e6; color: #8a4b00; }
+.guven-kart.yan { flex-direction: row; gap: 12px; align-items: flex-start; }
+.guven-kart.yan > .ikon { color: var(--vurgu); margin-top: 1px; }
+.guven-kart.yan > div { display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.5; color: var(--yazi-2); }
+.guven-kart.yan b, .kart-baslik { font-size: 13.5px; color: var(--yazi); }
+/* Numaralı adımlar (başvurunca ne olur) ve başvurunun aşamaları (bekleme ekranı). */
+.sira { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.sira li { display: flex; gap: 12px; align-items: flex-start; }
+.sira li > div { display: flex; flex-direction: column; gap: 2px; padding-top: 2px; font-size: 12.5px; line-height: 1.5; color: var(--soluk); }
+.sira li b { font-size: 13.5px; color: var(--yazi); }
+.sira-no { width: 24px; height: 24px; border-radius: 50%; flex: none; display: flex; align-items: center; justify-content: center; background: var(--vurgu-acik); color: var(--vurgu-koyu); font-size: 12.5px; font-weight: 700; }
+.asamalar { list-style: none; margin: 0; align-self: stretch; gap: 12px; text-align: left; }
+.asamalar li { display: flex; align-items: center; gap: 12px; font-size: 13.5px; color: var(--soluk); }
+.asamalar li.bitti { color: var(--yazi-2); }
+.asamalar li.simdi { color: var(--yazi); font-weight: 600; }
+.asama-isaret { width: 22px; height: 22px; border-radius: 50%; flex: none; border: 2px solid var(--pasif); background: var(--kart); }
+.simdi .asama-isaret { border: 6px solid var(--vurgu); }
 .kabul { display: flex; gap: 10px; align-items: flex-start; font-size: 12.5px; line-height: 1.5; color: var(--yazi-2); cursor: pointer; }
 .kabul input { width: 17px; height: 17px; margin: 1px 0 0; flex: none; accent-color: var(--vurgu); cursor: pointer; }
 .metin-baglanti { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--vurgu); cursor: pointer; }
@@ -630,9 +663,18 @@ button.ifade-kisi:hover { background: var(--zemin); }
 select.girdi { appearance: none; padding-right: 36px; cursor: pointer; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%235b6475' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 12px center; }
 select.girdi:invalid { color: var(--pasif); }
 .iki-alan { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.kod-girdi { text-align: center; font-size: 22px; font-weight: 700; letter-spacing: 0.14em; font-family: ui-monospace, Consolas, monospace; text-transform: uppercase; }
-.kod-girdi::placeholder { color: var(--pasif); font-weight: 500; }
-.giris-alanlar .kod-girdi { height: 58px; }
+/* Davet kodu: sekiz kutu yalnızca gösterir; yazılan, üstlerinde duran görünmez tek girdidir (bkz. KodAlani). */
+.kod-alani { position: relative; }
+.kod-girdi { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; padding: 0; background: transparent; color: transparent; caret-color: transparent; outline: none; cursor: text; }
+.kod-girdi::selection { background: transparent; }
+.kod-kutular { display: flex; align-items: center; justify-content: center; gap: 6px; pointer-events: none; }
+.kod-kutu {
+  flex: 0 1 34px; min-width: 0; height: 46px; border-radius: 10px; border: 1.5px solid var(--cizgi-koyu); background: var(--kart);
+  display: flex; align-items: center; justify-content: center; font: 700 20px ui-monospace, Consolas, monospace; color: var(--yazi);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.kod-tire { flex: none; width: 10px; height: 2px; border-radius: 2px; background: var(--pasif); }
+.kod-girdi:focus + .kod-kutular .sirada { border-color: var(--vurgu); box-shadow: 0 0 0 4px var(--vurgu-golge); }
 .vakif-secici { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .arama-alani.cerceveli { border: 1.5px solid var(--cizgi-koyu); background: var(--kart); }
 .vakif-liste { display: flex; flex-direction: column; gap: 2px; max-height: 190px; overflow-y: auto; background: var(--kart); border-radius: 14px; padding: 4px; box-shadow: var(--golge-1); }

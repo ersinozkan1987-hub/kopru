@@ -60,11 +60,28 @@ export const gorunmezleriAt = (s: string) => s.replace(/[\p{Cc}\p{Cf}\u2028\u202
 export const cihazAdiTemizle = (s: string) => [...s.replace(/[^\p{L}\p{N}._-]/gu, '')].slice(0, 40).join('') || 'Bilgisayar';
 
 const adSema = z.string().max(400).transform(gorunmezleriAt).pipe(z.string().trim().min(1).max(100));
+
+/**
+ * Kişi adının saklanan biçimi. Kişi nasıl yazarsa yazsın adın her sözcüğü büyük harfle başlar, soyadın tamamı büyük
+ * harftir: "rabia ZEYNEP" + "özkan" → "Rabia Zeynep" + "ÖZKAN". Aradaki fazla boşluk tek boşluğa iner. Ad sunucuya
+ * girerken biçimlenir; ekranlar ve bildirimler saklananı olduğu gibi gösterir.
+ *
+ * Türkçe i ve ı elle çevrilir (i → İ, I → ı): bu işlevler saklı adları da yeniden yazar (sunucudaki göç), sonuç
+ * çalıştığı ortamın dil verisine bağlı kalmamalı.
+ */
+const tekBosluk = (s: string) => s.trim().replace(/\s+/g, ' ');
+const trKucuk = (s: string) => s.replace(/I/g, 'ı').replace(/İ/g, 'i').toLowerCase();
+const trBuyuk = (s: string) => s.replace(/i/g, 'İ').replace(/ı/g, 'I').toUpperCase();
+export const adBicim = (s: string) => trKucuk(tekBosluk(s)).replace(/(^|[\s.-])\p{L}/gu, trBuyuk);
+export const soyadBicim = (s: string) => trBuyuk(tekBosluk(s));
+const kisiAdSema = adSema.transform(adBicim);
+const soyadSema = adSema.transform(soyadBicim);
+
 /** Müdürün onaylarken ya da sonradan düzeltebildiği bilgiler. */
-export const KisiBilgiSema = z.object({ ad: adSema, soyad: adSema, unvan: z.enum(UYE_UNVANLARI) });
+export const KisiBilgiSema = z.object({ ad: kisiAdSema, soyad: soyadSema, unvan: z.enum(UYE_UNVANLARI) });
 export type KisiBilgi = z.infer<typeof KisiBilgiSema>;
 /** Başvuru onayındaki bilgi: müdürlük başvurusunu yalnızca Köprü yöneticisi müdür ünvanıyla onaylar. */
-export const BasvuruBilgiSema = z.object({ ad: adSema, soyad: adSema, unvan: z.enum(UNVANLAR) });
+export const BasvuruBilgiSema = z.object({ ad: kisiAdSema, soyad: soyadSema, unvan: z.enum(UNVANLAR) });
 export type BasvuruBilgi = z.infer<typeof BasvuruBilgiSema>;
 
 /** Yönetici: üyeyi müdür yapar ya da müdürlüğünü alır (alırken yeni ünvanı verilir). */
@@ -115,8 +132,8 @@ export const AYDINLATMA_ADRESI = 'https://mesaj.ersinozkan.com/yardim/aydinlatma
 export const KatilIstekSema = z
   .object({
     tc: z.string().refine(tcGecerli, 'Geçersiz TC kimlik numarası'),
-    ad: adSema,
-    soyad: adSema,
+    ad: kisiAdSema,
+    soyad: soyadSema,
     unvan: z.enum(UNVANLAR),
     kod: KodSema.optional(),
     vakif_id: z.number().int().positive().optional(),

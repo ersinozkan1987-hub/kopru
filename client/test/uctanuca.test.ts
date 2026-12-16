@@ -211,7 +211,7 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     await a.c.mesaj.mesajGonder(bId, 'selam');
     const gelen = await b.olay('mesaj', (o) => o.kayit.metin === 'selam');
     expect(gelen).toMatchObject({ kisi_id: aId, kayit: { yon: 'gelen' } });
-    expect(b.bildirimler).toContain('Ayşe Deneme');
+    expect(b.bildirimler).toContain('Ayşe DENEME');
     expect(b.c.kisiListesi()).toMatchObject({ sohbetler: [aId], okunmamis: { [aId]: 1 } });
     const id = gelen.kayit.mesaj_id;
     await a.olay('mesaj_durum', (o) => o.mesaj_id === id && o.durum === 'teslim');
@@ -226,10 +226,10 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     const [d] = await b.c.sunucu.duyurular();
     expect(d).toMatchObject({ metin: 'Yarın toplantı', okundu: false });
     expect(yeni).toEqual({ t: 'duyuru', okunmamis: d!.id });
-    expect(b.bildirimler).toContain('Duyuru: Ayşe Deneme');
+    expect(b.bildirimler).toContain('Duyuru: Ayşe DENEME');
     // Yazanın kendi duyurusu okunmuş sayılır: programına yalın olay gider, bildirim çıkmaz.
     expect(await a.olay('duyuru')).toEqual({ t: 'duyuru' });
-    expect(a.bildirimler).not.toContain('Duyuru: Ayşe Deneme');
+    expect(a.bildirimler).not.toContain('Duyuru: Ayşe DENEME');
     await b.c.sunucu.duyuruOkundu();
     expect(await b.olay('duyuru', (o) => !!o.okunan)).toEqual({ t: 'duyuru', okunan: [d!.id] });
     await a.c.sunucu.duyuruSil(d!.id);
@@ -594,7 +594,7 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     expect(b.c.kisiListesi().sessiz).toEqual([]);
     await a.c.mesaj.mesajGonder(bId, 'sesli');
     await b.olay('mesaj', (o) => o.kayit.metin === 'sesli');
-    await bekle(() => b.bildirimler.includes('Ayşe Deneme'), 'bildirim');
+    await bekle(() => b.bildirimler.includes('Ayşe DENEME'), 'bildirim');
   });
 
   it('birikmiş zarflar tek partide işlenir: sıra korunur, hepsi tek mesajla onaylanır, sohbet başına tek bildirim çıkar', async () => {
@@ -619,7 +619,7 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     expect(onaylar.filter((o) => o.some((id) => zarflar.includes(id)))).toEqual([expect.arrayContaining(zarflar)]);
     await bekle(async () => !(await zarfBekliyor(zarflar[0]!)), 'sunucu zarfları sildi');
     expect(b6.olaylar.flatMap((o) => (o.t === 'mesaj' && o.kayit.metin?.startsWith('birikmiş') ? [o.kayit.metin] : []))).toEqual(metinler);
-    expect(b6.bildirimler.filter((x) => x === 'Ayşe Deneme')).toHaveLength(1);
+    expect(b6.bildirimler.filter((x) => x === 'Ayşe DENEME')).toHaveLength(1);
     expect(b6.bildirimMetinleri).toContain(`${N} yeni mesaj — birikmiş ${N - 1}`);
     expect(b6.c.kisiListesi().okunmamis[aId]).toBeGreaterThanOrEqual(N);
     await hazir(b6);
@@ -684,7 +684,7 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     const gelen = await b8.olay('mesaj', (o) => o.kayit.metin === 'kilitliyken gizli');
     await a.olay('mesaj_durum', (o) => o.kisi_id === bId && o.mesaj_id === gelen.kayit.mesaj_id && o.durum === 'teslim');
     await bekle(() => b8.bildirimMetinleri.includes('Yeni mesaj'), 'kilitliyken bildirim');
-    expect(b8.bildirimler).toContain('Ayşe Deneme');
+    expect(b8.bildirimler).toContain('Ayşe DENEME');
     expect(b8.bildirimMetinleri.join('|')).not.toContain('gizli');
     expect(b8.c.asama).toBe('kilitli');
     // PIN girilince mesaj geçmişte durur; okunmamıştır.
@@ -722,8 +722,16 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
 
   it('hesap varken yeni giriş yapılamaz: kilitliyken gelen giriş isteği kimliği değiştirmez, kilidi açmaz, sunucuya gitmez', async () => {
     const aId = a.c.ben!.id;
-    const kimlik = () => (b.c as unknown as { kimlik: unknown }).kimlik;
-    const [onceki, signal] = [kimlik(), await readFile(join(b.dizin, 'signal.bin'))];
+    const kimlik = () => (b.c as unknown as { kimlik: { yerel_anahtar: string } }).kimlik;
+    // Diskteki şifreleme kimliği. Dosyanın baytları karşılaştırılmaz: kilitliyken de gelen mesajlar ve teslim bilgileri
+    // oturum durumunu yazmayı sürdürür, dosya iki okuma arasında haklı olarak değişebilir.
+    const { SignalDepo } = await import('../src/main/signal');
+    const signalKimligi = async () => {
+      const depo = await SignalDepo.ac(join(b.dizin, 'signal.bin'), kimlik().yerel_anahtar);
+      const { kimlik: anahtar, kayit_no } = (depo as unknown as { d: { kimlik: string; kayit_no: number } }).d;
+      return { anahtar, kayit_no };
+    };
+    const [onceki, signal] = [kimlik(), await signalKimligi()];
     const yabanci = { tc: tc(77), ad: 'Yabancı', soyad: 'Deneme', unvan: 'Büro Görevlisi' as const, vakif_id: vakifId };
     const girisIstekleri = () => istekler.filter((i) => i.url.endsWith('/api/katil')).length;
     const istekSayisi = girisIstekleri();
@@ -731,8 +739,9 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     await expect(b.c.katil(yabanci)).rejects.toThrow('zaten bir hesap var');
     expect(b.c.asama).toBe('kilitli');
     expect(kimlik()).toBe(onceki);
-    // Şifreleme durumu da yerinde: eski sürümde yeni giriş bu dosyanın üzerine yazıyordu.
-    expect(await readFile(join(b.dizin, 'signal.bin'))).toEqual(signal);
+    // Şifreleme kimliği de yerinde: eski sürümde yeni giriş bu dosyanın üzerine yazıyordu (başka bir anahtarla
+    // yazılmış dosya burada açılamaz, test düşer).
+    expect(await signalKimligi()).toEqual(signal);
     expect(girisIstekleri()).toBe(istekSayisi);
     expect(await b.c.pinGir(PIN)).toEqual({ ok: true });
     // Kilit açıkken de olmaz: önce hesap bu bilgisayardan kaldırılır.

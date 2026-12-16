@@ -4,7 +4,7 @@ import type { Bekleme } from '../../ortak';
 import { api } from './api';
 import { Ikon, Logo, type IkonAdi } from './Ikon';
 import { HataKutusu, MetinBaglantisi } from './ortak';
-import { KodAlani, kodTam, MudursuzUyarisi, UnvanSecimi, VakifSecici } from './Uyelik';
+import { KodAlani, kodTam, UnvanSecimi, VakifSecici } from './Uyelik';
 
 interface Kimlik {
   tc: string;
@@ -13,23 +13,28 @@ interface Kimlik {
   unvan: Unvan | '';
 }
 
+type Adim = 1 | 2 | 3 | 4;
+
 /**
- * İlk açılış: karşılama (amaç, güven) → kimlik (T.C., ad, soyad, ünvan) → vakıf (davet kodu ya da başvuru).
- * Her adım kaydırmadan pencereye sığar.
+ * İlk açılış: karşılama (amaç, güven) → kimlik (T.C., ad, soyad, ünvan) → yol (davet kodum var / yok) → vakıf
+ * (davet kodu ya da başvuru). Her adımda tek karar vardır ve her adım kaydırmadan pencereye sığar.
  */
 export function Giris() {
-  const [adim, setAdim] = useState<1 | 2 | 3>(1);
+  const [adim, setAdim] = useState<Adim>(1);
   const [kimlik, setKimlik] = useState<Kimlik>({ tc: '', ad: '', soyad: '', unvan: '' });
+  const [kodlu, setKodlu] = useState(true);
 
   if (adim === 1) return <Karsilama devam={() => setAdim(2)} />;
   if (adim === 2) return <KimlikAdimi kimlik={kimlik} setKimlik={setKimlik} geri={() => setAdim(1)} devam={() => setAdim(3)} />;
-  return <VakifAdimi kimlik={kimlik as Kimlik & { unvan: Unvan }} geri={() => setAdim(2)} />;
+  const kisi = kimlik as Kimlik & { unvan: Unvan };
+  if (adim === 3) return <YolAdimi mudur={kisi.unvan === MUDUR_UNVANI} geri={() => setAdim(2)} sec={(k) => (setKodlu(k), setAdim(4))} />;
+  return <VakifAdimi kimlik={kisi} kodlu={kodlu} setKodlu={setKodlu} geri={() => setAdim(3)} />;
 }
 
-function Adimlar({ hangisi }: { hangisi: 1 | 2 | 3 }) {
+function Adimlar({ hangisi }: { hangisi: Adim }) {
   return (
-    <div className="adimlar" aria-label={`Adım ${hangisi} / 3`}>
-      {[1, 2, 3].map((n) => (
+    <div className="adimlar" aria-label={`Adım ${hangisi} / 4`}>
+      {[1, 2, 3, 4].map((n) => (
         <span key={n} className={hangisi === n ? 'aktif' : ''} />
       ))}
     </div>
@@ -110,7 +115,7 @@ function GuvenMaddesi({ children }: { children: ReactNode }) {
   );
 }
 
-function AdimUstu({ hangisi, geri }: { hangisi: 2 | 3; geri: () => void }) {
+function AdimUstu({ hangisi, geri }: { hangisi: 2 | 3 | 4; geri: () => void }) {
   return (
     <div className="giris-ust">
       <button type="button" className="ikon-dugme beyaz" aria-label="Geri" onClick={geri}>
@@ -194,13 +199,108 @@ function KimlikAdimi({ kimlik, setKimlik, geri, devam }: { kimlik: Kimlik; setKi
   );
 }
 
-/** Davet kodu olan hemen katılır; olmayan vakfını seçip başvurur ve müdür onayını bekler. */
-function VakifAdimi({ kimlik, geri }: { kimlik: Kimlik & { unvan: Unvan }; geri: () => void }) {
+/**
+ * Kişi yolunu seçer: davet kodu olan hemen katılır, olmayan vakfına başvurup onay bekler. Her kart sonucunu da
+ * söyler; karta tıklamak ilerletir.
+ */
+function YolAdimi({ mudur, geri, sec }: { mudur: boolean; geri: () => void; sec: (kodlu: boolean) => void }) {
+  return (
+    <div className="giris-adim">
+      <AdimUstu hangisi={3} geri={geri} />
+      <div>
+        <h1 className="giris-baslik">Davet kodunuz var mı?</h1>
+        <p className="giris-alt">Köprü’ye yalnızca vakıf personeli katılır. Size uyan yolu seçin.</p>
+      </div>
+
+      <div className="yollar">
+        <button type="button" className="yol" onClick={() => sec(true)} autoFocus>
+          <span className="yol-ikon renk-vurgu">
+            <Ikon ad="anahtar" boyut={22} />
+          </span>
+          <span className="yol-metin">
+            <b>Davet kodum var</b>
+            <span>{mudur ? 'Köprü yöneticisinin verdiği 8 haneli kodu yazarsınız.' : 'Müdürünüzün verdiği 8 haneli kodu yazarsınız.'}</span>
+            <span className="yol-rozet hemen">Hemen başlarsınız</span>
+          </span>
+          <Ikon ad="sag" />
+        </button>
+        <button type="button" className="yol" onClick={() => sec(false)}>
+          <span className="yol-ikon renk-gri">
+            <Ikon ad="bina" boyut={22} />
+          </span>
+          <span className="yol-metin">
+            <b>Davet kodum yok</b>
+            <span>
+              {mudur ? 'Müdürü olduğunuz vakfı seçip başvurursunuz; Köprü yönetimi onaylar.' : 'Vakfınızı seçip başvurursunuz; müdürünüz onaylar.'}
+            </span>
+            <span className="yol-rozet bekler">{mudur ? 'Köprü yönetiminin onayı beklenir' : 'Müdür onayı beklenir'}</span>
+          </span>
+          <Ikon ad="sag" />
+        </button>
+      </div>
+
+      <div className="guven-kart yan">
+        <Ikon ad="bilgi" />
+        <div>
+          <b>Kodu kim verir?</b>
+          <span>
+            {mudur ? 'Müdür kaydının kodunu Köprü yöneticisi verir.' : 'Vakıf müdürünüz Köprü’den üretir.'} Kod tek kullanımlıktır, 7 gün geçerlidir.
+          </span>
+        </div>
+      </div>
+
+      <div className="giris-alt-bolum">
+        <p className="dipnot">Daha önce Köprü kullandıysanız aynı T.C. numarasıyla hesabınıza dönersiniz.</p>
+      </div>
+    </div>
+  );
+}
+
+/** Başvurmadan önce: başvuru kime gider, ne kadar bekler, sonunda ne olur. */
+function BasvuruAdimlari({ mudur, yonetim }: { mudur: boolean; yonetim: boolean }) {
+  const adimlar = [
+    yonetim
+      ? { baslik: 'Başvurunuz Köprü yönetimine gider', metin: mudur ? 'Müdürlük başvurularını Köprü yönetimi onaylar.' : 'Vakfınızın müdürü henüz Köprü’de değil; onay gecikebilir.' }
+      : { baslik: 'Başvurunuz müdürünüze gider', metin: 'Köprü’de Vakıf yönetimi bölümünde görür.' },
+    { baslik: `${yonetim ? 'Köprü yönetimi' : 'Müdürünüz'} bilgilerinizi onaylar`, metin: 'Başvurunuz 14 gün bekler.' },
+    { baslik: 'PIN belirler, kullanmaya başlarsınız', metin: 'Bu pencere kendiliğinden devam eder.' },
+  ];
+  return (
+    <div className="guven-kart">
+      <b className="kart-baslik">Başvurunca ne olur?</b>
+      <ol className="sira">
+        {adimlar.map((a, i) => (
+          <li key={a.baslik}>
+            <span className="sira-no">{i + 1}</span>
+            <div>
+              <b>{a.baslik}</b>
+              <span>{a.metin}</span>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+/** Seçilen yolun tek işi: davet kodu olan kodu yazıp hemen katılır; olmayan vakfını seçip başvurur ve onayı bekler. */
+function VakifAdimi({
+  kimlik,
+  kodlu,
+  setKodlu,
+  geri,
+}: {
+  kimlik: Kimlik & { unvan: Unvan };
+  kodlu: boolean;
+  setKodlu: (k: boolean) => void;
+  geri: () => void;
+}) {
   // Müdür kaydı: yöneticinin verdiği müdür davetiyle hemen, kodsuz başvuruyla Köprü yönetiminin onayıyla.
   const mudur = kimlik.unvan === MUDUR_UNVANI;
-  const [kodlu, setKodlu] = useState(true);
   const [kod, setKod] = useState('');
   const [vakif, setVakif] = useState<VakifSecenegi | null>(null);
+  // Müdürlük başvurusunu ve müdürü henüz Köprü'de olmayan vakfın başvurusunu Köprü yönetimi onaylar.
+  const yonetim = mudur || (vakif !== null && !vakif.mudur_var);
   const [kabul, setKabul] = useState(false);
   const [bekle, setBekle] = useState(false);
   const [hata, setHata] = useState('');
@@ -216,7 +316,7 @@ function VakifAdimi({ kimlik, geri }: { kimlik: Kimlik & { unvan: Unvan }; geri:
 
   return (
     <form className="giris-adim" onSubmit={gonder}>
-      <AdimUstu hangisi={3} geri={geri} />
+      <AdimUstu hangisi={4} geri={geri} />
       <div>
         <h1 className="giris-baslik">{kodlu ? 'Davet kodunuzu girin' : 'Vakfınıza başvurun'}</h1>
         <p className="giris-alt">
@@ -230,13 +330,10 @@ function VakifAdimi({ kimlik, geri }: { kimlik: Kimlik & { unvan: Unvan }; geri:
                 Kodu <b>vakıf müdürünüzden</b> alın; girince hemen kullanmaya başlarsınız.
               </>
             )
-          ) : mudur ? (
-            <>
-              Müdürü olduğunuz vakfı seçin. <b>Köprü yönetimi onaylayınca</b> giriş kendiliğinden tamamlanır.
-            </>
           ) : (
             <>
-              Vakfınızı seçin. <b>Müdürünüz onaylayınca</b> giriş kendiliğinden tamamlanır.
+              {mudur ? 'Müdürü olduğunuz vakfı seçin.' : 'Vakfınızı seçin.'} <b>{yonetim ? 'Köprü yönetimi' : 'Müdürünüz'} onaylayınca</b> giriş
+              kendiliğinden tamamlanır.
             </>
           )}
         </p>
@@ -244,7 +341,10 @@ function VakifAdimi({ kimlik, geri }: { kimlik: Kimlik & { unvan: Unvan }; geri:
 
       <div className="giris-alanlar">
         {kodlu ? (
-          <KodAlani deger={kod} setDeger={(k) => (setHata(''), setKod(k))} autoFocus />
+          <>
+            <KodAlani deger={kod} setDeger={(k) => (setHata(''), setKod(k))} autoFocus />
+            <p className="not ortada">Harf büyüklüğü fark etmez. Kodu kopyalayıp yapıştırabilirsiniz.</p>
+          </>
         ) : (
           <VakifSecici secili={vakif} setSecili={(v) => (setHata(''), setVakif(v))} />
         )}
@@ -256,19 +356,15 @@ function VakifAdimi({ kimlik, geri }: { kimlik: Kimlik & { unvan: Unvan }; geri:
         <div className="guven-kart">
           <GuvenMaddesi>Kod tek kullanımlıktır ve 7 gün geçerlidir</GuvenMaddesi>
           <GuvenMaddesi>Bu bilgisayarda yalnızca bir kez istenir</GuvenMaddesi>
-          <button type="button" className="neden-baglanti" onClick={() => setKodlu(false)}>
-            Davet kodum yok, vakfıma başvurmak istiyorum
-            <Ikon ad="sag" boyut={14} />
-          </button>
         </div>
       ) : (
-        <>
-          {!mudur && <MudursuzUyarisi vakif={vakif} />}
-          <button type="button" className="neden-baglanti" onClick={() => setKodlu(true)}>
-            Davet kodum var
-            <Ikon ad="sag" boyut={14} />
-          </button>
-        </>
+        vakif && <BasvuruAdimlari mudur={mudur} yonetim={yonetim} />
+      )}
+      {kodlu && (
+        <button type="button" className="neden-baglanti" onClick={() => (setHata(''), setKodlu(false))}>
+          Kodum yok, vakfıma başvuracağım
+          <Ikon ad="sag" boyut={14} />
+        </button>
       )}
 
       <div className="giris-alt-bolum">
@@ -289,7 +385,6 @@ function VakifAdimi({ kimlik, geri }: { kimlik: Kimlik & { unvan: Unvan }; geri:
             </>
           )}
         </button>
-        <p className="dipnot">Daha önce Köprü kullandıysanız aynı T.C. numarasıyla hesabınıza dönersiniz.</p>
       </div>
     </form>
   );
@@ -328,6 +423,24 @@ export function OnayBekleniyor() {
           <span>{bekleme.kod.slice(3)}</span>
         </div>
       )}
+      {!cihaz && (
+        <ol className="guven-kart asamalar" aria-label="Başvurunun aşamaları">
+          <li className="bitti">
+            <span className="tik">
+              <Ikon ad="onay" boyut={13} />
+            </span>
+            Başvuru gönderildi
+          </li>
+          <li className="simdi" aria-current="step">
+            <span className="asama-isaret" />
+            {yonetici ? 'Köprü yönetiminin onayı bekleniyor' : 'Müdür onayı bekleniyor'}
+          </li>
+          <li>
+            <span className="asama-isaret" />
+            PIN belirleme
+          </li>
+        </ol>
+      )}
       <div className="kutu uyari" style={{ alignItems: 'flex-start', lineHeight: 1.5 }}>
         <Ikon ad="bilgi" boyut={16} />
         {cihaz ? (
@@ -346,7 +459,7 @@ export function OnayBekleniyor() {
           </span>
         )}
       </div>
-      <p className="not">Onay bekleniyor…</p>
+      {cihaz && <p className="not">Onay bekleniyor…</p>}
       <button
         className="baglanti-dugme alt-bosluk"
         disabled={vazgeciliyor}

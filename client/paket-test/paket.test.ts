@@ -362,7 +362,7 @@ describe('yayınlanacak paket', () => {
     await expect.poll(() => ana.url(), { timeout: 15_000 }).toMatch(/^file:.*app\.asar\/out\/renderer\/index\.html/);
 
     await kayitOl({ ana }, { tc: tc(1), ad: 'Paket', soyad: 'Deneme', kod: await sunucu.davet() });
-    await ana.locator('.profil-ad', { hasText: 'Paket Deneme' }).waitFor();
+    await ana.locator('.profil-ad', { hasText: 'Paket DENEME' }).waitFor();
 
     expect(p.yazdiklari()).not.toContain('Debugger listening');
     // Program verilen veri klasörünü kullandı (gerçek profili değil): günlüğü oradadır.

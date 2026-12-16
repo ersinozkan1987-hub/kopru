@@ -103,18 +103,18 @@ describe('lisans bildirimi', () => {
 
 describe('mesajlaşma', () => {
   it('kayıt olan kullanıcı ana ekranda kendi adını ve Çevrimiçi durumunu görür', async () => {
-    await ayse.ana.locator('.profil-ad', { hasText: 'Ayşe Deneme' }).waitFor();
+    await ayse.ana.locator('.profil-ad', { hasText: 'Ayşe DENEME' }).waitFor();
     await kendiDurumu(ayse, 'cevrimici');
   });
 
   it('yazılan mesaj karşı programa ulaşır, bildirimi çıkar, yanıtı geri gelir', async () => {
-    ayseninSohbeti = await sohbetAc(ayse, 'Burak Deneme');
+    ayseninSohbeti = await sohbetAc(ayse, 'Burak DENEME');
     await mesajYaz(ayseninSohbeti, 'Dosya hazır mı?');
 
-    await kisiSatiri(burak, 'Ayşe Deneme').locator('.alt-yazi', { hasText: 'Dosya hazır mı?' }).waitFor();
-    expect(await burak.bildirimler()).toEqual([{ baslik: expect.stringContaining('Ayşe Deneme'), metin: 'Dosya hazır mı?' }]);
+    await kisiSatiri(burak, 'Ayşe DENEME').locator('.alt-yazi', { hasText: 'Dosya hazır mı?' }).waitFor();
+    expect(await burak.bildirimler()).toEqual([{ baslik: expect.stringContaining('Ayşe DENEME'), metin: 'Dosya hazır mı?' }]);
 
-    burakinSohbeti = await sohbetAc(burak, 'Ayşe Deneme');
+    burakinSohbeti = await sohbetAc(burak, 'Ayşe DENEME');
     await burakinSohbeti.locator('.balon.gelen', { hasText: 'Dosya hazır mı?' }).waitFor();
     await mesajYaz(burakinSohbeti, 'Hazır, gönderiyorum');
     await ayseninSohbeti.locator('.balon.gelen', { hasText: 'Hazır, gönderiyorum' }).waitFor();
@@ -123,29 +123,29 @@ describe('mesajlaşma', () => {
 
 describe('durum ve kilit', () => {
   it('elle seçilen durum karşı tarafın listesinde görünür', async () => {
-    await kisiDurumu(burak, 'Ayşe Deneme', 'cevrimici');
+    await kisiDurumu(burak, 'Ayşe DENEME', 'cevrimici');
     await durumSec(ayse, 'mesgul');
-    await kisiDurumu(burak, 'Ayşe Deneme', 'mesgul');
+    await kisiDurumu(burak, 'Ayşe DENEME', 'mesgul');
     await durumSec(ayse, 'cevrimici');
-    await kisiDurumu(burak, 'Ayşe Deneme', 'cevrimici');
+    await kisiDurumu(burak, 'Ayşe DENEME', 'cevrimici');
   });
 
   it('ekran kilitlenince Dışarıda olur ve Köprü kilitlenir; PIN girilince Çevrimiçi döner', async () => {
     await ayse.ekraniKilitle();
-    await kisiDurumu(burak, 'Ayşe Deneme', 'disarida');
+    await kisiDurumu(burak, 'Ayşe DENEME', 'disarida');
     await kilidiAc(ayse);
     await kendiDurumu(ayse, 'cevrimici');
-    await kisiDurumu(burak, 'Ayşe Deneme', 'cevrimici');
+    await kisiDurumu(burak, 'Ayşe DENEME', 'cevrimici');
   });
 
   it('elle seçilmiş Meşgul durumuna ekran kilidi dokunmaz', async () => {
     await durumSec(ayse, 'mesgul');
-    await kisiDurumu(burak, 'Ayşe Deneme', 'mesgul');
+    await kisiDurumu(burak, 'Ayşe DENEME', 'mesgul');
     await ayse.ekraniKilitle();
     await kilidiAc(ayse);
     await kendiDurumu(ayse, 'mesgul');
     await durumSec(ayse, 'cevrimici');
-    await kisiDurumu(burak, 'Ayşe Deneme', 'cevrimici');
+    await kisiDurumu(burak, 'Ayşe DENEME', 'cevrimici');
   });
 
   it('kilitliyken gelen mesajın bildirimi içeriği göstermez; PIN girilince mesaj okunur', async () => {
@@ -161,14 +161,14 @@ describe('durum ve kilit', () => {
 
   it('Köprü kilitlenince daha önce çıkmış mesaj bildirimleri kapatılır: mesajın metni bildirim alanında kalmaz', async () => {
     // Burak'ın bildirim alanında, kilit açıkken gelen ilk mesajın metni duruyor.
-    const ilk = { baslik: expect.stringContaining('Ayşe Deneme'), metin: 'Dosya hazır mı?' };
+    const ilk = { baslik: expect.stringContaining('Ayşe DENEME'), metin: 'Dosya hazır mı?' };
     expect(await burak.kapananBildirimler()).not.toContainEqual(ilk);
     await burak.ekraniKilitle();
     await burak.ana.getByRole('heading', { name: 'Tekrar hoş geldiniz' }).waitFor();
     expect(await burak.kapananBildirimler()).toContainEqual(ilk);
     await kilidiAc(burak);
     await kendiDurumu(burak, 'cevrimici');
-    await kisiDurumu(ayse, 'Burak Deneme', 'cevrimici');
+    await kisiDurumu(ayse, 'Burak DENEME', 'cevrimici');
   });
 
   it('kilitliyken sayfadan gelen giriş isteği geri çevrilir: kilit PIN girilmeden açılmaz, yazışma okunamaz', async () => {
@@ -305,7 +305,7 @@ describe('kişi ekleme', () => {
     const pencere = ayse.app.waitForEvent('window');
     await ayseninSohbeti.getByRole('button', { name: 'Kişi ekle', exact: true }).click();
     const ekle = ayseninSohbeti.getByRole('dialog', { name: 'Kişi ekle' });
-    await kisiSec(ekle, 'Cem Deneme');
+    await kisiSec(ekle, 'Cem DENEME');
     await ekle.getByRole('button', { name: 'Sohbeti aç' }).click();
     ayseninCoklusu = await pencere;
     await ayseninCoklusu.locator('.profil-ad', { hasText: COKLU }).waitFor();
@@ -331,15 +331,15 @@ describe('kişi ekleme', () => {
     await cikilanSatir(cem).waitFor();
     const okunan = await grupSohbetiAc(cem, COKLU, true);
     await okunan.locator('.profil-ad', { hasText: COKLU }).waitFor();
-    await okunan.locator('.balon.gelen', { hasText: 'Üçümüz bakalım' }).locator('.balon-gonderen', { hasText: 'Ayşe Deneme' }).waitFor();
+    await okunan.locator('.balon.gelen', { hasText: 'Üçümüz bakalım' }).locator('.balon-gonderen', { hasText: 'Ayşe DENEME' }).waitFor();
     expect(await okunan.getByPlaceholder('Mesaj yazın…').count()).toBe(0);
     await pencereyiKapat(cem, okunan);
 
     // Sohbeti açan Ayşe'ydi; kişiyi Burak ekler.
     const burakinCoklusu = await grupSohbetiAc(burak, COKLU);
     await burakinCoklusu.getByRole('button', { name: 'Kişi ekle', exact: true }).click();
-    await kisiSec(burakinCoklusu.getByRole('dialog', { name: 'Çoklu sohbet' }), 'Cem Deneme');
-    await ayseninCoklusu.locator('.cip.bilgi', { hasText: 'Cem Deneme sohbete eklendi' }).waitFor();
+    await kisiSec(burakinCoklusu.getByRole('dialog', { name: 'Çoklu sohbet' }), 'Cem DENEME');
+    await ayseninCoklusu.locator('.cip.bilgi', { hasText: 'Cem DENEME sohbete eklendi' }).waitFor();
     await uyeSayisi(ayseninCoklusu, 3);
 
     // Yeniden eklenen kişide aynı satır canlanır, sonraki mesajı alır.
@@ -408,7 +408,7 @@ describe('duyurular', () => {
       await serit(p).filter({ hasText: '1 yeni duyuru' }).waitFor();
       await zil(p).filter({ hasText: '1' }).waitFor();
     }
-    expect((await burak.bildirimler()).slice(once)).toEqual([{ baslik: 'Duyuru: Meral Müdür', metin: 'Yarın 10:00’da toplantı' }]);
+    expect((await burak.bildirimler()).slice(once)).toEqual([{ baslik: 'Duyuru: Meral MÜDÜR', metin: 'Yarın 10:00’da toplantı' }]);
     // İstek gidecek olsaydı şeritle aynı anda giderdi; yine de kısa bir süre beklenir.
     await new Promise((r) => setTimeout(r, 500));
     expect([await listeIstegi(ayse), await listeIstegi(burak)]).toEqual([0, 0]);
@@ -442,6 +442,52 @@ describe('duyurular', () => {
   afterAll(() => meral?.kapat());
 });
 
+describe('kodsuz başvuru', () => {
+  let deniz: Program;
+
+  // DENEME vakfının müdürü var: Meral, 'duyurular' bölümünde müdür davetiyle katıldı.
+  it('davet kodu olmayan kişi yolunu seçer, vakfına başvurur ve başvurusunun hangi aşamada olduğunu görür', async () => {
+    deniz = await programAc(sunucu);
+    const s = deniz.ana;
+    await s.getByRole('button', { name: 'Başlayalım' }).click();
+    await s.getByPlaceholder('11 haneli numaranız').fill(tc(5));
+    await s.getByLabel('Ad', { exact: true }).fill('deniz');
+    await s.getByLabel('Soyad', { exact: true }).fill('deneme');
+    await s.locator('form select').selectOption('Büro Görevlisi');
+    await s.getByRole('button', { name: 'Devam' }).click();
+
+    await s.getByRole('heading', { name: 'Davet kodunuz var mı?' }).waitFor();
+    await s.getByRole('button', { name: 'Davet kodum yok' }).click();
+    await s.getByRole('heading', { name: 'Vakfınıza başvurun' }).waitFor();
+    // Geri düğmesi yol seçimine döner; kodlu yolun ekranı da oradan açılır.
+    await s.getByRole('button', { name: 'Geri' }).click();
+    await s.getByRole('button', { name: 'Davet kodum var' }).click();
+    await s.getByRole('heading', { name: 'Davet kodunuzu girin' }).waitFor();
+    // Kod kutuları: tuş tuş yazılan küçük harf kutulara büyük harfle düşer, tire atılır; silme sondan siler.
+    const kutular = async () => (await s.locator('.kod-kutu').allTextContents()).join('');
+    await s.getByLabel('Davet kodu').pressSequentially('k7mp-4x');
+    expect(await kutular()).toBe('K7MP4X');
+    await s.getByLabel('Davet kodu').press('Backspace');
+    expect(await kutular()).toBe('K7MP4');
+    await s.getByRole('button', { name: 'Kodum yok, vakfıma başvuracağım' }).click();
+
+    await s.getByPlaceholder('Vakıf, ilçe ya da il yazın').fill('deneme');
+    await s.getByRole('option', { name: /DENEME SYDV/ }).click();
+    // Başvurmadan önce başvurunun kime gideceği yazar.
+    await s.getByText('Başvurunuz müdürünüze gider').waitFor();
+    await s.getByRole('checkbox').check();
+    await s.getByRole('button', { name: 'Başvur' }).click();
+
+    await s.getByRole('heading', { name: 'Başvurunuz müdür onayında' }).waitFor();
+    await s.getByRole('list', { name: 'Başvurunun aşamaları' }).locator('[aria-current="step"]', { hasText: 'Müdür onayı bekleniyor' }).waitFor();
+    // Vazgeçen kişi kayıt ekranının başına döner.
+    await s.getByRole('button', { name: 'Vazgeç' }).click();
+    await s.getByRole('button', { name: 'Başlayalım' }).waitFor();
+  });
+
+  afterAll(() => deniz?.kapat());
+});
+
 describe('ikinci bilgisayar', () => {
   let ayse2: Program;
 
@@ -455,7 +501,7 @@ describe('ikinci bilgisayar', () => {
     await durumSec(ayse, 'cevrimici');
     expect(kod.yenideki).toMatch(/^\d{6}$/);
     expect(kod.eskideki).toBe(kod.yenideki);
-    await ayse2.ana.locator('.profil-ad', { hasText: 'Ayşe Deneme' }).waitFor();
+    await ayse2.ana.locator('.profil-ad', { hasText: 'Ayşe DENEME' }).waitFor();
     await kendiDurumu(ayse, 'cevrimici');
     await kendiDurumu(ayse2, 'cevrimici');
   });
@@ -468,7 +514,7 @@ describe('ikinci bilgisayar', () => {
       await ikinciBilgisayariEkle(ayse3, ayse, { ...AYSE, kod: await sunucu.davet() });
       await serit(ayse2).waitFor();
       expect(await ayse2.bildirimler()).toContainEqual({ baslik: 'Yeni bilgisayar', metin: expect.stringContaining('oturumunu kapatın') });
-      await ayse3.ana.locator('.profil-ad', { hasText: 'Ayşe Deneme' }).waitFor();
+      await ayse3.ana.locator('.profil-ad', { hasText: 'Ayşe DENEME' }).waitFor();
       expect(await serit(ayse).count()).toBe(0);
       expect((await ayse.bildirimler()).map((b) => b.baslik)).not.toContain('Yeni bilgisayar');
 
@@ -503,26 +549,26 @@ describe('ikinci bilgisayar', () => {
 describe('yeniden başlatma', () => {
   beforeAll(async () => {
     await durumSec(ayse, 'cevrimici');
-    await kisiDurumu(burak, 'Ayşe Deneme', 'cevrimici');
+    await kisiDurumu(burak, 'Ayşe DENEME', 'cevrimici');
     // Ekran kilitlenir (kendiliğinden Dışarıda), bilgisayar bu hâlde kapatılır ve yeniden açılır.
     await ayse.ekraniKilitle();
-    await kisiDurumu(burak, 'Ayşe Deneme', 'disarida');
+    await kisiDurumu(burak, 'Ayşe DENEME', 'disarida');
     await ayse.kapat();
-    await kisiDurumu(burak, 'Ayşe Deneme', 'cevrimdisi');
+    await kisiDurumu(burak, 'Ayşe DENEME', 'cevrimdisi');
     ayse = await programAc(sunucu, ayse.dizin);
     await kilidiAc(ayse);
-    await kisiSatiri(burak, 'Ayşe Deneme').locator('.avatar-nokta:not(.cevrimdisi)').waitFor();
+    await kisiSatiri(burak, 'Ayşe DENEME').locator('.avatar-nokta:not(.cevrimdisi)').waitFor();
   });
 
   it('yeniden açılan program aynı hesapla, PIN ile açılır ve eski yazışmayı gösterir', async () => {
-    await ayse.ana.locator('.profil-ad', { hasText: 'Ayşe Deneme' }).waitFor();
-    const sohbet = await sohbetAc(ayse, 'Burak Deneme');
+    await ayse.ana.locator('.profil-ad', { hasText: 'Ayşe DENEME' }).waitFor();
+    const sohbet = await sohbetAc(ayse, 'Burak DENEME');
     await sohbet.locator('.balon.gelen', { hasText: 'Hazır, gönderiyorum' }).waitFor();
   });
 
   it.fails('BİLİNEN KUSUR: kendiliğinden Dışarıda iken kapanan program, açılıp PIN girilince Çevrimiçi döner', async () => {
     // "Bunu kullanıcı değil program Dışarıda yaptı" bilgisi yalnız bellekte durduğu için kapanışta kaybolur;
     // sunucuda kayıtlı Dışarıda, kullanıcı elle değiştirene kadar kalır.
-    await kisiDurumu(burak, 'Ayşe Deneme', 'cevrimici', 5_000);
+    await kisiDurumu(burak, 'Ayşe DENEME', 'cevrimici', 5_000);
   });
 });

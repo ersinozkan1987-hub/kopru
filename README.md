@@ -1,7 +1,14 @@
 # Köprü: kaynak kodu
 
-Bu arşiv, Köprü (iç ad: SYDV Mesaj) programının bilgisayara kurulan bölümünün kaynak kodudur. Arşivin adındaki
-sürüm, bu kaynaktan derlenip yayınlanan programın sürümüdür (`client/package.json`).
+Bu, Köprü (iç ad: SYDV Mesaj) programının bilgisayara kurulan bölümünün kaynak kodudur. Yayınlanan her sürümün
+kaynağı iki yerde durur; ikisi de aynı içeriği taşır:
+
+- **Depo:** <https://github.com/ersinozkan1987-hub/kopru>. Her sürüm tek kayıt ve etikettir (`v0.1.78` gibi). Depo
+  bir çıktıdır: geliştirme burada yapılmaz, yeni sürüm yayınlandığında kaynağı buraya eklenir.
+- **Arşiv:** kurulum dosyasının yanında, <https://mesaj.ersinozkan.com/yardim/> sayfasındaki bağlantıda
+  (`Kopru-Kaynak-<sürüm>.zip`).
+
+Sürüm, bu kaynaktan derlenip yayınlanan programın sürümüdür (`client/package.json`).
 
 ## Lisans
 
@@ -25,9 +32,9 @@ içinde, lisans metinleri kurulu programın klasöründeki `KITAPLIK-LISANSLARI.
 - `guncelleme-penceresi/`: güncelleme sırasında görünen küçük pencere (C#)
 - `package.json`, `package-lock.json`, `tsconfig.base.json`: çalışma alanı ve bağımlılıkların kilitli sürümleri
 
-Sunucu yazılımı bu arşivde yoktur: programla birlikte dağıtılmaz ve `libsignal` içermez. Sunucuya ihtiyaç duyan
+Sunucu yazılımı burada yoktur: programla birlikte dağıtılmaz ve `libsignal` içermez. Sunucuya ihtiyaç duyan
 testler (`client/test/uctanuca.test.ts`, `client/program-test/`, `client/paket-test/`) ve onları da kapsayan tür
-denetimi (`npm run typecheck`) bu yüzden bu arşivde çalışmaz; programın kendisi derlenir.
+denetimi (`npm run typecheck`) bu yüzden burada çalışmaz; programın kendisi derlenir.
 
 ## Derleme
 
