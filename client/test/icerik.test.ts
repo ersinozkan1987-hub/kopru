@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { IcerikSema } from '@sydv/shared';
+import { IcerikSema, ONIZLEME_UST } from '@sydv/shared';
 
 // mesajlasma.ts Electron'u (net, safeStorage) içe aktarır; burada yalnızca saf yardımcı sınanır.
 vi.mock('electron', () => ({ app: {}, net: {}, safeStorage: {} }));
@@ -19,6 +19,16 @@ describe('gelen içerik şeması', () => {
     expect(IcerikSema.safeParse({ ...temel, tur: 'dosya', dosya }).success).toBe(true);
     expect(IcerikSema.safeParse({ ...temel, tur: 'okundu', mesaj_idler: [temel.mesaj_id] }).success).toBe(true);
     expect(IcerikSema.safeParse({ ...temel, tur: 'teslim', mesaj_idler: [temel.mesaj_id] }).success).toBe(true);
+  });
+
+  it('dosyanın fotoğraf önizlemesi yalnızca sınırı aşmayan bir JPEG olabilir; önizlemesiz dosya eskisi gibi geçerlidir', () => {
+    const dosya = { dosya_id: '00000000-0000-4000-8000-000000000002', ad: 'ev.jpg', boyut: 10, anahtar: 'QUJD', sha256: 'a'.repeat(64) };
+    const jpeg = `/9j/${'A'.repeat(200)}==`;
+    expect(IcerikSema.parse({ ...temel, tur: 'dosya', dosya: { ...dosya, onizleme: jpeg } })).toMatchObject({ dosya: { onizleme: jpeg } });
+    expect(IcerikSema.parse({ ...temel, tur: 'dosya', dosya })).not.toHaveProperty('dosya.onizleme');
+    // PNG, sınırı aşan, base64 olmayan ya da yazı olmayan önizleme: mesaj işlenmeden atılır.
+    for (const onizleme of ['iVBORw0KGgoAAAANSUhEUg==', `/9j/${'A'.repeat(ONIZLEME_UST)}`, '/9j/<svg onload=x>', 5])
+      expect(IcerikSema.safeParse({ ...temel, tur: 'dosya', dosya: { ...dosya, onizleme } }).success).toBe(false);
   });
 
   it('yanıtlı metin ve ifade içeriklerini kabul eder', () => {

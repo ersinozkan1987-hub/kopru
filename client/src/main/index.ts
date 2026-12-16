@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { stat } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import {
   app,
@@ -32,10 +33,24 @@ import {
   type Durum,
   type Unvan,
 } from '@sydv/shared';
-import { HATIRLATMA_KANALLARI, KANALLAR, KILIT_KANALLARI, SOHBET_KANALLARI, type GirisIstegi, type GuncellemeDurumu, type Olay, type SecilenDosya } from '../ortak';
+import {
+  DOSYA_ADET_UST,
+  HATIRLATMA_KANALLARI,
+  KANALLAR,
+  KILIT_KANALLARI,
+  okunmamisToplami,
+  SOHBET_KANALLARI,
+  YAPISTIRMA_UST,
+  type GirisIstegi,
+  type GuncellemeDurumu,
+  type KisiListesi,
+  type Olay,
+  type SecilenDosya,
+} from '../ortak';
 import { onbellegiTemizle } from './ag';
 import { Cekirdek } from './cekirdek';
-import { guvenliDosyaAdi, internettenGeldi, SOHBETSIZ } from './mesajlasma';
+import { guvenliDosyaAdi, internettenGeldi, SOHBETSIZ, type GonderilecekDosya } from './mesajlasma';
+import { noktaEkle, ROZET_BOYU, rozetYazisi, sayiRozeti } from './rozet';
 import { ayarOku, ayarYaz } from './depo';
 import { Guncelleyici } from './guncelleme';
 import { ZodError } from 'zod';
@@ -48,7 +63,11 @@ if (!app.isPackaged && process.env.SYDV_PROFIL) app.setPath('userData', join(app
 // Uzak Masaüstü ve bazı ekran kartlarında GPU hızlandırması pencereleri beyaz bırakıyor; mesajlaşmaya gerekmez.
 app.disableHardwareAcceleration();
 if (!app.requestSingleInstanceLock()) app.quit();
-app.setAppUserModelId('tr.sydv.mesaj');
+// Görev çubuğu kimliği. Windows, görev çubuğundaki düğmenin simgesini bu kimliğe göre tutar. Geliştirme ve test
+// çalıştırmaları (paketlenmemiş Electron) ayrı kimlik kullanır: kurulu Köprü'yle aynı kimliği kullandıklarında
+// Windows o kimliğin simgesini electron.exe'ninkiyle değiştiriyor, kurulu Köprü'nün düğmesi Electron logosuna
+// dönüyordu. Paketlenmiş programın kimliği değişmez (electron-builder.yml → appId ile aynıdır).
+app.setAppUserModelId(app.isPackaged ? 'tr.sydv.mesaj' : 'tr.sydv.mesaj.gelistirme');
 
 const cekirdek = new Cekirdek(process.env.SUNUCU_ADRESI ?? __SUNUCU__);
 const ikon = () => nativeImage.createFromPath(join(app.getAppPath(), 'build', 'ikon.ico'));
@@ -126,6 +145,9 @@ function anaPencereyiGoster(kucuk = false) {
   anaPencere.on('query-session-end', windowsKapaniyor);
   anaPencere.on('focus', () => anaPencere?.flashFrame(false));
   anaPencere.on('closed', () => (anaPencere = null));
+  // Başlığı ana süreç yazar (okunmamış sayısıyla: "(3) Köprü"); sayfanın kendi başlığı onu ezmez.
+  anaPencere.on('page-title-updated', (e) => e.preventDefault());
+  anaPencere.once('ready-to-show', okunmamisGoster);
 }
 
 /** Windows kapanıyor ya da kullanıcı Windows oturumunu kapatıyor: pencerelerin kapanması kullanıcının işi değildir. */
@@ -240,7 +262,17 @@ function hatirlatmaKapat() {
  */
 const acikBildirimler = new Set<Notification>();
 const BILDIRIM_UST = 20;
-function bildirimGoster(n: Notification) {
+/**
+ * Yeni mesaj bildirimleri, sohbet başına bir tane: aynı sohbetin yeni bildirimi eskisinin yerine geçer (bildirim
+ * alanında sohbet başına tek kart kalır), sohbet okununca kapatılır (bkz. okunmamisDegisti).
+ */
+const sohbetBildirimleri = new Map<number, Notification>();
+/** `sohbetId`: yeni mesaj bildirimiyse sohbeti. */
+function bildirimGoster(n: Notification, sohbetId?: number) {
+  if (sohbetId !== undefined) {
+    sohbetBildirimiKapat(sohbetId);
+    sohbetBildirimleri.set(sohbetId, n);
+  }
   acikBildirimler.add(n);
   for (const eski of acikBildirimler) {
     if (acikBildirimler.size <= BILDIRIM_UST) break;
@@ -249,13 +281,90 @@ function bildirimGoster(n: Notification) {
   }
   n.show();
 }
+function sohbetBildirimiKapat(sohbetId: number) {
+  const n = sohbetBildirimleri.get(sohbetId);
+  if (!n) return;
+  sohbetBildirimleri.delete(sohbetId);
+  acikBildirimler.delete(n);
+  n.close();
+}
 function bildirimleriKapat() {
   for (const n of acikBildirimler) n.close();
   acikBildirimler.clear();
+  sohbetBildirimleri.clear();
 }
 
 function herkese(o: Olay) {
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('olay', o);
+}
+
+/* ---------- Okunmamış sayısı: görev çubuğu, tepsi, pencere başlığı, kilit ekranı ---------- */
+
+/** Sessize alınmamış sohbetlerdeki okunmamış mesaj toplamı (bkz. okunmamisToplami); oturum yokken sıfır. */
+let okunmamis = 0;
+
+const rozetler = new Map<string, NativeImage>();
+function rozetResmi(n: number) {
+  const yazi = rozetYazisi(n);
+  let r = rozetler.get(yazi);
+  if (!r) rozetler.set(yazi, (r = nativeImage.createFromBitmap(sayiRozeti(n), { width: ROZET_BOYU, height: ROZET_BOYU })));
+  return r;
+}
+
+let noktaliTepsi: NativeImage | undefined;
+/** Tepsi simgesinin okunmamış mesaj varken gösterilen hali: sağ üstünde kırmızı nokta. */
+function noktaliTepsiIkonu() {
+  if (noktaliTepsi) return noktaliTepsi;
+  const b = ikon().resize({ width: ROZET_BOYU, height: ROZET_BOYU }).toBitmap();
+  // Simge beklenen boyda okunamadıysa nokta çizilmez; tepsi düz simgeyle kalır.
+  const tam = b.length === ROZET_BOYU * ROZET_BOYU * 4;
+  return (noktaliTepsi = tam ? nativeImage.createFromBitmap(noktaEkle(b, ROZET_BOYU), { width: ROZET_BOYU, height: ROZET_BOYU }) : ikon());
+}
+
+/**
+ * Okunmamış sayısını gösterir: görev çubuğu simgesinde sayı (yanıp sönme bittikten sonra kalan işaret), ana pencerenin
+ * başlığında "(3) Köprü", tepsi simgesinde nokta ve ipucunda sayı. Köprü kilitliyken de gösterilir: sayı içerik taşımaz.
+ */
+function okunmamisGoster() {
+  const w = anaPencere;
+  if (w && !w.isDestroyed()) {
+    w.setTitle(okunmamis ? `(${okunmamis}) Köprü` : 'Köprü');
+    w.setOverlayIcon(okunmamis ? rozetResmi(okunmamis) : null, okunmamis ? `${okunmamis} okunmamış mesaj` : '');
+  }
+  tepsi?.setImage(okunmamis ? noktaliTepsiIkonu() : ikon());
+  tepsiMenusu();
+}
+
+function okunmamisAyarla(n: number) {
+  if (n === okunmamis) return;
+  okunmamis = n;
+  okunmamisGoster();
+  // Kilitliyken de gider: kilit ekranı kaç mesajın beklediğini yazar.
+  herkese({ t: 'okunmamis', sayi: n });
+}
+
+/** Kişi listesi yayınlandı: sayı güncellenir; okunan sohbetin bildirimi bildirim alanından kaldırılır. */
+function okunmamisDegisti(l: Pick<KisiListesi, 'okunmamis' | 'sessiz'>) {
+  okunmamisAyarla(okunmamisToplami(l));
+  for (const id of sohbetBildirimleri.keys()) if (!l.okunmamis[id]) sohbetBildirimiKapat(id);
+}
+
+/**
+ * Yeni mesajda görev çubuğu simgesi birkaç kez (yaklaşık 3 saniye) yanıp söner ve durur; kalıcı işaret simgedeki
+ * sayıdır. Pencereye dönülünce de durur (pencerelerin `focus` işleyicileri).
+ */
+const YANIP_SONME_MS = 3000;
+const yanipSonenler = new Map<BrowserWindow, NodeJS.Timeout>();
+function yanipSon(w: BrowserWindow) {
+  clearTimeout(yanipSonenler.get(w));
+  w.flashFrame(true);
+  yanipSonenler.set(
+    w,
+    setTimeout(() => {
+      yanipSonenler.delete(w);
+      if (!w.isDestroyed()) w.flashFrame(false);
+    }, YANIP_SONME_MS),
+  );
 }
 
 /* ---------- Tepsi ---------- */
@@ -285,7 +394,8 @@ function tepsiMenusu() {
       },
     ]),
   );
-  tepsi?.setToolTip(ben ? `Köprü — ${DURUM_ADI[ben.durum]}` : cekirdek.asama === 'kilitli' ? 'Köprü — Kilitli' : 'Köprü');
+  const ipucu = ben ? `Köprü — ${DURUM_ADI[ben.durum]}` : cekirdek.asama === 'kilitli' ? 'Köprü — Kilitli' : 'Köprü';
+  tepsi?.setToolTip(okunmamis ? `${ipucu} · ${okunmamis} okunmamış mesaj` : ipucu);
 }
 
 /* ---------- Durum ve kilit: 10 dakika boşta kalınca "Dışarıda", 15 dakikada Köprü kilitlenir ---------- */
@@ -368,7 +478,10 @@ cekirdek.on('olay', (o) => {
   if (o.t === 'asama' || cekirdek.asama !== 'kilitli') herkese(o);
   if (o.t === 'ben' || o.t === 'asama') tepsiMenusu();
   if (o.t === 'hatirlaticilar') hatirlatmaGuncelle();
+  if (o.t === 'kisiler') okunmamisDegisti(o);
   if (o.t !== 'asama') return;
+  // Oturum kapanınca (hesap kaldırıldı) sayı sıfırlanır; kilitlenince ve kilit açılınca olduğu gibi kalır.
+  okunmamisAyarla(oturumVar() ? okunmamisToplami(cekirdek.kisiListesi()) : 0);
   if (o.asama !== 'hazir') {
     hatirlatmaKapat();
     bildirimleriKapat();
@@ -386,11 +499,13 @@ cekirdek.on('olay', (o) => {
 /** Bildirim sesi ayarlardan kapatılabilir (ayarlar.json: ses_kapali). */
 let sesKapali = false;
 
-cekirdek.on('bildirim', ({ sohbetId, baslik, metin, onemli }) => {
-  // Görev çubuğu simgesi, pencereye dönülene kadar yanıp söner (Meşgul'de de; sessizdir).
+cekirdek.on('bildirim', ({ sohbetId, baslik, metin, onemli, listede }) => {
+  // Ana pencere öndeyken yeni mesaj listede zaten görünür ("Okunmamış" bölümü): bildirim, ses ve yanıp sönme araya girmez.
+  if (listede && cekirdek.asama === 'hazir' && anaPencere?.isFocused()) return;
+  // Görev çubuğu simgesi kısa süre yanıp söner (Meşgul'de de; sessizdir); sonra simgede sayı kalır.
   // Sohbet penceresi açıksa o, değilse ana pencere; kilitliyken sohbet pencereleri gizlidir.
   const hedef = (cekirdek.asama === 'kilitli' ? undefined : sohbetler.get(sohbetId)) ?? anaPencere;
-  if (hedef && !hedef.isDestroyed() && !hedef.isFocused()) hedef.flashFrame(true);
+  if (hedef && !hedef.isDestroyed() && !hedef.isFocused()) yanipSon(hedef);
   // "Meşgul" mesaj bildirimlerini susturur; hesabın güvenliğiyle ilgili uyarı (yeni giriş isteği) yine çıkar.
   if (cekirdek.ben?.durum === 'mesgul' && !onemli) return;
   // Kilitliyken metin içeriksiz gelir (Cekirdek.bildir).
@@ -404,7 +519,7 @@ cekirdek.on('bildirim', ({ sohbetId, baslik, metin, onemli }) => {
     if (sohbetId !== SOHBETSIZ) sohbetAc(sohbetId);
     else anaPencereyiGoster();
   });
-  bildirimGoster(n);
+  bildirimGoster(n, listede && sohbetId !== SOHBETSIZ ? sohbetId : undefined);
 });
 
 /**
@@ -620,15 +735,46 @@ tut('mesajIlet', (id: unknown, m: unknown, hedefler: unknown) => {
 });
 tut('sessizeAl', (id: unknown, sessiz: unknown) => cekirdek.sessizeAl(sohbetNo(id), sessiz === true));
 tut('yenidenGonder', (id: unknown, m: unknown) => cekirdek.mesaj.yenidenGonder(sohbetNo(id), metin(m)));
-tut('dosyaGonder', async (id: unknown, yol: unknown) => {
-  let y = typeof yol === 'string' ? yol : undefined;
-  if (!y) {
-    const s = await dosyaAc({ title: 'Gönderilecek dosya', properties: ['openFile'] });
-    if (s.canceled || !s.filePaths[0]) return;
-    y = s.filePaths[0];
+/**
+ * Pencereden gelen dosyayı gönderilecek hale getirir. Yol, preload'da gerçek bir dosyadan çözülmüştür. Yolu olmayan
+ * içerik (panodan yapıştırılan ekran görüntüsü) baytlarıyla gelir ve geçici bir dosyaya yazılır; gönderim bitince
+ * (gitse de gitmese de) o dosya silinir.
+ */
+async function gonderilecekDosya(x: unknown): Promise<GonderilecekDosya> {
+  const d = (typeof x === 'object' && x !== null ? x : {}) as Record<string, unknown>;
+  const id = metin(d.id);
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) throw new Error('Geçersiz dosya');
+  const onizleme = typeof d.onizleme === 'string' ? d.onizleme : undefined;
+  if (typeof d.yol === 'string' && d.yol) {
+    const bilgi = await stat(d.yol);
+    if (!bilgi.isFile()) throw new Error('Klasör gönderilemez; dosya seçin');
+    return { id, yol: d.yol, ad: basename(d.yol), boyut: bilgi.size, onizleme };
   }
-  await cekirdek.mesaj.dosyaGonder(sohbetNo(id), y);
+  if (!(d.veri instanceof Uint8Array) || d.veri.length === 0 || d.veri.length > YAPISTIRMA_UST)
+    throw new Error(`Yapıştırılan içerik gönderilemedi (en çok ${YAPISTIRMA_UST / 1024 / 1024} MB)`);
+  const yol = join(app.getPath('temp'), `sydv-${randomUUID()}`);
+  await writeFile(yol, d.veri);
+  return { id, yol, ad: guvenliDosyaAdi(metin(d.ad)), boyut: d.veri.length, onizleme, temizle: () => rm(yol, { force: true }) };
+}
+
+tut('dosyalariGonder', async (id: unknown, dosyalar: unknown, m: unknown, yanit: unknown) => {
+  const sohbetId = sohbetNo(id);
+  if (!Array.isArray(dosyalar) || dosyalar.length === 0 || dosyalar.length > DOSYA_ADET_UST)
+    throw new Error(`Bir seferde en çok ${DOSYA_ADET_UST} dosya gönderilebilir`);
+  const liste: GonderilecekDosya[] = [];
+  try {
+    for (const d of dosyalar) liste.push(await gonderilecekDosya(d));
+  } catch (e) {
+    // Biri geçersizse hiçbiri gönderilmez; o ana dek yazılmış geçici dosyalar silinir.
+    await Promise.all(liste.map((d) => d.temizle?.().catch(yutVeKaydet('geçici dosya temizliği'))));
+    throw e;
+  }
+  // Beklenmez: dosyalar sıraya alınınca istek döner, ilerleme `yuklemeler` olayıyla pencereye gider.
+  void cekirdek.mesaj.topluGonder(sohbetId, liste, typeof m === 'string' && m.trim() ? m : undefined, typeof yanit === 'string' ? yanit : undefined);
 });
+tut('yuklemeler', (id: unknown) => cekirdek.mesaj.yuklemeListesi(sohbetNo(id)));
+tut('yuklemeIptal', (id: unknown, yuklemeId: unknown) => cekirdek.mesaj.yuklemeIptal(sohbetNo(id), metin(yuklemeId)));
+tut('dosyaAc', (id: unknown, mesajId: unknown) => cekirdek.mesaj.dosyaOku(sohbetNo(id), metin(mesajId)));
 tut('dosyaKaydet', async (id: unknown, mesajId: unknown) => {
   const sohbetId = sohbetNo(id);
   const mesaj = metin(mesajId);
@@ -647,6 +793,7 @@ ipcMain.on('yaziyor', (e, id: unknown) => {
   if (bizimPencere(e.sender) && Number.isInteger(id) && cekirdek.asama === 'hazir') cekirdek.yaziyor(id as number);
 });
 tut('okundu', (id: unknown) => cekirdek.mesaj.okundu(sohbetNo(id)));
+tut('okunmamisSayisi', () => okunmamis);
 tut('foto', (id: unknown, surum: unknown) => cekirdek.foto(sayi(id), Number(surum) || 0));
 // Fotoğraf sayfada kadrajlanır (kırpma, döndürme); gelen baytlar burada yeniden çözülüp küçültülür: sayfaya güvenilmez.
 tut('fotoDegistir', async (veri: unknown) => {

@@ -57,34 +57,49 @@ export async function dosyaSifrele(kaynak: string, hedef: string): Promise<{ ana
   return { anahtar: b64(anahtar), sha256: ozet.digest('hex'), boyut };
 }
 
-export async function dosyaCoz(kaynak: string, hedef: string, anahtar: string, sha256: string): Promise<void> {
+/**
+ * Şifreli dosyanın çözülmüş parçaları, sırayla. Dosya bozuksa, eksikse ya da özeti uyuşmuyorsa ZarfHatasi verir;
+ * özet ancak son parçadan sonra denetlenebildiği için hata, parçalar verildikten sonra da gelebilir.
+ */
+async function* cozulenParcalar(kaynak: string, anahtar: string, sha256: string): AsyncGenerator<Uint8Array> {
   const ek = sodium.crypto_secretstream_xchacha20poly1305_ABYTES;
   const basBoyut = sodium.crypto_secretstream_xchacha20poly1305_HEADERBYTES;
   const ozet = createHash('sha256');
-  const cikis = createWriteStream(hedef);
   let state: ReturnType<typeof sodium.crypto_secretstream_xchacha20poly1305_init_pull> | null = null;
   let son = false;
-  try {
-    let bas: Buffer | null = null;
-    // İlk okumada başlık, sonra her biri PARCA + ABYTES uzunluğunda şifreli parçalar.
-    for await (const p of baslikVeParcalar(kaynak, basBoyut, PARCA + ek)) {
-      if (!bas) {
-        bas = p;
-        state = sodium.crypto_secretstream_xchacha20poly1305_init_pull(bas, ub(anahtar));
-        continue;
-      }
-      if (son) throw new ZarfHatasi('Dosya sonunda fazladan veri');
-      const r = sodium.crypto_secretstream_xchacha20poly1305_pull(state!, p, null);
-      if (!r) throw new ZarfHatasi('Dosya bozuk');
-      ozet.update(r.message);
-      await yaz(cikis, r.message);
-      son = r.tag === sodium.crypto_secretstream_xchacha20poly1305_TAG_FINAL;
+  let bas: Buffer | null = null;
+  // İlk okumada başlık, sonra her biri PARCA + ABYTES uzunluğunda şifreli parçalar.
+  for await (const p of baslikVeParcalar(kaynak, basBoyut, PARCA + ek)) {
+    if (!bas) {
+      bas = p;
+      state = sodium.crypto_secretstream_xchacha20poly1305_init_pull(bas, ub(anahtar));
+      continue;
     }
-    if (!son) throw new ZarfHatasi('Dosya eksik');
-    if (ozet.digest('hex') !== sha256) throw new ZarfHatasi('Dosya özeti uyuşmuyor');
+    if (son) throw new ZarfHatasi('Dosya sonunda fazladan veri');
+    const r = sodium.crypto_secretstream_xchacha20poly1305_pull(state!, p, null);
+    if (!r) throw new ZarfHatasi('Dosya bozuk');
+    ozet.update(r.message);
+    yield r.message;
+    son = r.tag === sodium.crypto_secretstream_xchacha20poly1305_TAG_FINAL;
+  }
+  if (!son) throw new ZarfHatasi('Dosya eksik');
+  if (ozet.digest('hex') !== sha256) throw new ZarfHatasi('Dosya özeti uyuşmuyor');
+}
+
+export async function dosyaCoz(kaynak: string, hedef: string, anahtar: string, sha256: string): Promise<void> {
+  const cikis = createWriteStream(hedef);
+  try {
+    for await (const p of cozulenParcalar(kaynak, anahtar, sha256)) await yaz(cikis, p);
   } finally {
     await bitir(cikis);
   }
+}
+
+/** Şifreli dosyayı belleğe çözer (pencerede gösterilecek fotoğraf): çözülmüş içerik diske yazılmaz. */
+export async function dosyaCozBellege(kaynak: string, anahtar: string, sha256: string): Promise<Buffer> {
+  const parcalar: Uint8Array[] = [];
+  for await (const p of cozulenParcalar(kaynak, anahtar, sha256)) parcalar.push(p);
+  return Buffer.concat(parcalar);
 }
 
 async function* baslikVeParcalar(yol: string, ilk: number, sonra: number) {

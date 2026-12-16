@@ -641,7 +641,20 @@ export interface DosyaBilgisi {
   anahtar: string;
   /** düz içeriğin SHA-256'sı, hex */
   sha256: string;
+  /**
+   * Fotoğrafın küçük önizlemesi (JPEG, base64): gönderen program resmi küçültüp mesaja koyar. Mesajın geri kalanı gibi
+   * uçtan uca şifreli gider; sunucu görmez. Bu alanı bilmeyen eski sürüm dosyayı adıyla, kart olarak gösterir.
+   */
+  onizleme?: string | undefined;
 }
+
+/**
+ * Önizlemenin base64 uzunluğu (yaklaşık 6 KB'lık resim). Mesaj her alıcının her cihazına ayrı şifrelenir ve sunucu
+ * şifreli gövdeyi 64 000 karakterle sınırlar; kalabalık grupta da mesaj küçük kalmalıdır.
+ */
+export const ONIZLEME_UST = 8192;
+/** Önizleme yalnızca JPEG'dir (base64'ü "/9j/" ile başlar). */
+export const ONIZLEME_BICIM = /^\/9j\/[A-Za-z0-9+/]+={0,2}$/;
 
 /** Yanıtlanan mesajın özeti: alıcıda o mesaj olmasa da alıntı gösterilebilsin diye içerikte taşınır. */
 export interface YanitBilgisi {
@@ -743,6 +756,7 @@ export const IcerikSema = z
         boyut: z.number().int().nonnegative().max(DOSYA_UST_SINIR),
         anahtar: z.string().min(1).max(200),
         sha256: z.string().regex(/^[0-9a-f]{64}$/),
+        onizleme: z.string().max(ONIZLEME_UST).regex(ONIZLEME_BICIM).optional(),
       }),
       iletildi: z.boolean().optional(),
     }),

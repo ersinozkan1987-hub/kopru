@@ -1,11 +1,12 @@
-import { useEffect, useRef, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
 import { DURUM_ADI, type GrupAyrinti, type ListeKisi } from '@sydv/shared';
-import { HAZIR_IFADELER, type GecmisKayit, type MesajDurumu } from '../../ortak';
+import { HAZIR_IFADELER, type GecmisKayit, type MesajDurumu, type Yukleme } from '../../ortak';
+import { hataMetni } from './api';
 import { baglantiParcalari, bulunanParcalar } from './bicim';
 import { Ikon, Tik } from './Ikon';
 import { IfadeSimge, ifadeAdi } from './IfadeSimge';
 import { GrupAvatar } from './Grup';
-import { AdresBaglantisi, Avatar, boyutYaz, sonGorulmeYaz, vakifAdi, tamAd } from './ortak';
+import { AdresBaglantisi, Avatar, BaglamMenusu, boyutYaz, sonGorulmeYaz, sydv, vakifAdi, vakifSatiri, tamAd } from './ortak';
 
 /* Sohbet penceresinin durum tutmayan parçaları; durum ve olaylar Sohbet.tsx'te. */
 
@@ -242,7 +243,25 @@ export function MesajMetni({ metin, aranan }: { metin: string; aranan: string })
   );
 }
 
-export function DosyaKarti({ dosya, kaydet, aranan = '' }: { dosya: NonNullable<GecmisKayit['dosya']>; kaydet: () => void; aranan?: string }) {
+/** `ac`: önizlemesi olan fotoğrafı pencerede büyütür; verilmezse fotoğraf da kart olarak görünür. */
+export function DosyaKarti({
+  dosya,
+  kaydet,
+  ac,
+  aranan = '',
+}: {
+  dosya: NonNullable<GecmisKayit['dosya']>;
+  kaydet: () => void;
+  ac?: (() => void) | undefined;
+  aranan?: string;
+}) {
+  // Önizleme gönderenin küçülttüğü resimdir (JPEG): burada, korumalı pencere sürecinde çözülür.
+  if (dosya.onizleme && ac)
+    return (
+      <button className="foto" aria-label={`${dosya.ad} fotoğrafını büyüt`} title={`${dosya.ad} · ${boyutYaz(dosya.boyut)}\nBüyütmek için tıklayın`} onClick={ac}>
+        <img src={`data:image/jpeg;base64,${dosya.onizleme}`} alt="" draggable={false} />
+      </button>
+    );
   return (
     <div className="dosya-kart">
       <span className="dosya-tur">{uzanti(dosya.ad)}</span>
@@ -441,36 +460,300 @@ export function AramaCubugu({
   );
 }
 
-/** Yazma satırı: dosya ve ifade düğmeleri, mesaj kutusu, gönder. */
+/** Yazma alanının üstünde gönderilmeyi bekleyen dosya. `kucuk`: fotoğrafsa küçük önizlemesi (hazır olunca dolar). */
+export interface Bekleyen {
+  id: string;
+  dosya: File;
+  /** Mesajla gidecek önizleme (bkz. onizlemeUret); fotoğraf değilse undefined döner. */
+  onizleme: Promise<string | undefined>;
+  kucuk?: string | undefined;
+}
+
+/**
+ * Eklenen dosyalar: sürüklenip bırakılan, ataşla seçilen ya da yapıştırılan dosya hemen gitmez, burada bekler.
+ * Kullanıcı çıkarabilir, yenisini ekleyebilir; Gönder'e basınca hepsi, ardından yazdığı açıklama gider.
+ */
+export function BekleyenDosyalar({ dosyalar, cikar, ekle }: { dosyalar: Bekleyen[]; cikar: (id: string) => void; ekle: () => void }) {
+  return (
+    <div className="bekleyen" role="group" aria-label="Gönderilecek dosyalar">
+      <div className="bekleyen-ust">
+        <b>{`${dosyalar.length} dosya · ${boyutYaz(dosyalar.reduce((t, d) => t + d.dosya.size, 0))}`}</b>
+        <span>Henüz gönderilmedi; Gönder’e basınca gider</span>
+      </div>
+      <div className="bekleyen-liste">
+        {dosyalar.map((d) => (
+          <div key={d.id} className="bekleyen-dosya">
+            {d.kucuk ? <img className="bekleyen-resim" src={`data:image/jpeg;base64,${d.kucuk}`} alt="" draggable={false} /> : <span className="dosya-tur">{uzanti(d.dosya.name)}</span>}
+            <div className="dosya-bilgi">
+              <div className="dosya-ad" title={d.dosya.name}>
+                {d.dosya.name}
+              </div>
+              <div className="dosya-boyut">{boyutYaz(d.dosya.size)}</div>
+            </div>
+            <button className="ikon-dugme kucuk" aria-label={`${d.dosya.name} dosyasını çıkar`} title="Çıkar" onClick={() => cikar(d.id)}>
+              <Ikon ad="kapat" boyut={16} />
+            </button>
+          </div>
+        ))}
+        <button className="bekleyen-ekle" aria-label="Başka dosya ekle" title="Başka dosya ekle" onClick={ekle}>
+          <Ikon ad="arti" boyut={20} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Gönderilmeyi bekleyen ya da yüklenen dosyanın balonu: yüzde, sıra bilgisi ya da hata. Düğmesi yüklemeyi durdurur,
+ * sıradakini kuyruktan çıkarır, hata vereni listeden kaldırır. Mesaj, yükleme bitince gerçek balonuyla gelir.
+ */
+export function YuklemeBalonu({ y, kucuk, iptal }: { y: Yukleme; kucuk?: string | undefined; iptal: () => void }) {
+  const durum = y.durum === 'hata' ? (y.hata ?? 'Gönderilemedi') : y.durum === 'sirada' ? 'sırada' : `%${y.yuzde}`;
+  const cubuk = y.durum === 'yukleniyor' && (
+    <span className="yukleme-cubuk" role="progressbar" aria-label={`${y.ad} yükleniyor`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={y.yuzde}>
+      <span style={{ width: `${y.yuzde}%` }} />
+    </span>
+  );
+  const dugme = (
+    <button
+      className="yukleme-iptal"
+      aria-label={y.durum === 'hata' ? `${y.ad}: listeden kaldır` : `${y.ad} gönderimini iptal et`}
+      title={y.durum === 'hata' ? 'Listeden kaldır' : 'Gönderimi iptal et'}
+      onClick={iptal}
+    >
+      <Ikon ad="kapat" boyut={14} />
+    </button>
+  );
+  return (
+    <div className="balon-satir giden">
+      <div className={`balon giden yukleme ${y.durum} ${kucuk && y.durum !== 'hata' ? 'fotolu' : ''}`}>
+        {kucuk && y.durum !== 'hata' ? (
+          <div className="foto yukleniyor" title={y.ad}>
+            <img src={`data:image/jpeg;base64,${kucuk}`} alt="" draggable={false} />
+            <div className="yukleme-serit">
+              <b>{durum}</b>
+              {cubuk || <span className="yukleme-bosluk" />}
+              {dugme}
+            </div>
+          </div>
+        ) : (
+          <div className="dosya-kart">
+            <span className="dosya-tur">{uzanti(y.ad)}</span>
+            <div className="dosya-bilgi">
+              <div className="dosya-ad" title={y.ad}>
+                {y.ad}
+              </div>
+              <div className="dosya-boyut">{`${boyutYaz(y.boyut)} · ${durum}`}</div>
+              {cubuk}
+            </div>
+            {dugme}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Fotoğrafın pencereyi kaplayan büyük görünümü. Resim açılırken indirilip bellekte çözülür (diske yazılmaz);
+ * kapatınca bırakılır. Esc, Kapat düğmesi ve resmin dışına tıklamak kapatır.
+ */
+export function FotografGorunumu({
+  ad,
+  bilgi,
+  yukle,
+  kaydet,
+  kapat,
+}: {
+  ad: string;
+  /** Başlığın altındaki satır: kimden, ne zaman, boyut. */
+  bilgi: string;
+  yukle: () => Promise<{ veri: Uint8Array; tur: string }>;
+  kaydet: () => void;
+  kapat: () => void;
+}) {
+  const [adres, setAdres] = useState<string | null>(null);
+  const [hata, setHata] = useState('');
+  const ilkYukle = useRef(yukle);
+  useEffect(() => {
+    let birakildi = false;
+    let acilan: string | null = null;
+    ilkYukle.current().then(
+      (d) => {
+        if (birakildi) return;
+        acilan = URL.createObjectURL(new Blob([d.veri as BlobPart], { type: d.tur }));
+        setAdres(acilan);
+      },
+      (e) => !birakildi && setHata(hataMetni(e)),
+    );
+    return () => {
+      birakildi = true;
+      if (acilan) URL.revokeObjectURL(acilan);
+    };
+  }, []);
+  useEffect(() => {
+    const tus = (e: globalThis.KeyboardEvent) => e.key === 'Escape' && kapat();
+    window.addEventListener('keydown', tus);
+    return () => window.removeEventListener('keydown', tus);
+  }, [kapat]);
+  return (
+    <div className="foto-gorunum" role="dialog" aria-modal="true" aria-label={ad}>
+      <div className="foto-ust">
+        <div className="foto-bilgi">
+          <b title={ad}>{ad}</b>
+          <span>{bilgi}</span>
+        </div>
+        <button className="foto-dugme" onClick={kaydet}>
+          <Ikon ad="indir" boyut={18} />
+          Kaydet
+        </button>
+        <button className="foto-dugme kare" aria-label="Kapat" title="Kapat (Esc)" autoFocus onClick={kapat}>
+          <Ikon ad="kapat" boyut={20} />
+        </button>
+      </div>
+      <div className="foto-alan" onClick={(e) => e.target === e.currentTarget && kapat()}>
+        {adres ? (
+          <img src={adres} alt={ad} draggable={false} />
+        ) : hata ? (
+          <div className="foto-hata" role="alert">
+            {hata}
+          </div>
+        ) : (
+          <div className="donen" role="status" aria-label="Fotoğraf açılıyor" />
+        )}
+      </div>
+      <div className="foto-alt">Esc ile kapanır</div>
+    </div>
+  );
+}
+
+/** Grupta her üyenin adı kendi renginde yazılır (kimliğe göre sabit); renkler açık zeminde okunacak kadar koyudur. */
+const YAZAN_RENKLERI = ['#3730a3', '#155e75', '#9d174d', '#92400e', '#166534', '#6b21a8'];
+
+/**
+ * Grup sohbetinde art arda mesajların başındaki satır: yazanın fotoğrafı, adı, ünvanı; başka vakıftansa vakfı da
+ * (ünvandan önce yazılır: satır dar kalırsa kesilen ünvan olur). Tıklanınca kişi kartı açılır.
+ */
+export function Yazan({
+  kisi,
+  vakifGoster,
+  ac,
+}: {
+  kisi: Adli & Partial<Pick<ListeKisi, 'unvan' | 'vakif'>>;
+  vakifGoster: boolean;
+  /** Verilmezse satır tıklanmaz (gruptan ayrılmış üye). */
+  ac?: ((e: MouseEvent) => void) | undefined;
+}) {
+  const ek = [vakifGoster && kisi.vakif ? sydv(kisi.vakif.ad) : '', kisi.unvan ?? ''].filter(Boolean).join(' · ');
+  const ad = tamAd(kisi);
+  return (
+    <button className="yazan" disabled={!ac} title={ac ? `${ad}: kişi kartını aç` : ad} onClick={ac}>
+      <Avatar kisi={kisi} boyut={32} />
+      <span className="yazan-yazi">
+        <b style={{ color: YAZAN_RENKLERI[(kisi.id ?? 0) % YAZAN_RENKLERI.length] }}>{ad}</b>
+        {ek && ` · ${ek}`}
+      </span>
+    </button>
+  );
+}
+
+/** Grup mesajında ada ya da fotoğrafa tıklayınca açılan kart: kişinin ünvanı, vakfı, durumu; ona yazma ve favori. */
+export function KisiKarti({
+  kisi,
+  x,
+  y,
+  kapat,
+  mesajYaz,
+  favoriDegistir,
+}: {
+  kisi: ListeKisi;
+  x: number;
+  y: number;
+  kapat: () => void;
+  mesajYaz: () => void;
+  favoriDegistir: () => void;
+}) {
+  const durum = kisi.durum === 'cevrimdisi' ? sonGorulmeYaz(kisi.son_gorulme) : DURUM_ADI[kisi.durum];
+  return (
+    <BaglamMenusu x={x} y={y} kapat={kapat}>
+      <div className="kisi-karti" role="group" aria-label={tamAd(kisi)}>
+        <div className="kisi-karti-ust">
+          <Avatar kisi={kisi} durum={kisi.durum} boyut={52} />
+          <div className="kisi-karti-bilgi">
+            <b>{tamAd(kisi)}</b>
+            <span className="koyu">{kisi.unvan}</span>
+            <span>{vakifSatiri(kisi)}</span>
+          </div>
+        </div>
+        <div className={`kisi-karti-durum ${kisi.durum}`}>{`${durum}${kisi.durum_mesaji ? ` · ${kisi.durum_mesaji}` : ''}`}</div>
+        <div className="kisi-karti-dugmeler">
+          <button className="dugme kucuk" disabled={kisi.engelli} onClick={mesajYaz}>
+            <Ikon ad="mesaj" boyut={17} />
+            Mesaj yaz
+          </button>
+          <button className="dugme ikincil kucuk" onClick={favoriDegistir}>
+            <Ikon ad="yildiz" boyut={17} />
+            {kisi.favori ? 'Favorilerden çıkar' : 'Favorilere ekle'}
+          </button>
+        </div>
+      </div>
+    </BaglamMenusu>
+  );
+}
+
+/**
+ * Yazma satırı: dosya ve ifade düğmeleri, mesaj kutusu, gönder. Ataş düğmesi dosya seçtirir; seçilen ve kutuya
+ * yapıştırılan dosyalar (ekran görüntüsü dahil) `dosyaEkle` ile bekleyenlere eklenir, hemen gönderilmez.
+ */
 export function Yazma({
   alan,
+  secici,
   metin,
   yaz,
   tus,
   gonder,
+  gonderilebilir,
   duzenleniyor,
   emojiAcik,
   emojiDegistir,
-  dosyaSec,
+  dosyaEkle,
 }: {
   alan: RefObject<HTMLTextAreaElement | null>;
+  /** Gizli dosya seçme alanı: "Başka dosya ekle" düğmesi de bunu açar. */
+  secici: RefObject<HTMLInputElement | null>;
   metin: string;
   yaz: (metin: string) => void;
   tus: (e: KeyboardEvent<HTMLTextAreaElement>) => void;
   gonder: () => void;
+  /** Gönderilecek yazı ya da bekleyen dosya var. */
+  gonderilebilir: boolean;
   duzenleniyor: boolean;
   emojiAcik: boolean;
   emojiDegistir: () => void;
-  dosyaSec: () => void;
+  dosyaEkle: (dosyalar: FileList, yapistirma?: boolean) => void;
 }) {
   return (
     <div className="yazma">
+      <input
+        ref={secici}
+        type="file"
+        multiple
+        hidden
+        tabIndex={-1}
+        aria-label="Eklenecek dosyalar"
+        onChange={(e) => {
+          if (e.target.files?.length) dosyaEkle(e.target.files);
+          // Aynı dosya yeniden seçilebilsin.
+          e.target.value = '';
+        }}
+      />
       <button
         className="ikon-dugme dolgu"
         style={{ width: 44, height: 44, borderRadius: 14 }}
-        aria-label="Dosya gönder"
-        title="Dosya gönder (en çok 95 MB) — dosyayı pencereye sürükleyip de bırakabilirsiniz"
-        onClick={dosyaSec}
+        aria-label="Dosya ekle"
+        title="Dosya ekle (en çok 95 MB). Dosyayı pencereye sürükleyip bırakabilir ya da yapıştırabilirsiniz; Gönder’e basınca gider."
+        disabled={duzenleniyor}
+        onClick={() => secici.current?.click()}
       >
         <Ikon ad="atac" boyut={20} />
       </button>
@@ -494,6 +777,12 @@ export function Yazma({
           autoFocus
           onChange={(e) => yaz(e.target.value)}
           onKeyDown={tus}
+          onPaste={(e) => {
+            // Yapıştırılan dosya ya da ekran görüntüsü bekleyenlere eklenir; yazı olağan biçimde kutuya yapışır.
+            if (duzenleniyor || e.clipboardData.files.length === 0) return;
+            e.preventDefault();
+            dosyaEkle(e.clipboardData.files, true);
+          }}
         />
       </label>
       <button
@@ -501,7 +790,7 @@ export function Yazma({
         aria-label={duzenleniyor ? 'Değişikliği kaydet' : 'Gönder'}
         title={duzenleniyor ? 'Değişikliği kaydet (Enter)' : 'Gönder (Enter)'}
         onClick={gonder}
-        disabled={!metin.trim()}
+        disabled={!gonderilebilir}
       >
         <Ikon ad="gonder" boyut={19} />
       </button>

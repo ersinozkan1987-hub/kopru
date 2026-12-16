@@ -263,6 +263,79 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     const hedef = join(b.dizin, 'inen.txt');
     await b.c.mesaj.dosyaKaydet(aId, gelen.kayit.mesaj_id, hedef);
     expect(await readFile(hedef, 'utf8')).toBe('gizli rapor içeriği');
+    // Fotoğraf olmayan dosya pencerede açılmaz; yalnızca kaydedilir.
+    await expect(b.c.mesaj.dosyaOku(aId, gelen.kayit.mesaj_id)).rejects.toThrow('programda açılamaz');
+  });
+
+  /**
+   * Verilen dosya adlarını ya da metinleri taşıyan mesajları iki tarafın geçmişinden kaldırır ("benden sil"): sonraki
+   * testler a ile b'nin yazışmasını baştan sona karşılaştırır, aradaki deneme mesajları orada görünmemelidir.
+   */
+  async function yazismadanKaldir(icerikler: string[]) {
+    for (const [x, karsi] of [
+      [a, b.c.ben!.id],
+      [b, a.c.ben!.id],
+    ] as const)
+      for (const m of await x.c.mesaj.gecmis(karsi)) if (icerikler.includes(m.dosya?.ad ?? m.metin ?? '')) await x.c.mesaj.mesajSil(karsi, m.mesaj_id);
+  }
+
+  it('fotoğraf önizlemesiyle gider ve alıcıda belleğe çözülerek açılır; biçimi uymayan önizleme mesaja konmaz', async () => {
+    const [aId, bId] = [a.c.ben!.id, b.c.ben!.id];
+    const icerik = Buffer.from('fotoğraf yerine geçen baytlar');
+    await writeFile(join(a.dizin, 'ev.jpg'), icerik);
+    const onizleme = `/9j/${Buffer.from('küçültülmüş resim').toString('base64')}`;
+    await a.c.mesaj.dosyaGonder(bId, join(a.dizin, 'ev.jpg'), { onizleme });
+    const gelen = await b.olay('mesaj', (o) => o.kayit.dosya?.ad === 'ev.jpg');
+    // Önizleme mesajla birlikte, uçtan uca şifreli gelir; balonda bu gösterilir.
+    expect(gelen.kayit.dosya).toMatchObject({ ad: 'ev.jpg', boyut: icerik.length, onizleme });
+    const acilan = await b.c.mesaj.dosyaOku(aId, gelen.kayit.mesaj_id);
+    expect(acilan.tur).toBe('image/jpeg');
+    expect(Buffer.from(acilan.veri).equals(icerik)).toBe(true);
+
+    // JPEG olmayan ya da sınırı aşan önizleme atılır; dosya yine gider, alıcıda adıyla görünür.
+    await writeFile(join(a.dizin, 'ev2.jpg'), icerik);
+    await a.c.mesaj.dosyaGonder(bId, join(a.dizin, 'ev2.jpg'), { onizleme: 'PHN2Zz48L3N2Zz4=' });
+    const ikinci = await b.olay('mesaj', (o) => o.kayit.dosya?.ad === 'ev2.jpg');
+    expect(ikinci.kayit.dosya).not.toHaveProperty('onizleme');
+    await yazismadanKaldir(['ev.jpg', 'ev2.jpg']);
+  });
+
+  it('eklenen dosyalar sırayla, ardından açıklama gider; sıradaki dosya iptal edilebilir, ilerleme pencereye duyurulur', async () => {
+    const [aId, bId] = [a.c.ben!.id, b.c.ben!.id];
+    const dosya = async (ad: string) => {
+      await writeFile(join(a.dizin, ad), `içerik: ${ad}`);
+      return { id: randomUUID(), yol: join(a.dizin, ad), ad, boyut: (await stat(join(a.dizin, ad))).size };
+    };
+    const [bir, iki, uc] = [await dosya('bir.txt'), await dosya('iki.txt'), await dosya('uc.txt')];
+    const once = b.olaylar.length;
+    const is = a.c.mesaj.topluGonder(bId, [bir, iki, uc], 'belgeler ekte');
+    // Sıraya alınan dosyalar hemen listededir; pencere onları buradan çizer.
+    expect(a.c.mesaj.yuklemeListesi(bId).map((y) => [y.ad, y.durum])).toEqual([
+      ['bir.txt', 'sirada'],
+      ['iki.txt', 'sirada'],
+      ['uc.txt', 'sirada'],
+    ]);
+    // Sırası gelmemiş dosya kuyruktan çıkarılır: gönderilmez.
+    a.c.mesaj.yuklemeIptal(bId, iki.id);
+    expect(a.c.mesaj.yuklemeListesi(bId).map((y) => y.ad)).toEqual(['bir.txt', 'uc.txt']);
+    await is;
+    expect(a.c.mesaj.yuklemeListesi(bId)).toEqual([]);
+    await b.olay('mesaj', (o) => o.kayit.metin === 'belgeler ekte');
+    const gelenler = b.olaylar.slice(once).flatMap((o) => (o.t === 'mesaj' && o.kisi_id === aId ? [o.kayit.dosya?.ad ?? o.kayit.metin] : []));
+    expect(gelenler).toEqual(['bir.txt', 'uc.txt', 'belgeler ekte']);
+    const duyurular = a.olaylar.flatMap((o) => (o.t === 'yuklemeler' && o.kisi_id === bId ? [o.liste] : []));
+    expect(duyurular.some((l) => l.some((y) => y.durum === 'yukleniyor'))).toBe(true);
+    expect(duyurular.at(-1)).toEqual([]);
+
+    // Hiçbir dosya gitmediyse açıklama da gitmez: "ekte" diyen yazı eksiz kalmasın.
+    const tek = await dosya('gitmeyen.txt');
+    const iptalEdilen = a.c.mesaj.topluGonder(bId, [tek], 'bu yazı gitmemeli');
+    a.c.mesaj.yuklemeIptal(bId, tek.id);
+    await iptalEdilen;
+    const kalan = (await a.c.mesaj.gecmis(bId)).map((m) => m.metin ?? m.dosya?.ad);
+    expect(kalan).not.toContain('gitmeyen.txt');
+    expect(kalan).not.toContain('bu yazı gitmemeli');
+    await yazismadanKaldir(['bir.txt', 'uc.txt', 'belgeler ekte']);
   });
 
   it('grup mesajı üyelere ulaşır; herkes alınca tik ilerler', async () => {
@@ -700,7 +773,9 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     const ag = ic(b).oturum.ag;
     const baglanti = () => b.olaylar.filter((o) => o.t === 'baglanti').length;
     const [oncekiBaglanti, oncekiBildirim] = [baglanti(), b.bildirimMetinleri.length];
+    // Sohbet penceresi önde: o ana dek gelenler okunmuştur.
     b.c.ondekiSohbet = aId;
+    await b.c.mesaj.okundu(aId);
     b.c.kilitle();
     expect(b.c.asama).toBe('kilitli');
     // Kilitlenince öndeki sohbet de bırakılır: gelen mesaj okunmuş sayılmaz, bildirim çıkar.
@@ -717,7 +792,9 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     expect(baglanti()).toBe(oncekiBaglanti);
     expect((await b.c.mesaj.gecmis(aId)).at(-1)?.metin).toBe('kilitlendikten sonra');
     await a.c.mesaj.mesajGonder(bId, 'kilit açıkken');
-    await bekle(() => b.bildirimMetinleri.includes('kilit açıkken'), 'metinli bildirim');
+    // Bildirimdeki sayı sohbetin okunmamış toplamıdır (kilitliyken gelen mesaj da henüz okunmadı): bildirim, aynı
+    // sohbetin önceki bildiriminin yerine geçer.
+    await bekle(() => b.bildirimMetinleri.includes('2 yeni mesaj — kilit açıkken'), 'metinli bildirim');
   });
 
   it('hesap varken yeni giriş yapılamaz: kilitliyken gelen giriş isteği kimliği değiştirmez, kilidi açmaz, sunucuya gitmez', async () => {

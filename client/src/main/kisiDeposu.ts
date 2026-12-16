@@ -128,6 +128,10 @@ export class KisiDeposu {
     this.okunmamis.set(id, (this.okunmamis.get(id) ?? 0) + 1);
   }
 
+  okunmamisSayisi(id: number) {
+    return this.okunmamis.get(id) ?? 0;
+  }
+
   okundu(id: number) {
     this.okunmamis.delete(id);
   }

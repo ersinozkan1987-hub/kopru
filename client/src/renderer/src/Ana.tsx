@@ -182,6 +182,12 @@ export function Ana() {
         </button>
       </div>
 
+      {ben?.durum === 'mesgul' && (
+        <div className="bilgi-serit" role="status">
+          <Ikon ad="sessiz" boyut={16} />
+          Meşgul: mesaj bildirimi ve ses kapalı
+        </div>
+      )}
       {yeniCihazlar.length > 0 && (
         <button className="okunmamis-serit" onClick={() => setBilgisayarlar(true)}>
           <Ikon ad="uyari" boyut={16} />

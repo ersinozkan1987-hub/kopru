@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Locator, Page } from 'playwright-core';
 import type { Api } from '../src/ortak';
@@ -144,6 +147,185 @@ describe('mesajlaşma', () => {
   });
 });
 
+/** Ana penceredeki "Okunmamış" bölümü: başlığı ve satırları. */
+const okunmamisBolumu = (p: Program) => p.ana.locator('.grup-baslik.vurgulu').locator('..');
+/** Sohbet penceresini × ile kapatır ve kapanmasını bekler. */
+const sohbetiKapat = (p: Program, s: Page) => Promise.all([s.waitForEvent('close'), pencereyiKapat(p, s)]);
+/** Görev çubuğunda yanıp sönmenin kaç kez başlatıldığı. */
+const yananSayisi = async (p: Program) => (await p.yanipSonmeler()).filter((y) => y.ac).length;
+const AYSEDEN = (metin: string) => ({ baslik: expect.stringContaining('Ayşe DENEME'), metin });
+
+describe('yeni mesaj işaretleri', () => {
+  it('program arkadayken gelen mesaj: bildirim çıkar, simge kısa süre yanıp söner, sayı simgede ve başlıkta kalır; sohbet "Okunmamış" bölümüne girer', async () => {
+    // Burak'ın sohbet penceresi kapalı: gelen mesaj okunmamış kalır.
+    await sohbetiKapat(burak, burakinSohbeti);
+    const [onceBildirim, onceYanan] = [(await burak.bildirimler()).length, (await burak.yanipSonmeler()).length];
+    await mesajYaz(ayseninSohbeti, 'Birinci');
+
+    const bolum = okunmamisBolumu(burak);
+    await bolum.locator('.satir.okunmamis', { hasText: 'Ayşe DENEME' }).locator('.alt-yazi', { hasText: 'Birinci' }).waitFor();
+    expect(await bolum.locator('.grup-baslik .sayi').textContent()).toContain('1 sohbet · 1 mesaj');
+    await expect.poll(() => burak.anaBaslik()).toBe('(1) Köprü');
+    expect((await burak.rozetler()).at(-1)).toBe('1 okunmamış mesaj');
+    expect((await burak.bildirimler()).slice(onceBildirim)).toEqual([AYSEDEN('Birinci')]);
+    // Yanıp sönme başlar ve yaklaşık 3 saniye sonra kendiliğinden durur; sayı yerinde kalır.
+    const ana = burak.ana.url();
+    expect((await burak.yanipSonmeler()).slice(onceYanan)).toContainEqual({ adres: ana, ac: true });
+    await expect.poll(async () => (await burak.yanipSonmeler()).slice(onceYanan).at(-1), { timeout: 6000 }).toEqual({ adres: ana, ac: false });
+    expect(await burak.anaBaslik()).toBe('(1) Köprü');
+  });
+
+  it('aynı sohbetin yeni bildirimi eskisinin yerine geçer; sohbet açılınca "Yeni mesajlar" çizgisi ilk okunmamışın üstünde durur, bildirim ve sayı kalkar', async () => {
+    await mesajYaz(ayseninSohbeti, 'İkinci');
+    await expect.poll(async () => (await burak.bildirimler()).at(-1)).toEqual(AYSEDEN('2 yeni mesaj — İkinci'));
+    expect(await burak.kapananBildirimler()).toContainEqual(AYSEDEN('Birinci'));
+    expect(await burak.kapananBildirimler()).not.toContainEqual(AYSEDEN('2 yeni mesaj — İkinci'));
+    await expect.poll(() => burak.anaBaslik()).toBe('(2) Köprü');
+    expect((await burak.rozetler()).at(-1)).toBe('2 okunmamış mesaj');
+
+    burakinSohbeti = await sohbetAc(burak, 'Ayşe DENEME');
+    // Çizgi, okunmamış iki mesajın ilkinin hemen üstündedir.
+    const cizgi = burakinSohbeti.locator('.yeni-cizgi');
+    await cizgi.waitFor();
+    expect(await cizgi.textContent()).toBe('Yeni mesajlar');
+    expect(await cizgi.evaluate((e) => e.nextElementSibling?.textContent ?? '')).toContain('Birinci');
+    // Sohbet okundu: bildirim bildirim alanından kalkar, sayı silinir, bölüm kaybolur.
+    await expect.poll(() => burak.kapananBildirimler()).toContainEqual(AYSEDEN('2 yeni mesaj — İkinci'));
+    await expect.poll(() => burak.anaBaslik()).toBe('Köprü');
+    expect((await burak.rozetler()).at(-1)).toBe('');
+    await burak.ana.locator('.grup-baslik.vurgulu').waitFor({ state: 'detached' });
+  });
+
+  it('ana pencere öndeyken gelen mesaj araya girmez: bildirim ve yanıp sönme yok, sohbet "Okunmamış" bölümünde görünür', async () => {
+    await sohbetiKapat(burak, burakinSohbeti);
+    await burak.ondeSay(burak.ana);
+    try {
+      const [onceBildirim, onceYanan] = [(await burak.bildirimler()).length, await yananSayisi(burak)];
+      await mesajYaz(ayseninSohbeti, 'Üçüncü');
+      await okunmamisBolumu(burak).locator('.satir', { hasText: 'Ayşe DENEME' }).locator('.alt-yazi', { hasText: 'Üçüncü' }).waitFor();
+      await expect.poll(() => burak.anaBaslik()).toBe('(1) Köprü');
+      // Bildirim, mesaj listeye girmeden önce karara bağlanır: satır göründüyse artık çıkmaz.
+      expect((await burak.bildirimler()).length).toBe(onceBildirim);
+      expect(await yananSayisi(burak)).toBe(onceYanan);
+    } finally {
+      await burak.ondeSay(null);
+    }
+  });
+
+  it('Meşgul’de bildirim çıkmaz ama simge yine kısa süre yanıp söner ve sayı artar; ana pencere bildirimlerin kapalı olduğunu söyler', async () => {
+    // Burak'ın sohbet penceresi hâlâ kapalı; önceki mesaj okunmadı.
+    await durumSec(burak, 'mesgul');
+    await burak.ana.locator('.bilgi-serit', { hasText: 'Meşgul: mesaj bildirimi ve ses kapalı' }).waitFor();
+    const [onceBildirim, onceYanan] = [(await burak.bildirimler()).length, await yananSayisi(burak)];
+    await mesajYaz(ayseninSohbeti, 'Dördüncü');
+    await expect.poll(() => burak.anaBaslik()).toBe('(2) Köprü');
+    expect(await yananSayisi(burak)).toBe(onceYanan + 1);
+    expect((await burak.bildirimler()).length).toBe(onceBildirim);
+
+    await durumSec(burak, 'cevrimici');
+    await burak.ana.locator('.bilgi-serit').waitFor({ state: 'detached' });
+    await kisiDurumu(ayse, 'Burak DENEME', 'cevrimici');
+    burakinSohbeti = await sohbetAc(burak, 'Ayşe DENEME');
+    await expect.poll(() => burak.anaBaslik()).toBe('Köprü');
+  });
+
+  it('yukarıda eski mesajlar okunurken gelen mesaj kullanıcıyı alta çekmez; "yeni mesaj" düğmesi sayar ve en alta indirir', async () => {
+    // Mesaj kutusu kayacak kadar dolsun.
+    for (let i = 1; i <= 12; i++) await mesajYaz(ayseninSohbeti, `Satır ${String(i).padStart(2, '0')}`);
+    await burakinSohbeti.locator('.balon.gelen', { hasText: 'Satır 12' }).waitFor();
+    const kutu = burakinSohbeti.locator('.mesajlar');
+    const dugme = burakinSohbeti.locator('.asagi-dugme');
+    expect(await dugme.count()).toBe(0);
+    await kutu.evaluate((k) => void (k.scrollTop = 0));
+    await mesajYaz(ayseninSohbeti, 'Aşağıda bir');
+    await dugme.waitFor();
+    expect(await dugme.textContent()).toBe('1 yeni mesaj');
+    await mesajYaz(ayseninSohbeti, 'Aşağıda iki');
+    await expect.poll(() => dugme.textContent()).toBe('2 yeni mesaj');
+    expect(await kutu.evaluate((k) => k.scrollTop)).toBe(0);
+
+    await dugme.click();
+    await dugme.waitFor({ state: 'detached' });
+    await expect.poll(() => kutu.evaluate((k) => k.scrollHeight - k.scrollTop - k.clientHeight)).toBeLessThan(2);
+  });
+});
+
+describe('dosya gönderme', () => {
+  /** Gerçek bir PNG (1×1 piksel): programın küçültüp önizlemesini çıkarabileceği en küçük fotoğraf. */
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  let dizin: string;
+  const gelenler = () => burakinSohbeti.locator('.balon-satir.gelen');
+
+  beforeAll(async () => {
+    dizin = await mkdtemp(join(tmpdir(), 'kopru-program-dosya-'));
+    await writeFile(join(dizin, 'ev.png'), PNG);
+    await writeFile(join(dizin, 'not.txt'), 'toplantı notu');
+    await writeFile(join(dizin, 'fazla.txt'), 'gitmeyecek');
+  });
+  afterAll(() => rm(dizin, { recursive: true, force: true }));
+
+  it('seçilen dosyalar hemen gitmez: yazma alanının üstünde bekler, çıkarılabilir; Gönder’e basınca dosyalar, ardından açıklama gider', async () => {
+    const once = await gelenler().count();
+    await ayseninSohbeti.locator('.yazma input[type=file]').setInputFiles(['ev.png', 'not.txt', 'fazla.txt'].map((ad) => join(dizin, ad)));
+    const bekleyen = ayseninSohbeti.locator('.bekleyen');
+    await bekleyen.locator('.bekleyen-ust b', { hasText: '3 dosya' }).waitFor();
+    // Fotoğrafın küçük önizlemesi kartında görünür; istenmeyen dosya çıkarılır.
+    await bekleyen.locator('.bekleyen-resim').waitFor();
+    await bekleyen.getByRole('button', { name: 'fazla.txt dosyasını çıkar' }).click();
+    await bekleyen.locator('.bekleyen-ust b', { hasText: '2 dosya' }).waitFor();
+    // Gönder'e basılmadı: karşı tarafa hiçbir şey gitmedi, gönderenin penceresinde yeni balon yok.
+    expect(await gelenler().count()).toBe(once);
+    expect(await ayseninSohbeti.locator('.balon.giden .dosya-kart, .balon.giden .foto').count()).toBe(0);
+
+    await ayseninSohbeti.getByPlaceholder('Mesaj yazın…').fill('Belgeler ekte');
+    await ayseninSohbeti.getByRole('button', { name: 'Gönder', exact: true }).click();
+    await bekleyen.waitFor({ state: 'detached' });
+    await burakinSohbeti.locator('.balon.gelen', { hasText: 'Belgeler ekte' }).waitFor();
+    // Sıra: fotoğraf (önizlemesiyle), dosya (adıyla), açıklama.
+    expect(await gelenler().count()).toBe(once + 3);
+    await gelenler().nth(once).locator('.foto img').waitFor();
+    expect(await gelenler().nth(once + 1).locator('.dosya-ad').textContent()).toBe('not.txt');
+    expect(await gelenler().nth(once + 2).locator('.metin').textContent()).toBe('Belgeler ekte');
+    expect(await burakinSohbeti.locator('.balon', { hasText: 'fazla.txt' }).count()).toBe(0);
+    // Yükleme bitti: gönderenin penceresinde ilerleme balonu kalmaz, dosyalar gerçek balonlarıyla durur.
+    await ayseninSohbeti.locator('.balon.yukleme').waitFor({ state: 'detached' });
+    await ayseninSohbeti.locator('.balon.giden .foto img').waitFor();
+  });
+
+  it('fotoğrafa tıklayınca pencerede büyür: indirilip çözülen asıl resim gösterilir; Esc kapatır', async () => {
+    await burakinSohbeti.locator('.balon.gelen .foto').last().click();
+    const gorunum = burakinSohbeti.locator('.foto-gorunum');
+    const resim = gorunum.locator('.foto-alan img');
+    await resim.waitFor();
+    expect(await gorunum.locator('.foto-bilgi b').textContent()).toBe('ev.png');
+    await expect.poll(() => resim.evaluate((r) => [(r as HTMLImageElement).naturalWidth, (r as HTMLImageElement).naturalHeight])).toEqual([1, 1]);
+    await burakinSohbeti.keyboard.press('Escape');
+    await gorunum.waitFor({ state: 'detached' });
+  });
+
+  it('yapıştırılan ekran görüntüsü de bekler; tarihli bir adla, önizlemesiyle gider', async () => {
+    const once = await gelenler().count();
+    await ayseninSohbeti.getByPlaceholder('Mesaj yazın…').evaluate((kutu, b64) => {
+      const pano = new DataTransfer();
+      pano.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], 'image.png', { type: 'image/png' }));
+      kutu.dispatchEvent(new ClipboardEvent('paste', { clipboardData: pano, bubbles: true, cancelable: true }));
+    }, PNG.toString('base64'));
+    const bekleyen = ayseninSohbeti.locator('.bekleyen');
+    await bekleyen.locator('.dosya-ad', { hasText: /^Ekran görüntüsü .+\.png$/ }).waitFor();
+    expect(await gelenler().count()).toBe(once);
+    // Yazı yokken de gönderilir.
+    await ayseninSohbeti.getByRole('button', { name: 'Gönder', exact: true }).click();
+    await bekleyen.waitFor({ state: 'detached' });
+    await gelenler().nth(once).locator('.foto img').waitFor();
+    await gelenler().nth(once).locator('.foto').click();
+    const gorunum = burakinSohbeti.locator('.foto-gorunum');
+    await gorunum.locator('.foto-alan img').waitFor();
+    expect(await gorunum.locator('.foto-bilgi b').textContent()).toMatch(/^Ekran görüntüsü .+\.png$/);
+    await burakinSohbeti.keyboard.press('Escape');
+    await gorunum.waitFor({ state: 'detached' });
+  });
+});
+
 describe('durum ve kilit', () => {
   it('elle seçilen durum karşı tarafın listesinde görünür', async () => {
     await kisiDurumu(burak, 'Ayşe DENEME', 'cevrimici');
@@ -178,18 +360,28 @@ describe('durum ve kilit', () => {
     await mesajYaz(burakinSohbeti, 'Gizli kalmalı');
     await expect.poll(async () => (await ayse.bildirimler()).length).toBeGreaterThan(once);
     expect(JSON.stringify((await ayse.bildirimler()).slice(once))).not.toContain('Gizli kalmalı');
+    // Kilit ekranı kaç mesajın beklediğini yazar; kimden geldiğini ve metnini yazmaz. Sayı başlıkta da durur.
+    const bekleyen = ayse.ana.locator('.bekleyen-mesaj');
+    await bekleyen.waitFor();
+    expect(await bekleyen.textContent()).toBe('1 yeni mesaj bekliyor');
+    expect(await ayse.ana.locator('body').innerText()).not.toMatch(/Burak|Gizli/);
+    expect(await ayse.anaBaslik()).toBe('(1) Köprü');
     await kilidiAc(ayse);
     await ayseninSohbeti.locator('.balon.gelen', { hasText: 'Gizli kalmalı' }).waitFor();
   });
 
   it('Köprü kilitlenince daha önce çıkmış mesaj bildirimleri kapatılır: mesajın metni bildirim alanında kalmaz', async () => {
-    // Burak'ın bildirim alanında, kilit açıkken gelen ilk mesajın metni duruyor.
-    const ilk = { baslik: expect.stringContaining('Ayşe DENEME'), metin: 'Dosya hazır mı?' };
-    expect(await burak.kapananBildirimler()).not.toContainEqual(ilk);
+    // Burak'ın sohbet penceresi kapalıyken gelen mesaj okunmamış kalır: bildirimi, metniyle, bildirim alanında durur.
+    await sohbetiKapat(burak, burakinSohbeti);
+    await mesajYaz(ayseninSohbeti, 'Kilitten önce');
+    const acik = AYSEDEN('Kilitten önce');
+    await expect.poll(() => burak.bildirimler()).toContainEqual(acik);
+    expect(await burak.kapananBildirimler()).not.toContainEqual(acik);
     await burak.ekraniKilitle();
     await burak.ana.getByRole('heading', { name: 'Tekrar hoş geldiniz' }).waitFor();
-    expect(await burak.kapananBildirimler()).toContainEqual(ilk);
+    expect(await burak.kapananBildirimler()).toContainEqual(acik);
     await kilidiAc(burak);
+    burakinSohbeti = await sohbetAc(burak, 'Ayşe DENEME');
     await kendiDurumu(burak, 'cevrimici');
     await kisiDurumu(ayse, 'Burak DENEME', 'cevrimici');
   });
@@ -336,6 +528,8 @@ describe('kişi ekleme', () => {
     await mesajYaz(ayseninCoklusu, 'Üçümüz bakalım');
 
     for (const p of [burak, cem]) await kisiSatiri(p, COKLU).locator('.alt-yazi', { hasText: 'Üçümüz bakalım' }).waitFor();
+    // Art arda ikinci mesaj: grup görünümünde yazanın adı ikisinin başında bir kez durur (aşağıda Burak'ın penceresinde).
+    await mesajYaz(ayseninCoklusu, 'İkinci mesaj');
     // Kişisel sohbet yerinde durur, çoklu sohbetin mesajı ona karışmaz.
     await ayseninSohbeti.locator('.balon.gelen', { hasText: 'Hazır, gönderiyorum' }).waitFor();
     expect(await ayseninSohbeti.locator('.balon', { hasText: 'Üçümüz bakalım' }).count()).toBe(0);
@@ -354,12 +548,28 @@ describe('kişi ekleme', () => {
     await cikilanSatir(cem).waitFor();
     const okunan = await grupSohbetiAc(cem, COKLU, true);
     await okunan.locator('.profil-ad', { hasText: COKLU }).waitFor();
-    await okunan.locator('.balon.gelen', { hasText: 'Üçümüz bakalım' }).locator('.balon-gonderen', { hasText: 'Ayşe DENEME' }).waitFor();
+    await okunan.locator('.balon.gelen', { hasText: 'Üçümüz bakalım' }).waitFor();
+    await okunan.locator('.yazan', { hasText: 'Ayşe DENEME' }).waitFor();
     expect(await okunan.getByPlaceholder('Mesaj yazın…').count()).toBe(0);
     await pencereyiKapat(cem, okunan);
 
     // Sohbeti açan Ayşe'ydi; kişiyi Burak ekler.
     const burakinCoklusu = await grupSohbetiAc(burak, COKLU);
+    // Grup mesajında yazanın adı ve ünvanı art arda mesajlarının başında bir kez durur. Herkes aynı vakıftan olduğu için
+    // vakıf yazılmaz. Ada tıklayınca kişi kartı açılır.
+    await burakinCoklusu.locator('.balon.gelen', { hasText: 'İkinci mesaj' }).waitFor();
+    const yazan = burakinCoklusu.locator('.yazan');
+    expect(await yazan.count()).toBe(1);
+    expect(await yazan.locator('.yazan-yazi').textContent()).toBe('Ayşe DENEME · Büro Görevlisi');
+    expect(await burakinCoklusu.locator('.balon-satir.gelen.grupta').count()).toBe(2);
+    await yazan.click();
+    const kart = burakinCoklusu.locator('.kisi-karti');
+    await kart.waitFor();
+    expect(await kart.locator('.kisi-karti-bilgi').innerText()).toMatch(/Ayşe DENEME[\s\S]*Büro Görevlisi[\s\S]*DENEME SYDV/);
+    await kart.getByRole('button', { name: 'Mesaj yaz' }).waitFor();
+    await burakinCoklusu.keyboard.press('Escape');
+    await kart.waitFor({ state: 'detached' });
+
     await burakinCoklusu.getByRole('button', { name: 'Kişi ekle', exact: true }).click();
     await kisiSec(burakinCoklusu.getByRole('dialog', { name: 'Çoklu sohbet' }), 'Cem DENEME');
     await ayseninCoklusu.locator('.cip.bilgi', { hasText: 'Cem DENEME sohbete eklendi' }).waitFor();

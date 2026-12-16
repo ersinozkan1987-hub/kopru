@@ -10,6 +10,8 @@ import {
   grupMu,
   grupSohbeti,
   IcerikSema,
+  ONIZLEME_BICIM,
+  ONIZLEME_UST,
   SILME_SURESI_MS,
   sohbetGrubu,
   YANIT_OZET_UST,
@@ -23,14 +25,14 @@ import {
   type SunucuMesaj,
   type YanitBilgisi,
 } from '@sydv/shared';
-import { ILETME_UST, type GecmisKayit, type Olay } from '../ortak';
+import { GORUNTU_UST, goruntuTuru, ILETME_UST, type GecmisKayit, type Olay, type Yukleme } from '../ortak';
 import { AgHatasi, type Ag } from './ag';
 import { AnahtarDefteri } from './anahtarlar';
 import { kimlikYaz, type Kimlik } from './depo';
 import { DUZENLEME_UST, GecmisPaketSema, type DepoKayit, type Gecmis, type GecmisPaketi } from './gecmis';
 import { yutVeKaydet } from './gunluk';
 import type { KisiDeposu } from './kisiDeposu';
-import { dosyaCoz, dosyaSifrele, guvenlikNumarasi, paketCoz, paketSifrele, ZarfHatasi } from './kripto';
+import { dosyaCoz, dosyaCozBellege, dosyaSifrele, guvenlikNumarasi, paketCoz, paketSifrele, ZarfHatasi } from './kripto';
 import { MesajHatti, TOPLU_UST } from './mesajHatti';
 import { oturumBozuk, type SignalDepo, type SignalZarfi } from './signal';
 
@@ -45,7 +47,24 @@ export interface Bildirim {
   kilitliyken?: string;
   /** Hesabın güvenliğiyle ilgili uyarı (yeni giriş isteği, hesaba eklenen cihaz): "Meşgul" durumu bunu susturmaz. */
   onemli?: true;
+  /**
+   * Yeni mesaj bildirimi: mesaj ana penceredeki listede de görünür (sohbetin okunmamış sayısı arttı). Ana pencere
+   * öndeyken çıkmaz; aynı sohbetin yenisi eskisinin yerine geçer ve sohbet okununca kapatılır.
+   */
+  listede?: true;
 }
+
+/** Gönderilmek üzere sıraya alınan dosya. `temizle`: iş bitince (gitse de gitmese de) çağrılır; geçici dosyayı siler. */
+export interface GonderilecekDosya {
+  id: string;
+  yol: string;
+  ad: string;
+  boyut: number;
+  onizleme?: string | undefined;
+  temizle?: (() => Promise<void>) | undefined;
+}
+
+type YuklemeIsi = GonderilecekDosya & Pick<Yukleme, 'yuzde' | 'durum' | 'hata'> & { iptal: AbortController };
 
 export type Zarf = Extract<SunucuMesaj, { t: 'zarf' }>;
 
@@ -109,7 +128,7 @@ export class Mesajlasma {
   private readonly onarilan = new Map<string, number>();
   /** Çözemeyen alıcı için yeniden gönderilen mesajlar ("mesaj:kullanıcı"): aynı mesaj aynı kişi için bir kez yeniden gider. */
   private readonly yenidenGiden = new Set<string>();
-  /** İşlenen partide gelen mesajların bildirimleri: sohbet → son bildirim ve mesaj sayısı. Parti bitince çıkarılır. */
+  /** İşlenen partide gelen mesajların bildirimleri: sohbet → son bildirim ve sohbetin okunmamış sayısı. Parti bitince çıkarılır. */
   private readonly partiBildirimleri = new Map<number, { sohbetId: number; baslik: string; metin: string; sayi: number }>();
 
   constructor(private readonly b: MesajBaglami) {
@@ -252,8 +271,9 @@ export class Mesajlasma {
   }
 
   /**
-   * Partide biriken yeni mesaj bildirimleri: sohbet başına bir bildirim (birden çok mesaj geldiyse sayısıyla, son
-   * mesajın metniyle); çok sohbetten geldiyse hepsi için tek özet. Birikim açılışta yüzlerce bildirim açmaz.
+   * Partide biriken yeni mesaj bildirimleri: sohbet başına bir bildirim (sohbette birden çok okunmamış varsa sayısıyla,
+   * son mesajın metniyle); çok sohbetten geldiyse hepsi için tek özet. Birikim açılışta yüzlerce bildirim açmaz.
+   * Sayı sohbetin okunmamış toplamıdır: bildirim, aynı sohbetin önceki bildiriminin yerine geçer (bkz. Bildirim.listede).
    */
   private bildirimleriCikar() {
     const l = [...this.partiBildirimleri.values()];
@@ -261,11 +281,13 @@ export class Mesajlasma {
     if (this.kapali) return;
     if (l.length > BILDIRIM_SOHBET_UST) {
       const toplam = l.reduce((t, b) => t + b.sayi, 0);
-      return this.b.bildirim({ sohbetId: SOHBETSIZ, baslik: 'Yeni mesajlar', metin: `${l.length} sohbette ${toplam} yeni mesaj` });
+      return this.b.bildirim({ sohbetId: SOHBETSIZ, baslik: 'Yeni mesajlar', metin: `${l.length} sohbette ${toplam} yeni mesaj`, listede: true });
     }
     for (const { sayi, ...b } of l)
       this.b.bildirim(
-        sayi > 1 ? { ...b, metin: `${sayi} yeni mesaj — ${b.metin}`, kilitliyken: `${sayi} yeni mesaj` } : { ...b, kilitliyken: 'Yeni mesaj' },
+        sayi > 1
+          ? { ...b, metin: `${sayi} yeni mesaj — ${b.metin}`, kilitliyken: `${sayi} yeni mesaj`, listede: true }
+          : { ...b, kilitliyken: 'Yeni mesaj', listede: true },
       );
   }
 
@@ -554,7 +576,7 @@ export class Mesajlasma {
       sohbetId,
       baslik: grupta ? (this.kisiler.grup(sohbetGrubu(sohbetId))?.ad ?? 'Grup') : ad || 'Yeni mesaj',
       metin: grupta && ad ? `${ad}: ${bildirimMetni}` : bildirimMetni,
-      sayi: (this.partiBildirimleri.get(sohbetId)?.sayi ?? 0) + 1,
+      sayi: this.kisiler.okunmamisSayisi(sohbetId),
     });
   }
 
@@ -786,17 +808,147 @@ export class Mesajlasma {
     await this.hat.gonder(sohbetId, icerik);
   }
 
-  async dosyaGonder(sohbetId: number, yol: string) {
+  /**
+   * Dosyayı şifreler, yükler ve mesajını gönderir. `ad`: gösterilecek ad (yoksa dosyanın kendi adı); `onizleme`:
+   * fotoğrafın küçük önizlemesi (biçimi ya da boyutu uymuyorsa mesaja konmaz, dosya yine gider); `sinyal`
+   * durdurulursa yükleme kesilir ve mesaj gönderilmez; `ilerleme` yüklenen yüzdeyi alır.
+   */
+  async dosyaGonder(
+    sohbetId: number,
+    yol: string,
+    s: { ad?: string | undefined; onizleme?: string | undefined; sinyal?: AbortSignal | undefined; ilerleme?: ((yuzde: number) => void) | undefined } = {},
+  ) {
     this.kendisiDegil(sohbetId);
-    const boyut = (await stat(yol)).size;
-    if (boyut > DOSYA_UST_SINIR) throw new Error(`Dosya ${DOSYA_UST_SINIR / MB} MB sınırını aşıyor`);
+    const bilgi = await stat(yol);
+    if (!bilgi.isFile()) throw new Error('Klasör gönderilemez; dosya seçin');
+    if (bilgi.size > DOSYA_UST_SINIR) throw new Error(`Dosya ${DOSYA_UST_SINIR / MB} MB sınırını aşıyor`);
     if (this.kapali || !this.b.ag.bagli) throw new Error('Dosya göndermek için sunucuya bağlı olmalısınız');
+    const onizleme = s.onizleme && s.onizleme.length <= ONIZLEME_UST && ONIZLEME_BICIM.test(s.onizleme) ? s.onizleme : undefined;
     await geciciDosyayla(async (gecici) => {
-      const s = await dosyaSifrele(yol, gecici);
-      const dosya_id = await this.ag.yukle(gecici);
-      const dosya = { dosya_id, ad: gorunmezleriAt(basename(yol)) || 'dosya', boyut: s.boyut, anahtar: s.anahtar, sha256: s.sha256 };
+      const sifreli = await dosyaSifrele(yol, gecici);
+      s.sinyal?.throwIfAborted();
+      const dosya_id = await this.ag.yukle(gecici, { sinyal: s.sinyal, ilerleme: s.ilerleme });
+      const dosya: DosyaBilgisi = {
+        dosya_id,
+        ad: gorunmezleriAt(s.ad ?? basename(yol)) || 'dosya',
+        boyut: sifreli.boyut,
+        anahtar: sifreli.anahtar,
+        sha256: sifreli.sha256,
+        ...(onizleme && { onizleme }),
+      };
       const i = this.icerikOlustur(sohbetId, { tur: 'dosya', dosya });
       await this.kaydetVeGonder(sohbetId, i, { mesaj_id: i.mesaj_id, yon: 'giden', zaman: i.zaman, durum: 'gonderiliyor', ...dosyaAlanlari(dosya) });
+    });
+  }
+
+  /** Sohbet başına gönderilmeyi bekleyen ve yüklenen dosyalar (yalnızca bellekte). */
+  private readonly yuklemeler = new Map<number, YuklemeIsi[]>();
+  /** Dosyalar birer birer yüklenir: sıra tektir, bant genişliği bölünmez, mesajlar eklendikleri sırayla gider. */
+  private yuklemeSirasi: Promise<void> = Promise.resolve();
+
+  /** Sohbette gönderilmeyi bekleyen ve yüklenen dosyalar; pencere ilerlemeyi ve iptal düğmesini bundan çizer. */
+  yuklemeListesi(sohbetId: number): Yukleme[] {
+    return (this.yuklemeler.get(sohbetId) ?? []).map(({ id, ad, boyut, yuzde, durum, hata }) => ({ id, ad, boyut, yuzde, durum, ...(hata && { hata }) }));
+  }
+
+  private yuklemeleriYay(sohbetId: number) {
+    this.b.yay({ t: 'yuklemeler', kisi_id: sohbetId, liste: this.yuklemeListesi(sohbetId) });
+  }
+
+  /** İşin geçici dosyasını (yapıştırılan içerik) siler; bir kez çalışır. */
+  private yuklemeTemizle(is: YuklemeIsi) {
+    const temizle = is.temizle;
+    is.temizle = undefined;
+    void temizle?.().catch(yutVeKaydet('geçici dosya temizliği'));
+  }
+
+  private yuklemeCikar(sohbetId: number, is: YuklemeIsi) {
+    const kalan = (this.yuklemeler.get(sohbetId) ?? []).filter((x) => x !== is);
+    if (kalan.length) this.yuklemeler.set(sohbetId, kalan);
+    else this.yuklemeler.delete(sohbetId);
+    this.yuklemeleriYay(sohbetId);
+    this.yuklemeTemizle(is);
+  }
+
+  /**
+   * Eklenen dosyaları sırayla gönderir, ardından (varsa) açıklama yazısını mesaj olarak gönderir. Açıklama ayrı mesajdır:
+   * dosya mesajına eklenen bir alanı eski sürümler göstermezdi. Sıra burada tutulur, pencerede değil: pencere kapansa da
+   * kuyruktaki dosyalar ve açıklama gider. Hata veren dosya, kullanıcı kaldırana dek listede "hata" olarak kalır.
+   * Hiçbir dosya gitmediyse (hepsi iptal edildi ya da hata verdi) açıklama da gönderilmez.
+   */
+  topluGonder(sohbetId: number, dosyalar: GonderilecekDosya[], metin?: string, yanitId?: string): Promise<void> {
+    this.kendisiDegil(sohbetId);
+    const isler = dosyalar.map((d): YuklemeIsi => ({ ...d, yuzde: 0, durum: 'sirada', iptal: new AbortController() }));
+    this.yuklemeler.set(sohbetId, [...(this.yuklemeler.get(sohbetId) ?? []), ...isler]);
+    this.yuklemeleriYay(sohbetId);
+    return (this.yuklemeSirasi = this.yuklemeSirasi.then(async () => {
+      let giden = 0;
+      for (const is of isler) if (await this.yukle(sohbetId, is)) giden++;
+      if (metin && giden > 0) await this.mesajGonder(sohbetId, metin, yanitId).catch(yutVeKaydet('açıklama gönderimi'));
+    }));
+  }
+
+  /** Sıradaki tek dosyayı gönderir; gittiyse true. İptal edilen listeden çıkar, hata veren listede kalır. */
+  private async yukle(sohbetId: number, is: YuklemeIsi): Promise<boolean> {
+    // Sırası gelmeden iptal edilen iş listeden zaten çıkarılmıştır.
+    if (is.iptal.signal.aborted) return false;
+    is.durum = 'yukleniyor';
+    this.yuklemeleriYay(sohbetId);
+    try {
+      await this.dosyaGonder(sohbetId, is.yol, {
+        ad: is.ad,
+        onizleme: is.onizleme,
+        sinyal: is.iptal.signal,
+        // Her parçada değil, yüzde en az iki puan ilerleyince duyurulur.
+        ilerleme: (yuzde) => {
+          if (yuzde - is.yuzde < 2 && yuzde < 100) return;
+          is.yuzde = yuzde;
+          this.yuklemeleriYay(sohbetId);
+        },
+      });
+      this.yuklemeCikar(sohbetId, is);
+      return true;
+    } catch (e) {
+      if (is.iptal.signal.aborted) this.yuklemeCikar(sohbetId, is);
+      else {
+        is.durum = 'hata';
+        is.hata = e instanceof Error ? e.message : String(e);
+        this.yuklemeleriYay(sohbetId);
+        // Yeniden deneme yoktur: yapıştırılan içeriğin geçici kopyası, kullanıcı satırı kaldırmasını beklemeden silinir.
+        this.yuklemeTemizle(is);
+      }
+      return false;
+    }
+  }
+
+  /** Sıradaki dosyayı kuyruktan çıkarır, yüklenmekte olanı durdurur, hata vereni listeden kaldırır. */
+  yuklemeIptal(sohbetId: number, yuklemeId: string) {
+    const is = this.yuklemeler.get(sohbetId)?.find((x) => x.id === yuklemeId);
+    if (!is) return;
+    is.iptal.abort();
+    // Yüklenmekte olan, isteği kesilince `yukle` içinde listeden çıkar.
+    if (is.durum !== 'yukleniyor') this.yuklemeCikar(sohbetId, is);
+  }
+
+  /**
+   * Fotoğrafı sohbet penceresinde göstermek için indirip belleğe çözer; çözülmüş içerik diske yazılmaz. Yalnızca
+   * bilinen fotoğraf türleri ve GORUNTU_UST'e kadar: resmi çözen, korumalı pencere sürecidir (ana süreç baytlara bakmaz).
+   */
+  async dosyaOku(sohbetId: number, mesajId: string): Promise<{ veri: Uint8Array; tur: string }> {
+    const kayit = await this.g.bul(sohbetId, mesajId);
+    const a = kayit?.dosya && kayit.dosya_gizli;
+    if (!kayit?.dosya || !a) throw new Error('Dosya anahtarı bulunamadı');
+    const tur = goruntuTuru(kayit.dosya.ad);
+    if (!tur) throw new Error('Bu dosya programda açılamaz; kaydedip açın');
+    if (kayit.dosya.boyut > GORUNTU_UST) throw new Error(`Fotoğraf ${GORUNTU_UST / MB} MB'tan büyük; kaydedip açın`);
+    const dosyaId = kayit.dosya.dosya_id;
+    return geciciDosyayla(async (gecici) => {
+      await this.ag.indir(dosyaId, gecici);
+      try {
+        return { veri: new Uint8Array(await dosyaCozBellege(gecici, a.anahtar, a.sha256)), tur };
+      } catch (e) {
+        throw e instanceof ZarfHatasi ? new Error('Dosya doğrulanamadı; bozulmuş olabilir') : e;
+      }
     });
   }
 
@@ -918,5 +1070,8 @@ function ozet(m: GecmisKayit): string {
 
 /** Dosyanın anahtarı ve özeti yalnızca ana süreçteki şifreli geçmişte durur, pencereye gitmez. */
 function dosyaAlanlari(d: DosyaBilgisi): Pick<DepoKayit, 'dosya' | 'dosya_gizli'> {
-  return { dosya: { dosya_id: d.dosya_id, ad: d.ad, boyut: d.boyut }, dosya_gizli: { anahtar: d.anahtar, sha256: d.sha256 } };
+  return {
+    dosya: { dosya_id: d.dosya_id, ad: d.ad, boyut: d.boyut, ...(d.onizleme && { onizleme: d.onizleme }) },
+    dosya_gizli: { anahtar: d.anahtar, sha256: d.sha256 },
+  };
 }

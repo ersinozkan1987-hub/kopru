@@ -62,6 +62,14 @@ export interface Program {
   bildirimler(): Promise<Bildirim[]>;
   /** Programın kapattığı (bildirim alanından kaldırdığı) bildirimler. */
   kapananBildirimler(): Promise<Bildirim[]>;
+  /** Verilen pencereyi "önde" sayar; `null`: hiçbiri önde değil (program arkada). Başlangıçta hiçbiri önde değildir. */
+  ondeSay(s: Page | null): Promise<void>;
+  /** Ana pencerenin başlığı (görev çubuğunda ve Alt+Tab'da görünen). */
+  anaBaslik(): Promise<string>;
+  /** Görev çubuğu simgesine konan sayı rozetlerinin açıklamaları, sırayla; boş metin: rozet kaldırıldı. */
+  rozetler(): Promise<string[]>;
+  /** Görev çubuğunda yanıp sönme çağrıları, sırayla: hangi pencere, başladı mı (`ac`) durdu mu. Testte simge yanıp sönmez. */
+  yanipSonmeler(): Promise<YanipSonme[]>;
   /** Bilgisayarın kaç saniyedir kullanılmadığı (programın 30 saniyede bir sorduğu değer). */
   bostaKal(saniye: number): Promise<void>;
   /** Windows ekranı kilitlendi (Win+L). */
@@ -73,7 +81,20 @@ export interface Program {
 const acikProgramlar = new Set<Program>();
 const dizinler = new Set<string>();
 
-type AnaSurecDurumu = { __bildirimler: Bildirim[]; __kapananlar: Bildirim[]; __bosta: number };
+export interface YanipSonme {
+  /** Pencerenin sayfa adresi (`Page.url()` ile aynı). */
+  adres: string;
+  ac: boolean;
+}
+
+type AnaSurecDurumu = {
+  __bildirimler: Bildirim[];
+  __kapananlar: Bildirim[];
+  __bosta: number;
+  __onde: string | null;
+  __rozetler: string[];
+  __yananlar: YanipSonme[];
+};
 
 /** Programı verilen veri klasörüyle (yoksa yeni, boş bir klasörle) açar. */
 export async function programAc(sunucu: Sunucu, dizin?: string): Promise<Program> {
@@ -95,11 +116,14 @@ export async function programAc(sunucu: Sunucu, dizin?: string): Promise<Program
   }
   // Bildirimler ekrana çıkmaz, kaydedilir. Boşta kalma süresi testin elindedir: yoksa sonuç, testin çalıştığı
   // bilgisayarın o an kullanılıp kullanılmadığına bağlı olurdu (10 dakikadır dokunulmamış bilgisayarda herkes Dışarıda).
-  await app.evaluate(({ Notification, powerMonitor }) => {
+  await app.evaluate(({ BrowserWindow, Notification, powerMonitor }) => {
     const g = globalThis as unknown as AnaSurecDurumu;
     g.__bildirimler = [];
     g.__kapananlar = [];
     g.__bosta = 0;
+    g.__onde = null;
+    g.__rozetler = [];
+    g.__yananlar = [];
     Notification.prototype.show = function () {
       g.__bildirimler.push({ baslik: this.title, metin: this.body });
     };
@@ -107,6 +131,20 @@ export async function programAc(sunucu: Sunucu, dizin?: string): Promise<Program
       g.__kapananlar.push({ baslik: this.title, metin: this.body });
     };
     powerMonitor.getSystemIdleTime = () => g.__bosta;
+    // Hangi pencerenin önde olduğu testin elindedir: yoksa "ana pencere öndeyken bildirim çıkmaz" kuralının sonucu,
+    // testin çalıştığı bilgisayarda o an hangi pencerenin açık olduğuna bağlı olurdu.
+    BrowserWindow.prototype.isFocused = function () {
+      return g.__onde !== null && this.webContents.getURL() === g.__onde;
+    };
+    // Yanıp sönme yalnızca kaydedilir (testi çalıştıranın görev çubuğu yanıp sönmesin); sayı rozeti gerçekten konur.
+    BrowserWindow.prototype.flashFrame = function (ac: boolean) {
+      g.__yananlar.push({ adres: this.webContents.getURL(), ac });
+    };
+    const rozetKoy = BrowserWindow.prototype.setOverlayIcon;
+    BrowserWindow.prototype.setOverlayIcon = function (resim, aciklama) {
+      g.__rozetler.push(aciklama);
+      rozetKoy.call(this, resim, aciklama);
+    };
   });
   const ana = await app.firstWindow();
   const p: Program = {
@@ -115,6 +153,10 @@ export async function programAc(sunucu: Sunucu, dizin?: string): Promise<Program
     dizin,
     bildirimler: () => app.evaluate(() => (globalThis as unknown as AnaSurecDurumu).__bildirimler),
     kapananBildirimler: () => app.evaluate(() => (globalThis as unknown as AnaSurecDurumu).__kapananlar),
+    ondeSay: (s) => app.evaluate((_, adres) => void ((globalThis as unknown as AnaSurecDurumu).__onde = adres), s ? s.url() : null),
+    anaBaslik: () => app.evaluate(({ BrowserWindow }, adres) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === adres)?.getTitle() ?? '', ana.url()),
+    rozetler: () => app.evaluate(() => (globalThis as unknown as AnaSurecDurumu).__rozetler),
+    yanipSonmeler: () => app.evaluate(() => (globalThis as unknown as AnaSurecDurumu).__yananlar),
     bostaKal: (saniye) => app.evaluate((_, sn) => void ((globalThis as unknown as AnaSurecDurumu).__bosta = sn), saniye),
     ekraniKilitle: () => app.evaluate(({ powerMonitor }) => void powerMonitor.emit('lock-screen')),
     kapat: async () => {

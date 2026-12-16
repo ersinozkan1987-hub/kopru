@@ -122,6 +122,12 @@ export function PinGir() {
   const [pin, setPin] = useState('');
   const [hata, setHata] = useState('');
   const [bekle, setBekle] = useState(false);
+  /** Kilitliyken bekleyen okunmamış mesaj sayısı; yalnızca sayı (kimden geldiği ve metni PIN'den sonra görünür). */
+  const [bekleyen, setBekleyen] = useState(0);
+  useEffect(() => {
+    void api.okunmamisSayisi().then(setBekleyen, () => {});
+    return api.olay((o) => o.t === 'okunmamis' && setBekleyen(o.sayi));
+  }, []);
 
   async function dene(p: string) {
     setBekle(true);
@@ -146,6 +152,12 @@ export function PinGir() {
           Devam etmek için PIN’inizi girin
         </p>
       </div>
+      {bekleyen > 0 && (
+        <div className="bekleyen-mesaj" role="status">
+          <Ikon ad="mesaj" boyut={15} />
+          {bekleyen} yeni mesaj bekliyor
+        </div>
+      )}
       <PinGirisi deger={pin} setDeger={(v) => (setPin(v), setHata(''))} tamam={(p) => void dene(p)} kapali={bekle} hatali={!!hata} />
       {hata && <HataKutusu metin={hata} />}
       <button className="baglanti-dugme alt-bosluk" onClick={() => setUnuttum(true)}>

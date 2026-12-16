@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { Readable } from 'node:stream';
+import { stat } from 'node:fs/promises';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { net, session } from 'electron';
 import WebSocket from 'ws';
@@ -112,8 +113,9 @@ export class Ag extends EventEmitter<{
     return Buffer.from(await r.arrayBuffer());
   }
 
-  yukle(yol: string): Promise<string> {
-    return this.akisGonder<{ dosya_id: string }>('/api/dosya', yol).then((y) => y.dosya_id);
+  /** `ilerleme`: gövdeye verilen kısmın yüzdesi (0-100); `sinyal` durdurulursa yükleme kesilir ve istek hata verir. */
+  yukle(yol: string, secenek: { sinyal?: AbortSignal | undefined; ilerleme?: ((yuzde: number) => void) | undefined } = {}): Promise<string> {
+    return this.akisGonder<{ dosya_id: string }>('/api/dosya', yol, secenek).then((y) => y.dosya_id);
   }
 
   /** Duyuru ekini (şifresiz) yükler; dönen kimlik duyuru yazılırken verilir. */
@@ -125,12 +127,32 @@ export class Ag extends EventEmitter<{
     return this.akisAl(`/api/duyuru/dosya/${dosyaId}`, hedef, 'Ek indirilemedi (duyuru kaldırılmış olabilir)');
   }
 
-  private async akisGonder<T>(uc: string, yol: string): Promise<T> {
+  private async akisGonder<T>(
+    uc: string,
+    yol: string,
+    { sinyal, ilerleme }: { sinyal?: AbortSignal | undefined; ilerleme?: ((yuzde: number) => void) | undefined } = {},
+  ): Promise<T> {
+    let akis: Readable = createReadStream(yol);
+    if (ilerleme) {
+      // İlerleme, diskten okunup isteğin gövdesine verilen kısımdır; ağdaki arabellek kadar önden gider.
+      const toplam = (await stat(yol)).size;
+      let giden = 0;
+      akis = akis.pipe(
+        new Transform({
+          transform(parca: Buffer, _kodlama, bitti) {
+            giden += parca.length;
+            ilerleme(toplam ? Math.min(100, Math.floor((giden * 100) / toplam)) : 100);
+            bitti(null, parca);
+          },
+        }),
+      );
+    }
     const r = await this.getir(uc, {
       method: 'POST',
       tur: 'application/octet-stream',
-      body: Readable.toWeb(createReadStream(yol)) as ReadableStream,
+      body: Readable.toWeb(akis) as ReadableStream,
       duplex: 'half',
+      ...(sinyal && { signal: sinyal }),
     } as RequestInit);
     return this.yanit<T>(r);
   }

@@ -16,16 +16,37 @@ export function KisiListesi({ liste, islem, benId }: { liste: Liste; islem: Isle
   useDakika();
   const sohbetKumesi = useMemo(() => new Set(sohbetler), [sohbetler]);
   const sessizler = useMemo(() => new Set(liste.sessiz), [liste.sessiz]);
+  const harita = useMemo(() => new Map(liste.kisiler.filter((k) => k.id !== benId).map((k) => [k.id, k])), [liste.kisiler, benId]);
+  /**
+   * Okunmamış mesajı olan sohbetler, en yeni mesaj üstte: listenin başında ayrı bölümde durur, okununca kendi bölümüne
+   * döner. Pencere dar olduğu için alttaki bir sohbete gelen mesaj yoksa ekranın dışında kalırdı. Sessize alınan sohbet
+   * buraya girmez; yerinde, gri sayıyla kalır.
+   */
+  const okunmamislar = useMemo(() => {
+    const grupBul = (id: number): { grup: GrupBilgi; eski: boolean } | undefined => {
+      const uye = liste.gruplar.find((g) => grupSohbeti(g.id) === id);
+      if (uye) return { grup: uye, eski: false };
+      const eski = liste.eskiGruplar.find((g) => grupSohbeti(g.id) === id);
+      return eski && { grup: eski, eski: true };
+    };
+    return Object.keys(okunmamis)
+      .map(Number)
+      .filter((id) => okunmamis[id]! > 0 && !sessizler.has(id))
+      .map((id) => ({ id, sayi: okunmamis[id]!, grup: grupBul(id), kisi: harita.get(id) }))
+      .filter((s) => s.grup || (s.kisi && !s.kisi.engelli))
+      .sort((a, b) => (ozetler[b.id]?.zaman ?? '').localeCompare(ozetler[a.id]?.zaman ?? ''));
+  }, [okunmamis, sessizler, liste.gruplar, liste.eskiGruplar, harita, ozetler]);
+  /** "Okunmamış" bölümünde gösterilen sohbetler: kendi bölümlerinde ikinci kez gösterilmez. */
+  const ustte = useMemo(() => new Set(okunmamislar.map((s) => s.id)), [okunmamislar]);
   const gruplar = useMemo(() => {
-    const kisiler = liste.kisiler.filter((k) => k.id !== benId);
-    const harita = new Map(kisiler.map((k) => [k.id, k]));
+    const kisiler = [...harita.values()];
     // Favorilerde son yazışılan üstte, sonra ada göre.
     const sira = (a: ListeKisi, b: ListeKisi) =>
       (ozetler[b.id]?.zaman ?? '').localeCompare(ozetler[a.id]?.zaman ?? '') || a.ad.localeCompare(b.ad, 'tr');
-    const favori = kisiler.filter((k) => k.favori && !k.engelli).sort(sira);
+    const favori = kisiler.filter((k) => k.favori && !k.engelli && !ustte.has(k.id)).sort(sira);
     const diger = sohbetler
       .map((id) => harita.get(id))
-      .filter((k): k is ListeKisi => !!k && !k.favori && !k.engelli)
+      .filter((k): k is ListeKisi => !!k && !k.favori && !k.engelli && !ustte.has(k.id))
       .slice(0, 30);
     // Geçici: kayıtlı herkes; çevrimiçi olanlar önce, sonra vakıf ve ada göre.
     const herkes = tumu
@@ -43,10 +64,32 @@ export function KisiListesi({ liste, islem, benId }: { liste: Liste; islem: Isle
       { ad: 'Diğer sohbetler', kisiler: diger, hep: false },
       { ad: 'Tüm kullanıcılar', kisiler: herkes, hep: false, tum: true },
     ];
-  }, [liste.kisiler, sohbetler, ozetler, tumu, benId]);
+  }, [harita, sohbetler, ozetler, tumu, ustte]);
 
-  const grupBolumu = <GrupBolumu liste={liste} islem={islem} benId={benId} />;
-  if (gruplar.every((g) => g.kisiler.length === 0))
+  const okunmamisBolumu = okunmamislar.length > 0 && (
+    <Grup baslik="Okunmamış" sayi={`${okunmamislar.length} sohbet · ${okunmamislar.reduce((t, s) => t + s.sayi, 0)} mesaj`} vurgulu>
+      {okunmamislar.map((s) =>
+        s.grup ? (
+          <GrupSatiri
+            key={s.id}
+            grup={s.grup.grup}
+            eski={s.grup.eski}
+            okunmamis={s.sayi}
+            ozet={ozetler[s.id]}
+            sohbetVar={s.grup.eski || sohbetKumesi.has(s.id)}
+            sessiz={false}
+            islem={islem}
+            benId={benId}
+            yeni
+          />
+        ) : (
+          <KisiSatiri key={s.id} kisi={s.kisi!} okunmamis={s.sayi} ozet={ozetler[s.id]} islem={islem} sohbetVar={sohbetKumesi.has(s.id)} yeni />
+        ),
+      )}
+    </Grup>
+  );
+  const grupBolumu = <GrupBolumu liste={liste} ustte={ustte} islem={islem} benId={benId} />;
+  if (!okunmamisBolumu && gruplar.every((g) => g.kisiler.length === 0))
     return (
       <>
         {grupBolumu}
@@ -63,6 +106,7 @@ export function KisiListesi({ liste, islem, benId }: { liste: Liste; islem: Isle
 
   return (
     <>
+      {okunmamisBolumu}
       {grupBolumu}
       {gruplar.map(
         (g) =>
@@ -86,15 +130,21 @@ export function KisiListesi({ liste, islem, benId }: { liste: Liste; islem: Isle
   );
 }
 
-/** Vakıf grubu, üyesi olduğum serbest gruplar ve çoklu sohbetler; altında "Yeni grup kur". */
-function GrupBolumu({ liste, islem, benId }: { liste: Liste; islem: Islem; benId: number }) {
+/**
+ * Vakıf grubu, üyesi olduğum serbest gruplar ve çoklu sohbetler; altında "Yeni grup kur".
+ * `ustte`: "Okunmamış" bölümünde gösterilen sohbetler; burada yinelenmez.
+ */
+function GrupBolumu({ liste, ustte, islem, benId }: { liste: Liste; ustte: Set<number>; islem: Islem; benId: number }) {
   const [yeni, setYeni] = useState(false);
   const kapat = useCallback(() => setYeni(false), []);
   // Tek kişilik vakıf grubunda yazışacak kimse yoktur.
   // Henüz yazılmamış çoklu sohbet (açılıp yazılmadan kapatılan) listede gösterilmez.
-  const gorunen = liste.gruplar.filter((g) => (!g.vakif || g.uye_sayisi > 1) && (!g.coklu || liste.ozetler[grupSohbeti(g.id)]));
+  const gorunen = liste.gruplar.filter(
+    (g) => (!g.vakif || g.uye_sayisi > 1) && (!g.coklu || liste.ozetler[grupSohbeti(g.id)]) && !ustte.has(grupSohbeti(g.id)),
+  );
+  const eskiler = liste.eskiGruplar.filter((g) => !ustte.has(grupSohbeti(g.id)));
   return (
-    <Grup baslik="Gruplar" sayi={gorunen.length + liste.eskiGruplar.length}>
+    <Grup baslik="Gruplar" sayi={gorunen.length + eskiler.length}>
       {gorunen.map((g) => {
         const id = grupSohbeti(g.id);
         return (
@@ -111,7 +161,7 @@ function GrupBolumu({ liste, islem, benId }: { liste: Liste; islem: Islem; benId
         );
       })}
       {/* Üyesi olmadığım ama yazışması bu bilgisayarda duran gruplar: okunur, yazılamaz; kullanıcı silene dek durur. */}
-      {liste.eskiGruplar.map((g) => {
+      {eskiler.map((g) => {
         const id = grupSohbeti(g.id);
         return <GrupSatiri key={g.id} grup={g} eski okunmamis={liste.okunmamis[id]} ozet={liste.ozetler[id]} sohbetVar sessiz={false} islem={islem} benId={benId} />;
       })}
@@ -161,6 +211,7 @@ function GrupSatiri({
   sessiz,
   islem,
   benId,
+  yeni = false,
 }: {
   grup: GrupBilgi;
   /** Üyesi değilim: yazışma okunur, yazılamaz; sessize alma ve ayrılma yoktur. */
@@ -171,6 +222,8 @@ function GrupSatiri({
   sessiz: boolean;
   islem: Islem;
   benId: number;
+  /** "Okunmamış" bölümündeki satır: bölüme girerken bir kez vurgulanır. */
+  yeni?: boolean;
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const kapat = useCallback(() => setMenu(null), []);
@@ -185,7 +238,7 @@ function GrupSatiri({
   const acMetni = eski ? 'Yazışmayı aç' : 'Gruba yaz';
   return (
     <div
-      className={`satir tiklanir ${eski ? 'soluk' : ''} ${okunmamis ? 'okunmamis' : ''}`}
+      className={`satir tiklanir ${eski ? 'soluk' : ''} ${okunmamis && !sessiz ? 'okunmamis' : ''} ${yeni ? 'yeni' : ''}`}
       onDoubleClick={ac}
       onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && ac()}
       onContextMenu={(e) => (e.preventDefault(), setMenu({ x: e.clientX, y: e.clientY }))}
@@ -266,11 +319,26 @@ function GrupSatiri({
   );
 }
 
-/** Açılıp kapanan liste bölümü; `ek` başlığın yanında durur (ör. ünvandakilerin hepsine yaz). */
-export function Grup({ baslik, sayi, children, ek }: { baslik: string; sayi: number; children: ReactNode; ek?: ReactNode }) {
+/**
+ * Açılıp kapanan liste bölümü; `ek` başlığın yanında durur (ör. ünvandakilerin hepsine yaz).
+ * `vurgulu`: başlık vurgu renginde yazılır ("Okunmamış" bölümü).
+ */
+export function Grup({
+  baslik,
+  sayi,
+  children,
+  ek,
+  vurgulu = false,
+}: {
+  baslik: string;
+  sayi: number | string;
+  children: ReactNode;
+  ek?: ReactNode;
+  vurgulu?: boolean;
+}) {
   const [acik, setAcik] = useState(true);
   const dugme = (
-    <button className={`grup-baslik ${acik ? '' : 'kapali'}`} aria-expanded={acik} onClick={() => setAcik(!acik)}>
+    <button className={`grup-baslik ${acik ? '' : 'kapali'} ${vurgulu ? 'vurgulu' : ''}`} aria-expanded={acik} onClick={() => setAcik(!acik)}>
       {baslik}
       <span className="sayi">
         {sayi}
@@ -301,6 +369,7 @@ export function KisiSatiri({
   kendisi,
   sohbetVar,
   sessiz = false,
+  yeni = false,
 }: {
   kisi: ListeKisi;
   okunmamis?: number;
@@ -309,6 +378,8 @@ export function KisiSatiri({
   kendisi?: boolean;
   sohbetVar?: boolean;
   sessiz?: boolean;
+  /** "Okunmamış" bölümündeki satır: bölüme girerken bir kez vurgulanır. */
+  yeni?: boolean;
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const kapat = useCallback(() => setMenu(null), []);
@@ -337,7 +408,7 @@ export function KisiSatiri({
 
   return (
     <div
-      className={`satir tiklanir ${okunmamis ? 'okunmamis' : ''} ${kisi.engelli ? 'soluk' : ''}`}
+      className={`satir tiklanir ${okunmamis && !sessiz ? 'okunmamis' : ''} ${kisi.engelli ? 'soluk' : ''} ${yeni ? 'yeni' : ''}`}
       onDoubleClick={ac}
       onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && ac()}
       onContextMenu={(e) => (e.preventDefault(), setMenu({ x: e.clientX, y: e.clientY }))}

@@ -2,7 +2,7 @@
 // Tipler gerçek arayüzle aynıdır: Api değişirse tip denetimi burada da uyarır, görüntüler yeniden alınır.
 import type { Cihazim, Duyuru, Grup, GrupAyrinti, ListeKisi, Vakif, Yetki, YonetimOzeti, YoneticiOzeti, YoneticilerOzeti } from '@sydv/shared';
 import { KOSUL_SURUM } from '@sydv/shared';
-import type { Api, Asama, Bekleme, Ben, GecmisKayit, KisiListesi, Olay } from '../src/ortak';
+import { okunmamisToplami, type Api, type Asama, type Bekleme, type Ben, type GecmisKayit, type KisiListesi, type Olay } from '../src/ortak';
 import { ilkZaman, type Hatirlatici, type HatirlaticiGirdi } from '../src/hatirlatma';
 
 const DERINCE: Vakif = { id: 1, ad: 'DERİNCE', ilce: 'DERİNCE', il: 'KOCAELİ' };
@@ -264,6 +264,8 @@ export function sahteApi(q: URLSearchParams): Api {
     vakifAra: async () => [DERINCE, KORFEZ, GEBZE].map((v) => ({ ...v, mudur_var: v.id !== 3 })),
     ben: async () => ben,
     kisiler: async () => LISTE,
+    // Kilit ekranında "3 yeni mesaj bekliyor" yazar.
+    okunmamisSayisi: async () => okunmamisToplami(LISTE),
     kisi: async (id) => KISILER.find((k) => k.id === id) ?? null,
     ara: async () => ({ kisiler: [ZEYNEP, ELIF], vakiflar: [{ ...KORFEZ, personel_sayisi: 3 }] }),
     vakifPersonel: async () => [
@@ -272,6 +274,7 @@ export function sahteApi(q: URLSearchParams): Api {
     ],
     engellenenler: async () => [],
     gecmis: async (id) => GECMIS[id] ?? [],
+    yuklemeler: async () => [],
     grup: async (id) => GRUPLAR[id] ?? null,
     foto: async () => null,
     duyurular: async () => DUYURULAR,

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import { KANALLAR, type Api, type Olay } from '../ortak';
+import { KANALLAR, type Api, type Olay, type TasinanDosya } from '../ortak';
 
 const cagir =
   (kanal: string) =>
@@ -15,8 +15,17 @@ const istekler = Object.fromEntries(KANALLAR.map((k) => [k, cagir(k)])) as unkno
 const api: Api = {
   ...istekler,
   giris: (istek) => ipcRenderer.invoke('giris', istek),
-  // Dosyanın yolu burada, gerçek bir File nesnesinden çözülür: sayfa ana sürece dilediği yolu okutamaz.
-  dosyaGonder: (id, dosya) => cagir('dosyaGonder')(id, dosya && webUtils.getPathForFile(dosya)) as Promise<void>,
+  // Dosyanın yolu burada, gerçek bir File nesnesinden çözülür: sayfa ana sürece dilediği yolu okutamaz. Yolu olmayan
+  // içerik (panodan yapıştırılan ekran görüntüsü) baytlarıyla gider.
+  dosyalariGonder: async (id, dosyalar, metin, yanitId) => {
+    const tasinan = await Promise.all(
+      dosyalar.map(async (d): Promise<TasinanDosya> => {
+        const yol = webUtils.getPathForFile(d.dosya);
+        return { id: d.id, onizleme: d.onizleme, ...(yol ? { yol } : { ad: d.dosya.name, veri: new Uint8Array(await d.dosya.arrayBuffer()) }) };
+      }),
+    );
+    await cagir('dosyalariGonder')(id, tasinan, metin, yanitId);
+  },
   yaziyor: (id) => ipcRenderer.send('yaziyor', id),
   hataBildir: (metin) => ipcRenderer.send('hata', metin),
   olay: (f) => {

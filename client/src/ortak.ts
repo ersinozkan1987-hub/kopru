@@ -61,6 +61,58 @@ export interface GecmisKayit {
 /** Bir mesaj aynı anda en çok bu kadar sohbete iletilir (WhatsApp'taki gibi). */
 export const ILETME_UST = 5;
 
+/** Yazma alanının üstünde bekletilip bir seferde gönderilebilen dosya sayısı. */
+export const DOSYA_ADET_UST = 10;
+
+/** Panodan yapıştırılan içerik (ekran görüntüsü) bu boyutu aşamaz; baytları pencereden ana sürece taşınır. */
+export const YAPISTIRMA_UST = 25 * 1024 * 1024;
+
+/** Sohbet penceresinde açılabilen fotoğraf türleri (uzantı → içerik türü). Diğer dosyalar yalnızca kaydedilir. */
+export const GORUNTU_TURLERI: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+};
+/** Sohbet penceresinde açılan fotoğrafın en büyük boyutu; daha büyüğü kaydedilip başka programla açılır. */
+export const GORUNTU_UST = 30 * 1024 * 1024;
+/** Dosya adına göre içerik türü; fotoğraf değilse undefined. */
+export const goruntuTuru = (ad: string): string | undefined => GORUNTU_TURLERI[ad.slice(ad.lastIndexOf('.') + 1).toLowerCase()];
+
+/** Sohbet penceresinde eklenip gönderilmeyi bekleyen dosya (pencereden preload'a). */
+export interface EklenenDosya {
+  /** Yüklemenin kimliği (UUID): ilerleme ve iptal bununla izlenir. */
+  id: string;
+  dosya: File;
+  /** Fotoğrafın küçültülmüş önizlemesi (JPEG, base64); bkz. DosyaBilgisi.onizleme. */
+  onizleme?: string | undefined;
+}
+
+/**
+ * Aynı dosyanın preload'dan ana sürece taşınan hali: yol gerçek dosyadan preload'da çözülür (sayfa yol veremez);
+ * yolu olmayan içerik (panodan yapıştırılan ekran görüntüsü) baytlarıyla gelir.
+ */
+export interface TasinanDosya {
+  id: string;
+  yol?: string;
+  ad?: string;
+  veri?: Uint8Array;
+  onizleme?: string | undefined;
+}
+
+/** Gönderilmeyi bekleyen ya da yüklenen dosya: sohbet penceresi ilerlemeyi ve iptal düğmesini bundan çizer. */
+export interface Yukleme {
+  id: string;
+  ad: string;
+  boyut: number;
+  /** Yüklenen kısım, 0-100. */
+  yuzde: number;
+  durum: 'sirada' | 'yukleniyor' | 'hata';
+  hata?: string;
+}
+
 export type UyeDurumlari = Record<string, 'teslim' | 'okundu'>;
 
 /** Kim → ifade. Kim: 'ben', kişisel sohbette 'karsi', grup sohbetinde üyenin kimliği. */
@@ -140,6 +192,28 @@ export interface KisiListesi {
   sessiz: number[];
 }
 
+/**
+ * Sessize alınmamış sohbetlerdeki okunmamış mesajların toplamı: görev çubuğundaki sayı, tepsi simgesindeki nokta,
+ * ana pencerenin başlığı ve kilit ekranı bunu gösterir.
+ */
+export const okunmamisToplami = (l: Pick<KisiListesi, 'okunmamis' | 'sessiz'>) =>
+  Object.entries(l.okunmamis).reduce((t, [id, n]) => (l.sessiz.includes(Number(id)) ? t : t + n), 0);
+
+/**
+ * Sohbet penceresindeki "Yeni mesajlar" çizgisinin önüne geldiği mesaj: sondaki `okunmamis` gelen mesajın en eskisi.
+ * Okunmamış yoksa null. Geçmişte o kadar gelen mesaj kalmadıysa (silinmişse) bulunabilen en eskisidir.
+ */
+export function ilkOkunmamis(mesajlar: readonly GecmisKayit[], okunmamis: number): string | null {
+  let ilk: string | null = null;
+  for (let i = mesajlar.length - 1; i >= 0 && okunmamis > 0; i--) {
+    const m = mesajlar[i]!;
+    if (m.yon !== 'gelen') continue;
+    ilk = m.mesaj_id;
+    okunmamis--;
+  }
+  return ilk;
+}
+
 export interface Ben extends Kisi {
   durum: Durum;
   durum_mesaji: string;
@@ -168,6 +242,8 @@ export type Olay =
   | { t: 'kapat_sor' }
   | { t: 'ben'; ben: Ben }
   | ({ t: 'kisiler' } & KisiListesi)
+  /** Okunmamış mesaj toplamı değişti (bkz. okunmamisToplami). Köprü kilitliyken de gelir: kilit ekranı sayıyı gösterir. */
+  | { t: 'okunmamis'; sayi: number }
   | { t: 'mesaj'; kisi_id: number; kayit: GecmisKayit }
   | { t: 'mesaj_durum'; kisi_id: number; mesaj_id: string; durum: MesajDurumu }
   | { t: 'mesaj_ifade'; kisi_id: number; mesaj_id: string; ifadeler: Ifadeler }
@@ -177,6 +253,8 @@ export type Olay =
   /** yazan: grup sohbetinde yazan üye. */
   | { t: 'yaziyor'; kisi_id: number; yazan?: number }
   | { t: 'mesaj_uyeler'; kisi_id: number; mesaj_id: string; uyeler: UyeDurumlari }
+  /** Sohbette gönderilmeyi bekleyen ve yüklenen dosyaların güncel listesi (boşsa hepsi gitti ya da iptal edildi). */
+  | { t: 'yuklemeler'; kisi_id: number; liste: Yukleme[] }
   /** Grubun adı ya da üyeleri değişti; açık grup penceresi yeniler. */
   | { t: 'grup'; grup_id: number }
   /** Duyurular değişti; olay okunmamışlara etkisini taşır. Liste yalnızca duyuru paneli açıkken yeniden alınır. */
@@ -317,13 +395,25 @@ export interface Api {
   /** Sohbeti sessize alır ya da sesini açar (bu bilgisayarda). */
   sessizeAl(id: number, sessiz: boolean): Promise<void>;
   yenidenGonder(id: number, mesajId: string): Promise<void>;
-  /** `dosya`: sürüklenen ya da yapıştırılan dosya; verilmezse dosya seçme penceresi açılır. Yolu preload çözer: sayfa yol veremez. */
-  dosyaGonder(id: number, dosya?: File): Promise<void>;
+  /**
+   * Eklenen dosyaları sırayla gönderir, ardından (varsa) açıklama yazısını mesaj olarak gönderir. Sıra ana süreçtedir:
+   * pencere kapansa da kuyruktakiler gider. İstek, dosyalar sıraya alınınca döner; ilerleme `yuklemeler` olayıyla gelir.
+   * Yolları preload çözer: sayfa yol veremez.
+   */
+  dosyalariGonder(id: number, dosyalar: EklenenDosya[], metin?: string, yanitId?: string): Promise<void>;
+  /** Sohbette gönderilmeyi bekleyen ve yüklenen dosyalar. */
+  yuklemeler(id: number): Promise<Yukleme[]>;
+  /** Sıradaki dosyayı kuyruktan çıkarır, yüklenmekte olanı durdurur, hata vereni listeden kaldırır. */
+  yuklemeIptal(id: number, yuklemeId: string): Promise<void>;
   dosyaKaydet(id: number, mesajId: string): Promise<void>;
+  /** Fotoğrafı pencerede göstermek için indirip çözer (bkz. GORUNTU_TURLERI, GORUNTU_UST); diske yazılmaz. */
+  dosyaAc(id: number, mesajId: string): Promise<{ veri: Uint8Array; tur: string }>;
   yaziyor(id: number): void;
   /** Arayüz hatasını hata.log'a yazdırır. */
   hataBildir(metin: string): void;
   okundu(id: number): Promise<void>;
+  /** Okunmamış mesaj toplamı (bkz. okunmamisToplami); kilit ekranı da sorar. */
+  okunmamisSayisi(): Promise<number>;
   /** Profil fotoğrafı (data URL) ya da null. */
   foto(id: number, surum: number): Promise<string | null>;
   /** Dosya seçtirir, küçültür ve yükler. */
@@ -353,7 +443,7 @@ export const KANALLAR = [
   'asama', 'surum', 'cikis', 'yeniSurum', 'simdiGuncelle', 'bildirimSesi', 'guncellemeDurumu', 'guncellemeTekrar',
   'pinOlustur', 'pinGir', 'pinDegistir', 'kilitle', 'bagli', 'kaldir', 'kosulKabul', 'hesapSil', 'ben', 'kisiler', 'kisi', 'ara', 'vakifPersonel', 'favoriEkle',
   'favoriCikar', 'engelle', 'engelKaldir', 'engellenenler', 'durumAyarla', 'sohbetAc', 'gecmis', 'mesajGonder',
-  'yenidenGonder', 'dosyaGonder', 'dosyaKaydet', 'okundu', 'foto', 'fotoDegistir', 'fotoKaldir', 'sohbetSil',
+  'yenidenGonder', 'dosyalariGonder', 'yuklemeler', 'yuklemeIptal', 'dosyaKaydet', 'dosyaAc', 'okundu', 'okunmamisSayisi', 'foto', 'fotoDegistir', 'fotoKaldir', 'sohbetSil',
   'guvenlikNumarasi', 'bekleme', 'cihazIstekleri', 'cihazOnayla', 'cihazReddet', 'cihazlarim', 'yeniCihazlar', 'cihazlariTanidim', 'cihazKapat', 'gecmisAktar', 'ifadeBirak',
   'mesajDuzenle', 'mesajSil', 'herkestenSil', 'mesajIlet', 'sessizeAl', 'vakifAra', 'kodKullan', 'vakifDegistir', 'basvurum', 'basvurudanVazgec', 'yonetim',
   'basvuruOnayla', 'basvuruReddet', 'davetUret', 'davetIptal', 'uyeDuzelt', 'uyeCikar',
@@ -375,15 +465,19 @@ export const KANALLAR_TAM: [Eksik] extends [never] ? true : Eksik = true;
  * `grupOlustur` kişisel sohbetin "Kişi ekle" düğmesi içindir: karşıdaki kişi ve seçilenlerle çoklu sohbet açar.
  */
 export const SOHBET_KANALLARI = [
-  'asama', 'kisi', 'kisiler', 'sohbetAc', 'gecmis', 'mesajGonder', 'yenidenGonder', 'dosyaGonder', 'dosyaKaydet', 'okundu', 'foto',
+  'asama', 'kisi', 'kisiler', 'sohbetAc', 'gecmis', 'mesajGonder', 'yenidenGonder', 'dosyalariGonder', 'yuklemeler', 'yuklemeIptal', 'dosyaKaydet',
+  'dosyaAc', 'okundu', 'foto',
   'guvenlikNumarasi', 'favoriEkle', 'favoriCikar', 'engelle', 'engelKaldir', 'ifadeBirak',
   'mesajDuzenle', 'mesajSil', 'herkestenSil', 'mesajIlet', 'sessizeAl', 'ben', 'ara', 'grup', 'eskiGrup', 'grupOlustur', 'grupAdDegistir', 'grupUyeEkle', 'grupUyeCikar',
   'baglantiAc',
 ] as const satisfies readonly (typeof KANALLAR)[number][];
 
-/** Köprü kilitliyken (PIN beklenirken) çağrılabilen kanallar: kilit ekranı, güncelleme ve çıkış. */
+/**
+ * Köprü kilitliyken (PIN beklenirken) çağrılabilen kanallar: kilit ekranı, güncelleme ve çıkış. `okunmamisSayisi`
+ * yalnızca bir sayı verir (kaç mesaj bekliyor); kimden geldiği ve metni kilit açılmadan okunamaz.
+ */
 export const KILIT_KANALLARI = [
-  'asama', 'surum', 'cikis', 'yeniSurum', 'simdiGuncelle', 'guncellemeDurumu', 'guncellemeTekrar', 'pinGir', 'kaldir',
+  'asama', 'surum', 'cikis', 'yeniSurum', 'simdiGuncelle', 'guncellemeDurumu', 'guncellemeTekrar', 'pinGir', 'kaldir', 'okunmamisSayisi',
 ] as const satisfies readonly (typeof KANALLAR)[number][];
 
 /** Zamanı gelen hatırlatıcıları gösteren küçük pencerenin çağırabildiği kanallar: listeyi okur, tamamlar, erteler. */

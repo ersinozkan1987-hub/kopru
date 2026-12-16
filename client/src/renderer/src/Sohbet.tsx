@@ -1,13 +1,32 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { DUZENLEME_SURESI_MS, grupMu, SILME_SURESI_MS, sohbetGrubu, type GrupAyrinti, type ListeKisi } from '@sydv/shared';
-import type { GecmisKayit, KisiListesi } from '../../ortak';
+import { DOSYA_UST_SINIR, DUZENLEME_SURESI_MS, grupMu, SILME_SURESI_MS, sohbetGrubu, type GrupAyrinti, type ListeKisi } from '@sydv/shared';
+import { DOSYA_ADET_UST, ilkOkunmamis, type GecmisKayit, type KisiListesi, type Yukleme } from '../../ortak';
 import { sohbetApi as api, hataMetni } from './api';
 import { gunAnahtari, gunEtiketi, katla, saatYaz } from './bicim';
 import { Ikon } from './Ikon';
 import { CokluSohbetAc, GrupAvatar, GrupUyeleri, MesajBilgisi } from './Grup';
 import { IletPenceresi, type IletHedefi } from './Ilet';
-import { Avatar, BaglamMenusu, Onay, useDakika, tamAd } from './ortak';
-import { AramaCubugu, DosyaKarti, EMOJILER, ESKI_UYE, IfadeRozet, IfadeSecici, Isaret, MesajMetni, SohbetUstu, Yazma, type Adli } from './SohbetParcalari';
+import { onizlemeUret } from './onizleme';
+import { Avatar, BaglamMenusu, boyutYaz, Onay, useDakika, tamAd } from './ortak';
+import {
+  AramaCubugu,
+  BekleyenDosyalar,
+  DosyaKarti,
+  EMOJILER,
+  ESKI_UYE,
+  FotografGorunumu,
+  IfadeRozet,
+  IfadeSecici,
+  Isaret,
+  KisiKarti,
+  MesajMetni,
+  SohbetUstu,
+  Yazan,
+  Yazma,
+  YuklemeBalonu,
+  type Adli,
+  type Bekleyen,
+} from './SohbetParcalari';
 
 const saat = (z: string) => saatYaz(new Date(z));
 
@@ -73,6 +92,30 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
   const kutu = useRef<HTMLDivElement>(null);
   /** Mesaj kutusu en altta (ya da ona yakın) mı; ilk açılışta ve kendi gönderimimde alta inilir. */
   const altta = useRef(true);
+  /**
+   * "Yeni mesajlar" çizgisinin üstünde durduğu mesaj: pencere açılırken okunmamış olanların ya da pencere arkadayken
+   * gelenlerin ilki. Pencereden çıkılınca ve mesaj gönderilince kalkar.
+   */
+  const [cizgi, setCizgi] = useState<string | null>(null);
+  /** Çizgi pencere açılırken kondu: mesaj kutusu bir kez ona kaydırılır. */
+  const cizgiyeGit = useRef(false);
+  /** Kullanıcı yukarıda eski mesajları okurken gelen mesajların sayısı ("2 yeni mesaj" düğmesi). */
+  const [asagida, setAsagida] = useState(0);
+  /** Eklenen dosyalar: yazma alanının üstünde bekler, Gönder'e basılınca (yazılan açıklamayla) gider. */
+  const [bekleyen, setBekleyen] = useState<Bekleyen[]>([]);
+  /** Gönderilmeyi bekleyen ve yüklenen dosyalar (sıra ana süreçtedir). */
+  const [yuklemeler, setYuklemeler] = useState<Yukleme[]>([]);
+  /** Gönderime verilen fotoğrafların küçük önizlemeleri (yükleme kimliği → base64): yüklenirken balonda görünür. */
+  const kucukler = useRef(new Map<string, string>());
+  /** Büyük görünümde açık olan fotoğraf mesajı. */
+  const [acikFoto, setAcikFoto] = useState<GecmisKayit | null>(null);
+  /** Grup mesajında adına tıklanan üyenin kartı. */
+  const [kart, setKart] = useState<{ id: number; x: number; y: number } | null>(null);
+  const kartKapat = useCallback(() => setKart(null), []);
+  const fotoKapat = useCallback(() => setAcikFoto(null), []);
+  /** Kendi vakfım: grupta başka vakıftan yazanın vakfı da gösterilir. */
+  const [benVakif, setBenVakif] = useState(0);
+  const dosyaSecici = useRef<HTMLInputElement>(null);
   const alan = useRef<HTMLTextAreaElement>(null);
   const sonYaziyor = useRef(0);
   /** Güncel taslak; ezberlenmiş mesaj listesindeki işleyiciler eski bir kopyayı görmesin diye. */
@@ -113,12 +156,27 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
       );
     if (grupta) void grupYukle();
     else void api.kisi(sohbetId).then(setKisi);
-    void api.ben().then((b) => setBenId(b?.id ?? 0));
-    void api.kisiler().then(setListe, () => {});
-    void api.gecmis(sohbetId).then(setMesajlar);
+    void api.ben().then((b) => (setBenId(b?.id ?? 0), setBenVakif(b?.vakif.id ?? 0)));
+    void api.yuklemeler(sohbetId).then(setYuklemeler, () => {});
+    // Liste "okundu"dan önce istenir: bu sohbetin okunmamış sayısı "Yeni mesajlar" çizgisinin yerini verir.
+    const listeIstegi = api.kisiler();
+    void listeIstegi.then(setListe, () => {});
+    const okunmamisIstegi = listeIstegi.then(
+      (l) => l.okunmamis[sohbetId] ?? 0,
+      () => 0,
+    );
+    void Promise.all([api.gecmis(sohbetId), okunmamisIstegi]).then(([m, okunmamis]) => {
+      const ilk = ilkOkunmamis(m, okunmamis);
+      cizgiyeGit.current = !!ilk;
+      setMesajlar(m);
+      setCizgi(ilk);
+    });
     const okundu = () => document.hasFocus() && void api.okundu(sohbetId);
     okundu();
     window.addEventListener('focus', okundu);
+    // Pencereden çıkılınca çizgi kalkar: görülen mesajlar artık yeni değildir. Pencere arkadayken gelen ilk mesaj yeniden koyar.
+    const cizgiyiKaldir = () => setCizgi(null);
+    window.addEventListener('blur', cizgiyiKaldir);
     let yaziyorZaman: ReturnType<typeof setTimeout>;
     /** Tek mesajın değişen alanlarını yerinde günceller. */
     const yamala = (mesajId: string, yama: Partial<GecmisKayit>) =>
@@ -137,8 +195,17 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
         setMesajlar((m) => (m.some((x) => x.mesaj_id === o.kayit.mesaj_id) ? m : [...m, o.kayit]));
         if (o.kayit.yon === 'gelen') {
           setYaziyor(false);
+          // Pencere arkadayken gelen ilk mesajın üstüne "Yeni mesajlar" çizgisi konur.
+          if (!document.hasFocus()) setCizgi((c) => c ?? o.kayit.mesaj_id);
+          // Yukarıda eski mesajları okuyan kullanıcı alta çekilmez; kaç mesaj geldiğini düğme yazar.
+          if (!altta.current) setAsagida((n) => n + 1);
           okundu();
         }
+      }
+      if (o.t === 'yuklemeler' && o.kisi_id === sohbetId) {
+        setYuklemeler(o.liste);
+        // Giden ya da iptal edilen yüklemenin önizlemesi bırakılır.
+        for (const id of kucukler.current.keys()) if (!o.liste.some((y) => y.id === id)) kucukler.current.delete(id);
       }
       if (o.t === 'mesaj_ifade' && o.kisi_id === sohbetId) yamala(o.mesaj_id, { ifadeler: Object.keys(o.ifadeler).length ? o.ifadeler : undefined });
       if (o.t === 'mesaj_duzenle' && o.kisi_id === sohbetId) yamala(o.mesaj_id, { metin: o.metin, duzenlendi: o.duzenlendi });
@@ -154,6 +221,7 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
     return () => {
       kaldir();
       window.removeEventListener('focus', okundu);
+      window.removeEventListener('blur', cizgiyiKaldir);
     };
   }, [sohbetId, grupta, tazele]);
 
@@ -194,9 +262,19 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
   // Yalnızca mesaj kutusu kaydırılır; scrollIntoView bütün pencereyi kaydırıp içeriği gizleyebiliyordu.
   useLayoutEffect(() => {
     const k = kutu.current;
+    if (!k) return;
+    // Sohbet okunmamış mesajlarla açıldıysa bir kez "Yeni mesajlar" çizgisine gidilir: okunmamışlar bir ekrandan
+    // uzunsa çizgi üstte kalır, kısaysa kutu yine en alttadır.
+    const hedef = cizgiyeGit.current ? k.querySelector('.yeni-cizgi') : null;
+    if (hedef) {
+      cizgiyeGit.current = false;
+      k.scrollTop += hedef.getBoundingClientRect().top - k.getBoundingClientRect().top - 8;
+      altta.current = k.scrollHeight - k.scrollTop - k.clientHeight < 80;
+      return;
+    }
     // Kullanıcı yukarıda eski mesajları okuyorsa yeni mesaj ya da "yazıyor" onu alta çekmez.
-    if (k && altta.current) k.scrollTop = k.scrollHeight;
-  }, [mesajlar.length, yaziyor, yuklendi]);
+    if (altta.current) k.scrollTop = k.scrollHeight;
+  }, [mesajlar.length, yaziyor, yuklendi, cizgi, yuklemeler.length]);
 
   // Mesaj kutusu küçülünce (altına şerit, yanıt ya da düzenleme gelince, pencere daralınca) en alttaki kullanıcı altta kalır.
   useEffect(() => {
@@ -247,14 +325,26 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
   }, [ifadeSecici, emojiAcik, ifadeKart]);
 
   function gonder() {
-    if (!metin.trim()) return;
     if (duzenlenen) {
+      if (!metin.trim()) return;
       if (metin.trim() !== duzenlenen.metin) calistir(api.mesajDuzenle(sohbetId, duzenlenen.mesaj_id, metin));
       duzenlemeyiBitir();
       return;
     }
+    if (!metin.trim() && bekleyen.length === 0) return;
     altta.current = true;
-    calistir(api.mesajGonder(sohbetId, metin, yanit?.mesaj_id));
+    setCizgi(null);
+    if (bekleyen.length > 0) {
+      // Dosyalar sırayla, ardından yazılan açıklama gider; sıra ana süreçtedir (pencere kapansa da sürer).
+      const [liste, aciklama, yanitId] = [bekleyen, metin.trim() || undefined, yanit?.mesaj_id];
+      for (const b of liste) if (b.kucuk) kucukler.current.set(b.id, b.kucuk);
+      calistir(
+        Promise.all(liste.map(async (b) => ({ id: b.id, dosya: b.dosya, onizleme: await b.onizleme }))).then((dosyalar) =>
+          api.dosyalariGonder(sohbetId, dosyalar, aciklama, yanitId),
+        ),
+      );
+      setBekleyen([]);
+    } else calistir(api.mesajGonder(sohbetId, metin, yanit?.mesaj_id));
     setMetin('');
     setYanit(null);
     alan.current?.focus();
@@ -334,8 +424,23 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
     });
   }
 
-  function dosyalar(liste: FileList) {
-    for (const f of Array.from(liste)) calistir(api.dosyaGonder(sohbetId, f));
+  /**
+   * Sürüklenip bırakılan, ataşla seçilen ya da yapıştırılan dosyaları bekleyenlere ekler; hiçbiri kendiliğinden gitmez.
+   * `yapistirma`: panodan gelen adsız ekran görüntüsüne ("image.png") tarihli bir ad verilir.
+   */
+  function dosyaEkle(liste: FileList, yapistirma = false) {
+    const an = new Date();
+    const damga = `${an.toLocaleDateString('tr-TR').replaceAll('.', '-')} ${saatYaz(an).replace(':', '.')}`;
+    const yeni = Array.from(liste).map((f) => (yapistirma && f.name === 'image.png' ? new File([f], `Ekran görüntüsü ${damga}.png`, { type: f.type }) : f));
+    const buyuk = yeni.find((f) => f.size > DOSYA_UST_SINIR);
+    if (buyuk) return setHata(`${buyuk.name} eklenemedi: dosya ${boyutYaz(DOSYA_UST_SINIR)} sınırını aşıyor`);
+    if (bekleyen.length + yeni.length > DOSYA_ADET_UST) return setHata(`Bir seferde en çok ${DOSYA_ADET_UST} dosya gönderilebilir`);
+    setHata('');
+    const eklenen = yeni.map((dosya): Bekleyen => ({ id: crypto.randomUUID(), dosya, onizleme: onizlemeUret(dosya) }));
+    // Fotoğrafın küçük önizlemesi hazır olunca kartında görünür.
+    for (const b of eklenen) void b.onizleme.then((kucuk) => kucuk && setBekleyen((l) => l.map((x) => (x.id === b.id ? { ...x, kucuk } : x))));
+    setBekleyen((l) => [...l, ...eklenen]);
+    alan.current?.focus();
   }
 
   function metniYaz(yeni: string) {
@@ -368,6 +473,8 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
   const baslik = grup ? grup.ad : kisi ? tamAd(kisi) : '';
   /** Bir mesajı yazanın adı: ben, kişisel sohbette karşı kişi, grupta o üye. */
   const yazanAdi = (ben: boolean, id?: number) => (ben ? 'Siz' : grup ? `${uye(id).ad} ${uye(id).soyad}` : baslik);
+  /** Kartı açılan üye: durumu güncel olsun diye önce kişi listesinden, yoksa grubun üye listesinden. */
+  const kartKisi = kart ? (liste?.kisiler.find((k) => k.id === kart.id) ?? uyeler.get(kart.id)) : undefined;
 
   /** Aranan yazı (katlanmış); arama kapalıyken boş. */
   const aranan = aramaAcik ? katla(arama.trim()) : '';
@@ -397,19 +504,35 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
         const t = new Date(m.zaman);
         // Gün değişince araya tarih çipi girer.
         const ayrac = i === 0 || gunAnahtari(new Date(mesajlar[i - 1]!.zaman)) !== gunAnahtari(t) ? gunEtiketi(t, new Date()) : null;
+        // Grupta yazanın fotoğrafı, adı, ünvanı (ve başka vakıftansa vakfı) art arda mesajlarının başında bir kez durur.
+        const grupGelen = !!grup && m.yon === 'gelen';
+        const onceki = mesajlar[i - 1];
+        const yazanBasi = grupGelen && (!!ayrac || cizgi === m.mesaj_id || onceki?.yon !== 'gelen' || onceki.gonderen !== m.gonderen);
+        const yazan = grupGelen && m.gonderen !== undefined ? uyeler.get(m.gonderen) : undefined;
         return (
           <div key={m.mesaj_id} style={{ display: 'contents' }}>
             {ayrac && <div className="cip gun">{ayrac}</div>}
+            {cizgi === m.mesaj_id && (
+              <div className="yeni-cizgi" role="separator">
+                <span>Yeni mesajlar</span>
+              </div>
+            )}
+            {yazanBasi && (
+              <Yazan
+                kisi={yazan ?? ESKI_UYE}
+                vakifGoster={!!yazan && yazan.vakif.id !== benVakif}
+                ac={yazan ? (e) => setKart({ id: yazan.id, x: e.clientX, y: e.clientY }) : undefined}
+              />
+            )}
             {m.yon === 'bilgi' ? (
               <div className="cip bilgi">{m.metin}</div>
             ) : (
               <div
                 id={`m-${m.mesaj_id}`}
-                className={`balon-satir ${m.yon} ${m.ifadeler ? 'ifadeli' : ''} ${vurgu === m.mesaj_id ? 'vurgu' : ''} ${secili === m.mesaj_id ? 'bulunan' : ''}`}
+                className={`balon-satir ${m.yon} ${grupGelen ? 'grupta' : ''} ${m.ifadeler ? 'ifadeli' : ''} ${vurgu === m.mesaj_id ? 'vurgu' : ''} ${secili === m.mesaj_id ? 'bulunan' : ''}`}
                 onContextMenu={(e) => (e.preventDefault(), setMenu({ m, x: e.clientX, y: e.clientY }))}
               >
-                <div className={`balon ${m.yon}`}>
-                  {grup && m.yon === 'gelen' && <b className="balon-gonderen">{yazanAdi(false, m.gonderen)}</b>}
+                <div className={`balon ${m.yon} ${m.dosya?.onizleme && !m.silindi ? 'fotolu' : ''}`}>
                   {m.silindi ? (
                     <div className="metin silinmis">
                       <Ikon ad="engel" boyut={14} />
@@ -433,7 +556,7 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
                         </button>
                       )}
                       {m.dosya && (
-                        <DosyaKarti dosya={m.dosya} aranan={aranan} kaydet={() => calistir(api.dosyaKaydet(sohbetId, m.mesaj_id))} />
+                        <DosyaKarti dosya={m.dosya} aranan={aranan} kaydet={() => calistir(api.dosyaKaydet(sohbetId, m.mesaj_id))} ac={() => setAcikFoto(m)} />
                       )}
                       {m.metin !== undefined && (
                         <div className="metin">
@@ -532,7 +655,7 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
           </div>
         );
       }),
-    [mesajlar, vurgu, grup, kisi, ifadeKart, ifadeSecici, ifadeGenis, ifadeAsagi, kapali, grupta, sohbetId, duzenlenen, dakika, aranan, secili],
+    [mesajlar, vurgu, grup, kisi, ifadeKart, ifadeSecici, ifadeGenis, ifadeAsagi, kapali, grupta, sohbetId, duzenlenen, dakika, aranan, secili, cizgi, benVakif],
   );
 
   if (grupta ? !grup : !kisi)
@@ -550,7 +673,7 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
       onDrop={(e) => {
         e.preventDefault();
         setSurukle(false);
-        if (!kapali) dosyalar(e.dataTransfer.files);
+        if (!kapali && e.dataTransfer.files.length) dosyaEkle(e.dataTransfer.files);
       }}
     >
       <SohbetUstu
@@ -596,6 +719,7 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
         onScroll={(e) => {
           const k = e.currentTarget;
           altta.current = k.scrollHeight - k.scrollTop - k.clientHeight < 80;
+          if (altta.current) setAsagida(0);
         }}
       >
         <div className="cip sifre">
@@ -613,6 +737,9 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
           </div>
         )}
         {mesajListesi}
+        {yuklemeler.map((y) => (
+          <YuklemeBalonu key={y.id} y={y} kucuk={kucukler.current.get(y.id)} iptal={() => calistir(api.yuklemeIptal(sohbetId, y.id))} />
+        ))}
         {yaziyor && grup && <div className="yaziyor-ad">{`${uye(yazan).ad} yazıyor…`}</div>}
         {yaziyor && kisi && (
           <div className="yaziyor" aria-label={`${kisi.ad} yazıyor`} title={`${kisi.ad} yazıyor`}>
@@ -620,6 +747,18 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
             <span />
             <span />
           </div>
+        )}
+        {asagida > 0 && (
+          <button
+            className="asagi-dugme"
+            onClick={() => {
+              const k = kutu.current;
+              if (k) k.scrollTop = k.scrollHeight;
+            }}
+          >
+            <Ikon ad="asagi" boyut={18} />
+            {asagida} yeni mesaj
+          </button>
         )}
       </div>
 
@@ -748,6 +887,30 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
         />
       )}
 
+      {kart && kartKisi && (
+        <KisiKarti
+          kisi={kartKisi}
+          x={kart.x}
+          y={kart.y}
+          kapat={kartKapat}
+          mesajYaz={() => void api.sohbetAc(kartKisi.id)}
+          favoriDegistir={() => calistir(kartKisi.favori ? api.favoriCikar(kartKisi.id) : api.favoriEkle(kartKisi.id))}
+        />
+      )}
+      {acikFoto?.dosya && (
+        <FotografGorunumu
+          ad={acikFoto.dosya.ad}
+          bilgi={`${yazanAdi(acikFoto.yon === 'giden', acikFoto.gonderen)} · ${gunEtiketi(new Date(acikFoto.zaman), new Date())} ${saat(acikFoto.zaman)} · ${boyutYaz(acikFoto.dosya.boyut)}`}
+          yukle={() => api.dosyaAc(sohbetId, acikFoto.mesaj_id)}
+          kaydet={() => calistir(api.dosyaKaydet(sohbetId, acikFoto.mesaj_id))}
+          kapat={fotoKapat}
+        />
+      )}
+
+      {!kapali && !duzenlenen && bekleyen.length > 0 && (
+        <BekleyenDosyalar dosyalar={bekleyen} cikar={(id) => setBekleyen((l) => l.filter((b) => b.id !== id))} ekle={() => dosyaSecici.current?.click()} />
+      )}
+
       {uyeDegil ? (
         <div className="engel-serit">
           <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -758,14 +921,16 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
       ) : !engelli ? (
         <Yazma
           alan={alan}
+          secici={dosyaSecici}
           metin={metin}
           yaz={metniYaz}
           tus={tus}
           gonder={gonder}
+          gonderilebilir={!!metin.trim() || (!duzenlenen && bekleyen.length > 0)}
           duzenleniyor={!!duzenlenen}
           emojiAcik={emojiAcik}
           emojiDegistir={() => setEmojiAcik(!emojiAcik)}
-          dosyaSec={() => calistir(api.dosyaGonder(sohbetId))}
+          dosyaEkle={dosyaEkle}
         />
       ) : (
         <div className="engel-serit">
