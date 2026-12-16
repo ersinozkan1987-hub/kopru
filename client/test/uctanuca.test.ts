@@ -64,12 +64,15 @@ interface Istemci {
   durdur: () => void;
 }
 
+/** Testteki programın sürümü; sunucuya bağlanırken bunu bildirir. */
+const PROGRAM_SURUMU = '9.9.9';
+
 /** Kendi klasörü olan bir program kopyası: modüller yeniden yüklenir ki depo yolları karışmasın. */
 async function istemci(dizin?: string): Promise<Istemci> {
   const d = dizin ?? (await geciciDizin());
   vi.resetModules();
   vi.doMock('electron', () => ({
-    app: { getPath: () => d },
+    app: { getPath: () => d, getVersion: () => PROGRAM_SURUMU },
     net: {
       fetch: (...a: Parameters<typeof fetch>) => {
         istekler.push({ url: String(a[0]), cache: a[1]?.cache });
@@ -206,6 +209,14 @@ afterAll(async () => {
 });
 
 describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
+  it('program bağlanırken sürümünü sunucuya bildirir', async () => {
+    const { rows } = await db.query<{ surum: string | null }>(
+      'SELECT c.surum FROM cihaz c WHERE c.kullanici_id = ANY($1::int[]) AND c.iptal IS NULL ORDER BY c.id',
+      [[a.c.ben!.id, b.c.ben!.id]],
+    );
+    expect(rows).toEqual([{ surum: PROGRAM_SURUMU }, { surum: PROGRAM_SURUMU }]);
+  });
+
   it('metin gider, teslim ve okundu bilgisi geri gelir', async () => {
     const [aId, bId] = [a.c.ben!.id, b.c.ben!.id];
     await a.c.mesaj.mesajGonder(bId, 'selam');

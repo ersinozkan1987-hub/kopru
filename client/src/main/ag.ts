@@ -3,9 +3,9 @@ import { createReadStream, createWriteStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { net, session } from 'electron';
+import { app, net, session } from 'electron';
 import WebSocket from 'ws';
-import { CIHAZ_IPTAL, WS_CIHAZ_IPTAL, WS_SUNUCU_KAPANIYOR, type IstemciMesaj, type SunucuMesaj } from '@sydv/shared';
+import { CIHAZ_IPTAL, SURUM_BASLIGI, WS_CIHAZ_IPTAL, WS_SUNUCU_KAPANIYOR, type IstemciMesaj, type SunucuMesaj } from '@sydv/shared';
 
 /** Yanıtı küçük olan isteklerin (JSON, fotoğraf) en uzun süresi; dosya yükleme ve indirme akışları bunun dışındadır. */
 const ISTEK_SURESI_MS = 30_000;
@@ -180,7 +180,8 @@ export class Ag extends EventEmitter<{
   baglan() {
     this.kapali = false;
     const ws = new WebSocket(`${this.sunucu.replace(/^http/, 'ws')}/ws`, {
-      headers: { authorization: `Bearer ${this.token}` },
+      // Sürüm her bağlanışta bildirilir: sunucu hangi bilgisayarın güncellemeyi aldığını buradan bilir.
+      headers: { authorization: `Bearer ${this.token}`, [SURUM_BASLIGI]: app.getVersion() },
       // El sıkışma takılırsa bağlantı kapanmış sayılır ve yeniden denenir.
       handshakeTimeout: ISTEK_SURESI_MS,
     });

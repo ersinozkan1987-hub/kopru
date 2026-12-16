@@ -595,6 +595,13 @@ export const CIHAZ_IPTAL = 'cihaz_iptal';
 export const WS_CIHAZ_IPTAL = 4001;
 /** Sunucu kapanırken (yeniden başlatma, güncelleme) açık bağlantıları bu kodla kapatır; program dönüşünü zamana yayar. */
 export const WS_SUNUCU_KAPANIYOR = 1001;
+/**
+ * Program, WebSocket bağlantısını açarken kendi sürümünü bu başlıkta bildirir (0.1.82'den beri). Sunucu bilgisayar
+ * başına son bildirileni tutar; yönetim paneli sürüm başına bilgisayar sayısını gösterir.
+ */
+export const SURUM_BASLIGI = 'x-surum';
+/** Bildirilen sürümün biçimi: yayın sürümleri gibi üç sayı. Buna uymayan değer yok sayılır. */
+export const SURUM_BICIM = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
 
 export type SunucuMesaj =
   | {
