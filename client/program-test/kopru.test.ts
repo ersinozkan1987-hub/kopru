@@ -119,6 +119,29 @@ describe('mesajlaşma', () => {
     await mesajYaz(burakinSohbeti, 'Hazır, gönderiyorum');
     await ayseninSohbeti.locator('.balon.gelen', { hasText: 'Hazır, gönderiyorum' }).waitFor();
   });
+
+  it('mesajdaki adres bağlantı olur: tıklanınca varsayılan tarayıcıda açılır, sohbet penceresi olduğu yerde kalır', async () => {
+    // Testte tarayıcı açılmaz: ana süreçteki açma işlevi adresi kaydeder.
+    type Acilanlar = { __acilan: string[] };
+    await burak.app.evaluate(({ shell }) => {
+      const g = globalThis as unknown as Acilanlar;
+      g.__acilan = [];
+      shell.openExternal = async (adres: string) => void g.__acilan.push(adres);
+    });
+    const adres = 'https://ornek.gov.tr/form?no=5';
+    await mesajYaz(ayseninSohbeti, `Form burada: ${adres}. Bakar mısın?`);
+    // Cümle sonundaki nokta bağlantıya girmez; yazanın kendi balonunda da bağlantıdır.
+    await ayseninSohbeti.locator('.balon.giden a', { hasText: adres }).waitFor();
+    const baglanti = burakinSohbeti.locator('.balon.gelen a');
+    await baglanti.waitFor();
+    expect(await baglanti.textContent()).toBe(adres);
+
+    const pencereAdresi = burakinSohbeti.url();
+    await baglanti.click();
+    await expect.poll(() => burak.app.evaluate(() => (globalThis as unknown as Acilanlar).__acilan)).toEqual([adres]);
+    expect(burakinSohbeti.url()).toBe(pencereAdresi);
+    await burakinSohbeti.getByPlaceholder('Mesaj yazın…').waitFor();
+  });
 });
 
 describe('durum ve kilit', () => {

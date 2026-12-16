@@ -1,11 +1,11 @@
 import { useEffect, useRef, type KeyboardEvent, type RefObject } from 'react';
 import { DURUM_ADI, type GrupAyrinti, type ListeKisi } from '@sydv/shared';
 import { HAZIR_IFADELER, type GecmisKayit, type MesajDurumu } from '../../ortak';
-import { bulunanParcalar } from './bicim';
+import { baglantiParcalari, bulunanParcalar } from './bicim';
 import { Ikon, Tik } from './Ikon';
 import { IfadeSimge, ifadeAdi } from './IfadeSimge';
 import { GrupAvatar } from './Grup';
-import { Avatar, boyutYaz, sonGorulmeYaz, vakifAdi, tamAd } from './ortak';
+import { AdresBaglantisi, Avatar, boyutYaz, sonGorulmeYaz, vakifAdi, tamAd } from './ortak';
 
 /* Sohbet penceresinin durum tutmayan parçaları; durum ve olaylar Sohbet.tsx'te. */
 
@@ -221,6 +221,23 @@ export function Vurgulu({ metin, aranan }: { metin: string; aranan: string }) {
   return (
     <>
       {bulunanParcalar(metin, aranan).map((p, i) => (p.bulunan ? <mark key={i}>{p.m}</mark> : p.m))}
+    </>
+  );
+}
+
+/** Mesaj metni: http(s) adresleri tarayıcıda açılan bağlantı olur; aranan geçen yerler bağlantının içinde de işaretlenir. */
+export function MesajMetni({ metin, aranan }: { metin: string; aranan: string }) {
+  return (
+    <>
+      {baglantiParcalari(metin).map((p, i) =>
+        p.bag ? (
+          <AdresBaglantisi key={i} adres={p.m}>
+            <Vurgulu metin={p.m} aranan={aranan} />
+          </AdresBaglantisi>
+        ) : (
+          <Vurgulu key={i} metin={p.m} aranan={aranan} />
+        ),
+      )}
     </>
   );
 }

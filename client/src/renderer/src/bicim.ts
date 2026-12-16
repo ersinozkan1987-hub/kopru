@@ -29,6 +29,9 @@ function baglantilar(m: string, kalin: boolean): Parca[] {
   return p;
 }
 
+/** Sohbet mesajındaki http(s) adreslerini ayırır. Mesajda duyurudaki öteki biçimler (kalın, liste) yoktur. */
+export const baglantiParcalari = (metin: string): Parca[] => baglantilar(metin, false);
+
 export function satirIci(s: string): Parca[] {
   const p: Parca[] = [];
   let son = 0;

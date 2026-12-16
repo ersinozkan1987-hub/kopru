@@ -380,6 +380,25 @@ export function Pencerecik({ baslik, kapat, children }: { baslik: string; kapat:
   );
 }
 
+/**
+ * Duyuru ya da mesaj metnindeki http(s) adresi: tıklanınca varsayılan tarayıcıda açılır. Yazısı adresin kendisidir
+ * (arkasına başka adres gizlenemez); pencere kendi içinde hiçbir adrese gitmez.
+ */
+export function AdresBaglantisi({ adres, children }: { adres: string; children?: ReactNode }) {
+  return (
+    <a
+      href={adres}
+      title="Tarayıcıda aç"
+      onClick={(e) => {
+        e.preventDefault();
+        void api.baglantiAc(adres).catch(() => {});
+      }}
+    >
+      {children ?? adres}
+    </a>
+  );
+}
+
 /** Aydınlatma Metni ya da Kullanım Koşulları: varsayılan tarayıcıda açılır. */
 export function MetinBaglantisi({ adres, children }: { adres: string; children: ReactNode }) {
   return (

@@ -509,6 +509,9 @@ html:has(.karsilama), body:has(.karsilama), html:has(.giris-adim), body:has(.gir
 .balon.gelen { align-self: flex-start; background: var(--kart); border-bottom-left-radius: 6px; box-shadow: 0 1px 1px rgba(15, 23, 42, 0.05); }
 .balon.giden { align-self: flex-end; background: var(--vurgu); color: #fff; border-bottom-right-radius: 6px; }
 .balon .metin { white-space: pre-wrap; line-height: 1.45; font-size: 14.5px; user-select: text; }
+.balon .metin a { color: var(--vurgu); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.balon.giden .metin a { color: #fff; }
+.balon .metin a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 3px; }
 .balon-alt { display: flex; justify-content: flex-end; align-items: center; gap: 4px; font-size: 11px; color: var(--soluk); margin-top: 2px; }
 
 /* Yanıt (alıntı) ve ifadeler */

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  baglantiParcalari,
   bicimle,
   bulunanParcalar,
   gunAnahtari,
@@ -31,6 +32,23 @@ describe('sohbette arama', () => {
     expect(bulunanParcalar('👍 tamam', 'tamam')).toEqual([{ m: '👍 ' }, { m: 'tamam', bulunan: true }]);
     expect(bulunanParcalar('abc', '')).toEqual([{ m: 'abc' }]);
     expect(bulunanParcalar('abc', 'x')).toEqual([{ m: 'abc' }]);
+  });
+});
+
+describe('mesajdaki bağlantılar', () => {
+  it('http(s) adreslerini ayırır; cümle sonundaki noktalama adrese girmez', () => {
+    expect(baglantiParcalari('Form burada: https://ornek.gov.tr/form?no=5. Bakar mısın?')).toEqual([
+      { m: 'Form burada: ' },
+      { m: 'https://ornek.gov.tr/form?no=5', bag: true },
+      { m: '. Bakar mısın?' },
+    ]);
+    expect(baglantiParcalari('http://a.tr ve https://b.tr')).toEqual([{ m: 'http://a.tr', bag: true }, { m: ' ve ' }, { m: 'https://b.tr', bag: true }]);
+    expect(baglantiParcalari('')).toEqual([]);
+  });
+
+  it('şemasız adres, başka şemalar ve duyuru biçimi bağlantıya ya da kalına dönmez', () => {
+    const duz = 'www.ornek.com, javascript:alert(1), file:///C:/x ve **kalın**';
+    expect(baglantiParcalari(duz)).toEqual([{ m: duz }]);
   });
 });
 

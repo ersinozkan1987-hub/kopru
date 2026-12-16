@@ -378,6 +378,7 @@ export const SOHBET_KANALLARI = [
   'asama', 'kisi', 'kisiler', 'sohbetAc', 'gecmis', 'mesajGonder', 'yenidenGonder', 'dosyaGonder', 'dosyaKaydet', 'okundu', 'foto',
   'guvenlikNumarasi', 'favoriEkle', 'favoriCikar', 'engelle', 'engelKaldir', 'ifadeBirak',
   'mesajDuzenle', 'mesajSil', 'herkestenSil', 'mesajIlet', 'sessizeAl', 'ben', 'ara', 'grup', 'eskiGrup', 'grupOlustur', 'grupAdDegistir', 'grupUyeEkle', 'grupUyeCikar',
+  'baglantiAc',
 ] as const satisfies readonly (typeof KANALLAR)[number][];
 
 /** Köprü kilitliyken (PIN beklenirken) çağrılabilen kanallar: kilit ekranı, güncelleme ve çıkış. */

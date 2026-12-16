@@ -700,7 +700,7 @@ tut('duyuruOkudum', kisiyle((id) => cekirdek.sunucu.duyuruOkudum(id)));
 tut('duyuruOy', (id: unknown, secenekler: unknown) => cekirdek.sunucu.duyuruOy(sayi(id), DuyuruOySema.parse({ secenekler }).secenekler));
 tut('duyuruSabitle', (id: unknown, sabit: unknown) => cekirdek.sunucu.duyuruSabitle(sayi(id), sabit === true));
 tut('duyuruDuzenle', (id: unknown, m: unknown) => cekirdek.sunucu.duyuruDuzenle(sayi(id), DuyuruDuzenleSema.parse({ metin: metin(m) }).metin));
-// Duyurudaki bağlantı varsayılan tarayıcıda açılır; yalnızca http(s).
+// Duyurudaki ve mesajdaki bağlantı varsayılan tarayıcıda açılır; yalnızca http(s).
 tut('baglantiAc', async (adres: unknown) => {
   const u = new URL(metin(adres));
   if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('Geçersiz bağlantı');

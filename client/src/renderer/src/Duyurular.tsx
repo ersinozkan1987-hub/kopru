@@ -14,7 +14,7 @@ import type { Ben, SecilenDosya } from '../../ortak';
 import { api, hataMetni } from './api';
 import { bicimle, gunAyYaz, kalinYap, listeYap, type Parca } from './bicim';
 import { Ikon } from './Ikon';
-import { boyutYaz, Onay, Pencerecik, zamanKisa, PanelBasligi, HataKutusu, tamAd, sydv } from './ortak';
+import { AdresBaglantisi, boyutYaz, Onay, Pencerecik, zamanKisa, PanelBasligi, HataKutusu, tamAd, sydv } from './ortak';
 import { VakifSecici } from './Uyelik';
 
 /** Yöneticinin "Kime" seçenekleri: herkes ve bir vakıf tek başına; ünvanlar birlikte seçilebilir. */
@@ -233,20 +233,7 @@ function DuyuruKarti({
 /** Duyuru metnini sade biçimiyle çizer: kalın, listeler ve tarayıcıda açılan bağlantılar. HTML'e çevrilmez. */
 function BicimliMetin({ metin }: { metin: string }) {
   const parca = (p: Parca, i: number) => {
-    const ic = p.bag ? (
-      <a
-        href={p.m}
-        title="Tarayıcıda aç"
-        onClick={(e) => {
-          e.preventDefault();
-          void api.baglantiAc(p.m).catch(() => {});
-        }}
-      >
-        {p.m}
-      </a>
-    ) : (
-      p.m
-    );
+    const ic = p.bag ? <AdresBaglantisi adres={p.m} /> : p.m;
     return p.kalin ? <b key={i}>{ic}</b> : <span key={i}>{ic}</span>;
   };
   return (

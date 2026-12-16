@@ -7,7 +7,7 @@ import { Ikon } from './Ikon';
 import { CokluSohbetAc, GrupAvatar, GrupUyeleri, MesajBilgisi } from './Grup';
 import { IletPenceresi, type IletHedefi } from './Ilet';
 import { Avatar, BaglamMenusu, Onay, useDakika, tamAd } from './ortak';
-import { AramaCubugu, DosyaKarti, EMOJILER, ESKI_UYE, IfadeRozet, IfadeSecici, Isaret, SohbetUstu, Vurgulu, Yazma, type Adli } from './SohbetParcalari';
+import { AramaCubugu, DosyaKarti, EMOJILER, ESKI_UYE, IfadeRozet, IfadeSecici, Isaret, MesajMetni, SohbetUstu, Yazma, type Adli } from './SohbetParcalari';
 
 const saat = (z: string) => saatYaz(new Date(z));
 
@@ -437,7 +437,7 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
                       )}
                       {m.metin !== undefined && (
                         <div className="metin">
-                          <Vurgulu metin={m.metin} aranan={aranan} />
+                          <MesajMetni metin={m.metin} aranan={aranan} />
                         </div>
                       )}
                     </>
