@@ -30,10 +30,11 @@ const uyeUnvani = (u: string): UyeUnvani | '' => ((UYE_UNVANLARI as readonly str
  * Vakıf yönetimi (yalnızca müdür): üyelik başvuruları, davet kodları ve üyeler. Özet ana pencerede tutulur
  * (bekleyen başvuru sayısı orada da gösterilir); her işlemden sonra `yenile` ile tazelenir.
  * `vakifId` verilirse paneli Köprü yöneticisi kullanıyordur: işlemler o vakıf için yapılır, ayrıca müdür
- * belirleyebilir ve müdür daveti üretebilir.
+ * belirleyebilir ve müdür daveti üretebilir (il merkezinde yalnızca genel yönetici ve kurucu, bkz. `mudur_atar`).
  */
 export function Yonetim({ ozet, yenile, kapat, vakifId }: { ozet: YonetimOzeti; yenile: () => Promise<void>; kapat: () => void; vakifId?: number }) {
   const yonetici = vakifId !== undefined;
+  const mudurAtar = yonetici && ozet.mudur_atar;
   const [hata, setHata] = useState('');
   const [bekle, setBekle] = useState(false);
   /** Panelin üstünde açık olan tek alt pencere. */
@@ -129,11 +130,14 @@ export function Yonetim({ ozet, yenile, kapat, vakifId }: { ozet: YonetimOzeti; 
             <Ikon ad="arti" boyut={17} />
             Yeni davet kodu
           </button>
-          {yonetici && (
+          {mudurAtar && (
             <button className="dugme ikincil" disabled={bekle} onClick={() => void kodUret(true)}>
               <Ikon ad="kalkan" boyut={17} />
               Müdür daveti üret
             </button>
+          )}
+          {yonetici && !mudurAtar && (
+            <p className="not">Bu vakıf il merkezidir: müdürü ilin il sorumlusudur, bu yüzden müdürünü genel yönetici belirler.</p>
           )}
 
           <h4>
@@ -149,7 +153,7 @@ export function Yonetim({ ozet, yenile, kapat, vakifId }: { ozet: YonetimOzeti; 
               {u.mudur ? (
                 <>
                   <span className="etiket">Müdür</span>
-                  {yonetici && (
+                  {mudurAtar && (
                     <button className="dugme ikincil kucuk" onClick={() => setPencere({ t: 'mudurlukAl', uye: u })}>
                       Müdürlüğü al
                     </button>
@@ -157,7 +161,7 @@ export function Yonetim({ ozet, yenile, kapat, vakifId }: { ozet: YonetimOzeti; 
                 </>
               ) : (
                 <>
-                  {yonetici && (
+                  {mudurAtar && (
                     <button className="dugme ikincil kucuk" onClick={() => setPencere({ t: 'mudurYap', uye: u })}>
                       Müdür yap
                     </button>

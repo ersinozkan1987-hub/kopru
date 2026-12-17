@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  DERECE,
   SABLON_ADI,
   YONETICI_SABLONLARI,
   sablonu,
+  yetkiDerecesi,
   type YoneticiKaydi,
   type YoneticiKisi,
   type YoneticiSablonu,
@@ -11,13 +13,14 @@ import {
 import { api, hataMetni } from './api';
 import { KisiSec } from './Grup';
 import { Ikon } from './Ikon';
-import { Pencerecik, zamanKisa, useEsc, PanelBasligi, HataKutusu, tamAd, sydv } from './ortak';
+import { IlSecici, Pencerecik, zamanKisa, useEsc, PanelBasligi, HataKutusu, tamAd, sydv } from './ortak';
 import { PinPenceresi } from './Pin';
 
 const SABLON_ACIKLAMA: Record<YoneticiSablonu, string> = {
-  genel: 'Bütün Türkiye’de duyuru yazar; müdür belirler, başvuruları ve üyeleri yönetir.',
-  il: 'Yalnızca seçilen illerde duyuru yazar; o illerin vakıflarında müdür belirler, başvuruları ve üyeleri yönetir.',
-  duyuru: 'Yalnızca duyuru yazar ve kaldırır. İl seçilmezse bütün Türkiye’ye yazar.',
+  genel:
+    'Bütün Türkiye’de duyuru yazar; müdür belirler, başvuruları ve üyeleri yönetir. İl ve duyuru sorumlusu atar, il merkezlerinin müdürünü belirler.',
+  il: 'Yalnızca seçilen illerde duyuru yazar; o illerin vakıflarında müdür belirler, başvuruları ve üyeleri yönetir. İl merkezi vakfının müdürü kendi ilinin il sorumlusudur.',
+  duyuru: 'Yalnızca duyuru yazar ve kaldırır; müdür ya da yönetici belirleyemez. İl seçilmezse bütün Türkiye’ye yazar.',
 };
 
 const ISLEM_ADI: Record<string, string> = {
@@ -37,10 +40,11 @@ const ISLEM_ADI: Record<string, string> = {
 const kayitYazi = (k: YoneticiKaydi) => [ISLEM_ADI[k.islem] ?? k.islem, k.kisi, k.vakif && sydv(k.vakif), k.ayrinti].filter(Boolean).join(' · ');
 
 /**
- * Yöneticiler (yalnızca kurucu): üyeye şablona göre yönetici yetkisi verir, değiştirir, kaldırır;
- * yöneticilerin yaptığı işlerin kaydını gösterir. Her yetki değişikliği PIN ister.
+ * Yöneticiler (kurucu ve genel yönetici): üyeye şablona göre yönetici yetkisi verir, değiştirir, kaldırır; yöneticilerin
+ * yaptığı işlerin kaydını gösterir. Her yetki değişikliği PIN ister. `derece`: açanın derecesi; yalnızca kendisininkinden
+ * küçük dereceli kişinin yetkisini değiştirir, kendisininkinden küçük yetki verir (bkz. DERECE).
  */
-export function Yoneticiler({ kapat }: { kapat: () => void }) {
+export function Yoneticiler({ derece, kapat }: { derece: number; kapat: () => void }) {
   const [ozet, setOzet] = useState<YoneticilerOzeti | null>(null);
   const [hata, setHata] = useState('');
   const [duzenlenen, setDuzenlenen] = useState<YoneticiKisi | 'yeni' | null>(null);
@@ -69,12 +73,14 @@ export function Yoneticiler({ kapat }: { kapat: () => void }) {
               <>
                 <div className="satir-orta">
                   <div className="satir-ad">{tamAd(y)}</div>
-                  <div className="alt-yazi">{[y.unvan, sydv(y.vakif), y.yetki.iller?.join(', ')].filter(Boolean).join(' · ')}</div>
+                  <div className="alt-yazi">
+                    {[y.merkez ? 'İl merkezi müdürü' : y.unvan, sydv(y.vakif), y.yetki.iller?.join(', ')].filter(Boolean).join(' · ')}
+                  </div>
                 </div>
                 <span className={`etiket${y.yetki.kurucu ? ' uyari' : ''}`}>{s ? SABLON_ADI[s] : ''}</span>
               </>
             );
-            return y.yetki.kurucu ? (
+            return yetkiDerecesi(y.yetki) >= derece ? (
               <div key={y.id} className="satir uye-satir">
                 {satir}
               </div>
@@ -89,7 +95,15 @@ export function Yoneticiler({ kapat }: { kapat: () => void }) {
             Yönetici ekle
           </button>
 
+          <p className="not">
+            {derece >= DERECE.kurucu
+              ? 'Kurucunun yetkisi buradan değişmez.'
+              : 'Kurucunun ve genel yöneticilerin yetkisini yalnızca kurucu değiştirir.'}{' '}
+            Kimse kendi derecesindeki ya da üstündeki birinin yetkisine, müdürlüğüne, üyeliğine dokunamaz.
+          </p>
+
           <h4>İşlem kaydı</h4>
+          {derece < DERECE.kurucu && <p className="not">Sizin ve sizden aşağı derecedeki yöneticilerin işlemleri.</p>}
           {ozet?.kayit.length === 0 && <p className="not">Henüz kayıt yok.</p>}
           {ozet?.kayit.map((k) => (
             <div key={k.id} className="kayit-satir">
@@ -106,6 +120,7 @@ export function Yoneticiler({ kapat }: { kapat: () => void }) {
       {duzenlenen && ozet && (
         <YetkiFormu
           kisi={duzenlenen === 'yeni' ? null : duzenlenen}
+          sablonlar={YONETICI_SABLONLARI.filter((s) => DERECE[s] < derece)}
           ozet={ozet}
           kapat={() => setDuzenlenen(null)}
           bitti={() => (setDuzenlenen(null), void yukle())}
@@ -115,18 +130,27 @@ export function Yoneticiler({ kapat }: { kapat: () => void }) {
   );
 }
 
-function YetkiFormu({ kisi, ozet, kapat, bitti }: { kisi: YoneticiKisi | null; ozet: YoneticilerOzeti; kapat: () => void; bitti: () => void }) {
+/** `sablonlar`: açanın verebildiği yetkiler. Form kişiye verilmiş yetkiyi (`atanan`) değiştirir; müdürlükle gelen değişmez. */
+function YetkiFormu({
+  kisi,
+  sablonlar,
+  ozet,
+  kapat,
+  bitti,
+}: {
+  kisi: YoneticiKisi | null;
+  sablonlar: YoneticiSablonu[];
+  ozet: YoneticilerOzeti;
+  kapat: () => void;
+  bitti: () => void;
+}) {
   const [secilen, setSecilen] = useState<{ id: number; ad: string } | null>(kisi && { id: kisi.id, ad: tamAd(kisi) });
-  const ilk = kisi ? sablonu(kisi.yetki) : null;
-  const [sablon, setSablon] = useState<YoneticiSablonu>(ilk && ilk !== 'kurucu' ? ilk : 'duyuru');
-  const [iller, setIller] = useState<string[]>(kisi?.yetki.iller ?? []);
-  const [ilQ, setIlQ] = useState('');
+  const ilk = kisi ? sablonu(kisi.atanan) : null;
+  const [sablon, setSablon] = useState<YoneticiSablonu>(ilk && ilk !== 'kurucu' && sablonlar.includes(ilk) ? ilk : 'duyuru');
+  const [iller, setIller] = useState<string[]>(kisi?.atanan.iller ?? []);
   // PIN sorulurken yapılacak iş: şablonu kaydetmek ya da (null) yetkiyi kaldırmak.
   const [pinIcin, setPinIcin] = useState<{ sablon: YoneticiSablonu | null } | null>(null);
   const ilGerek = sablon !== 'genel';
-  const ilDegistir = (il: string) => setIller((l) => (l.includes(il) ? l.filter((x) => x !== il) : [...l, il]));
-  const q = ilQ.trim().toLocaleUpperCase('tr-TR');
-  const gorunen = ozet.iller.filter((il) => iller.includes(il) || (q && il.toLocaleUpperCase('tr-TR').includes(q)));
 
   return (
     <Pencerecik baslik={kisi ? 'Yetkiyi düzenle' : 'Yönetici ekle'} kapat={pinIcin ? () => {} : kapat}>
@@ -148,8 +172,15 @@ function YetkiFormu({ kisi, ozet, kapat, bitti }: { kisi: YoneticiKisi | null; o
         <KisiSec haric={new Set(ozet.yoneticiler.map((y) => y.id))} oneri={[]} sec={(k) => setSecilen({ id: k.id, ad: tamAd(k) })} />
       )}
 
+      {kisi?.merkez && (
+        <p className="not">
+          {sydv(kisi.vakif)} müdürü olduğu için {kisi.merkez} il sorumlusudur; bu yetki müdürlükle gelir, buradan kaldırılmaz. Burada ek
+          yetki verebilirsiniz.
+        </p>
+      )}
+
       <div className="duyuru-kime" role="group" aria-label="Yetki">
-        {YONETICI_SABLONLARI.map((s) => (
+        {sablonlar.map((s) => (
           <button type="button" key={s} className="kime-cip" aria-pressed={sablon === s} onClick={() => setSablon(s)}>
             {SABLON_ADI[s]}
           </button>
@@ -157,25 +188,10 @@ function YetkiFormu({ kisi, ozet, kapat, bitti }: { kisi: YoneticiKisi | null; o
       </div>
       <p className="not">{SABLON_ACIKLAMA[sablon]}</p>
 
-      {ilGerek && (
-        <>
-          <label className="arama-alani cerceveli">
-            <Ikon ad="ara" />
-            <span className="gizli-etiket">İl ara</span>
-            <input placeholder="İl yazın" value={ilQ} onChange={(e) => setIlQ(e.target.value)} />
-          </label>
-          <div className="duyuru-kime" role="group" aria-label="İller">
-            {gorunen.map((il) => (
-              <button type="button" key={il} className="kime-cip" aria-pressed={iller.includes(il)} onClick={() => (ilDegistir(il), setIlQ(''))}>
-                {il}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
+      {ilGerek && <IlSecici iller={ozet.iller} secili={iller} setSecili={setIller} />}
 
       <div className="dugmeler">
-        {kisi ? (
+        {ilk ? (
           <button className="dugme tehlike" onClick={() => setPinIcin({ sablon: null })}>
             Yetkiyi kaldır
           </button>

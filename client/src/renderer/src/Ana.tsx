@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CIHAZ_UST, DURUM_ADI, DURUMLAR, KOSUL_SURUM, type Durum } from '@sydv/shared';
+import { CIHAZ_UST, DERECE, DURUM_ADI, DURUMLAR, KOSUL_SURUM, yetkiDerecesi, type Durum } from '@sydv/shared';
 import type { CihazIstegi, Duyuru, YonetimOzeti } from '@sydv/shared';
 import type { Ben, KisiListesi as Liste } from '../../ortak';
 import { vadesiGelenler, type Hatirlatici } from '../../hatirlatma';
@@ -266,7 +266,9 @@ export function Ana() {
       {yoneticiPaneli && (
         <Yonetici kapat={() => setYoneticiPaneli(false)} degisti={() => (bekleyenYenile(), mudur && void ozetYenile().catch(() => {}))} />
       )}
-      {yoneticilerPaneli && ben?.yetki?.kurucu && <Yoneticiler kapat={() => setYoneticilerPaneli(false)} />}
+      {yoneticilerPaneli && ben?.yetki && yetkiDerecesi(ben.yetki) >= DERECE.genel && (
+        <Yoneticiler derece={yetkiDerecesi(ben.yetki)} kapat={() => setYoneticilerPaneli(false)} />
+      )}
       {yonetim && ozet && <Yonetim ozet={ozet} yenile={ozetYenile} kapat={() => setYonetim(false)} />}
       {duyuruPaneli && ben && <Duyurular ben={ben} liste={duyurular} yenile={duyuruYenile} kapat={() => setDuyuruPaneli(false)} />}
       {hatirlaticiPaneli && <Hatirlaticilar liste={hatirlaticilar} kapat={() => setHatirlaticiPaneli(false)} />}

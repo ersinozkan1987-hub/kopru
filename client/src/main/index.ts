@@ -24,6 +24,8 @@ import {
   DUYURU_DOSYA_BOYUT,
   DUYURU_DOSYA_UST,
   DuyuruDuzenleSema,
+  DuyuruBitisSema,
+  DuyuruKitleSema,
   DuyuruOySema,
   DuyuruYazSema,
   KisiBilgiSema,
@@ -933,6 +935,13 @@ tut('baglantiAc', async (adres: unknown) => {
 tut('duyuruOkuma', kisiyle((id) => cekirdek.sunucu.duyuruOkuma(id)));
 tut('duyuruOkundu', () => cekirdek.sunucu.duyuruOkundu());
 tut('duyuruSil', kisiyle((id) => cekirdek.sunucu.duyuruSil(id)));
+tut('duyuruIller', () => cekirdek.sunucu.duyuruIller());
+tut('duyuruKitle', (hedef: unknown, ek: unknown) => {
+  const { hedef: h, ...kalan } = DuyuruKitleSema.parse({ ...(ek && typeof ek === 'object' ? ek : {}), hedef });
+  return cekirdek.sunucu.duyuruKitle(h, kalan);
+});
+tut('duyuruBitis', (id: unknown, gun: unknown) => cekirdek.sunucu.duyuruBitis(sayi(id), DuyuruBitisSema.parse({ gun }).gun));
+tut('duyuruHatirlat', kisiyle((id) => cekirdek.sunucu.duyuruHatirlat(id)));
 tut('grup', kisiyle((id) => cekirdek.sunucu.grup(id)));
 tut('eskiGrup', kisiyle((id) => cekirdek.eskiGrup(id)));
 tut('grupOlustur', (ad: unknown, uyeler: unknown, coklu: unknown) => {

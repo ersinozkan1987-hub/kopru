@@ -231,7 +231,10 @@ export interface Ben extends Kisi {
   mudur: boolean;
   /** Herhangi bir yönetici yetkisi var (ayrıntısı `yetki`). */
   yonetici: boolean;
-  /** Yönetici yetkileri: duyuru, üyelik (müdür belirleme, başvurular), il kapsamı; kurucu yöneticileri atar. */
+  /**
+   * Yürürlükteki yönetici yetkileri: duyuru, üyelik (müdür belirleme, başvurular), il kapsamı; il merkezinin müdürüne
+   * müdürlükle gelen il sorumluluğu dahil. Kurucu ve genel yönetici kendinden aşağı yöneticileri atar (bkz. DERECE).
+   */
   yetki: Yetki;
   /** Kabul ettiği metin sürümü (bkz. KOSUL_SURUM); bu alanı bilmeyen eski kayıtlı listede yoktur. */
   kosul?: number;
@@ -367,6 +370,14 @@ export interface Api {
   /** Bana gelen bütün duyuruları okundu sayar. */
   duyuruOkundu(): Promise<void>;
   duyuruSil(id: number): Promise<void>;
+  /** Duyurunun gönderilebileceği iller (vakıfların illeri). */
+  duyuruIller(): Promise<string[]>;
+  /** Yazmadan önce: duyurunun kaç kişiye gideceği (yazan hariç). */
+  duyuruKitle(hedef: DuyuruHedefi, ek?: Pick<DuyuruEk, 'vakif_id' | 'unvanlar' | 'iller'>): Promise<number>;
+  /** Süreyi değiştirir: bugünden (zamanlanmış duyuruda yayın gününden) bu kadar gün sonraki günün sonunda kalkar. */
+  duyuruBitis(id: number, gun: number): Promise<void>;
+  /** Okumayanlara yeniden bildirir; kaç kişiye gittiğini döndürür. */
+  duyuruHatirlat(id: number): Promise<number>;
   cihazIstekleri(): Promise<CihazIstegi[]>;
   /**
    * PIN ister; bu bilgisayardaki mesaj geçmişi yeni bilgisayara aktarılır. `tasin`: bu bilgisayar artık kullanılmayacak,
@@ -473,6 +484,7 @@ export const KANALLAR = [
   'basvuruOnayla', 'basvuruReddet', 'davetUret', 'davetIptal', 'uyeDuzelt', 'uyeCikar',
   'yoneticiVakiflar', 'mudurAyarla', 'grup', 'eskiGrup', 'grupOlustur', 'grupAdDegistir', 'grupUyeEkle', 'grupUyeCikar',
   'duyurular', 'duyuruYaz', 'duyuruOkundu', 'duyuruSil', 'duyuruDosyaSec', 'duyuruDosyaKaydet', 'duyuruOkudum', 'duyuruOy', 'duyuruSabitle', 'duyuruOkuma', 'duyuruDuzenle', 'baglantiAc',
+  'duyuruIller', 'duyuruKitle', 'duyuruBitis', 'duyuruHatirlat',
   'yoneticiler', 'yoneticiAyarla',
   'hatirlaticilar', 'hatirlaticiKaydet', 'hatirlaticiSil', 'hatirlaticiTamamla', 'hatirlaticiErtele',
 ] as const satisfies readonly (keyof Api)[];

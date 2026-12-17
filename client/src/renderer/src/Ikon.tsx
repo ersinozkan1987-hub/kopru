@@ -22,6 +22,15 @@ const YOLLAR = {
     </g>
   ),
   arti: <path d="M12 5v14M5 12h14" />,
+  // Sütun grafik: duyurudaki anket.
+  anket: <path d="M6 20V11M12 20V5M18 20v-6" />,
+  // Raptiye: sabitlenen duyuru.
+  raptiye: (
+    <>
+      <path d="M12 17v5" />
+      <path d="M9 3h6l-1 6 3 3v2H7v-2l3-3z" />
+    </>
+  ),
   mesaj: <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-5A8 8 0 1 1 21 12z" />,
   yildiz: <path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z" />,
   kilit: (

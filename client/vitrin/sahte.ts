@@ -150,58 +150,139 @@ const HATIRLATICILAR: Hatirlatici[] = [
   hatirlatici('h6', { baslik: 'Evrakları arşive teslim et', onem: 'normal', baslangic: gunSaat(-1, 15) }, { tamamlandi: gunSaat(-1, 15) + 20 * 60_000 }),
 ];
 
-const DUYURULAR: Duyuru[] = [
-  {
-    id: 2,
-    hedef: 'herkes',
-    hedef_vakif: null,
-    hedef_unvanlar: null,
-    hedef_iller: null,
-    metin: '**Köprü’ye hoş geldiniz.** Yeni sürümde:\n- Profil fotoğrafını kadrajlama\n- Bilgisayarlarım ekranı\n- Duyuru önizlemesi',
-    zaman: once(50),
-    duzenlendi: null,
-    yazan: { id: 9, ad: 'Köprü', soyad: 'YÖNETİMİ', unvan: 'Genel yönetici', vakif: 'DERİNCE' },
-    benim: false,
-    okundu: false,
-    dosyalar: [],
-    sabit: true,
-    bitis: null,
-    onay: true,
-    yonetir: false,
-    anket: null,
-    okuyan: null,
-    hedef_sayisi: null,
-  },
-  {
-    id: 1,
-    hedef: 'vakif',
-    hedef_vakif: 'DERİNCE',
-    hedef_unvanlar: null,
-    hedef_iller: null,
-    metin: 'Yılsonu yemeği için hangi gün uygun?',
-    zaman: once(60 * 5),
-    duzenlendi: null,
-    yazan: { id: 2, ad: 'Ayşe', soyad: 'DEMİR', unvan: 'Vakıf Müdürü', vakif: 'DERİNCE' },
-    benim: false,
-    okundu: true,
-    dosyalar: [{ id: 'f1', ad: 'Yemek listesi.pdf', boyut: 182_000 }],
-    sabit: false,
-    bitis: null,
-    onay: false,
-    yonetir: false,
-    anket: {
-      coklu: false,
-      secenekler: [
-        { id: 1, metin: 'Cuma akşamı', oy: 2 },
-        { id: 2, metin: 'Cumartesi öğlen', oy: 1 },
-      ],
-      oyum: [1],
-      katilan: 3,
-    },
-    okuyan: null,
-    hedef_sayisi: null,
-  },
-];
+/** Duyurunun bitişi: bugünden `gun` gün sonraki günün bitimi (sunucunun yazdığı gibi). */
+const gunSonuSonra = (gun: number) => {
+  const t = new Date();
+  return new Date(t.getFullYear(), t.getMonth(), t.getDate() + gun + 1).toISOString();
+};
+/** Yarın sabah dokuz: zamanlanmış örnek duyuru. */
+const yarinDokuz = () => {
+  const t = new Date();
+  return new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1, 9).toISOString();
+};
+
+/** Örnek duyuru: verilmeyen alanlar okunmuş, sabitlenmemiş, eksiz, herkese giden bir duyurudur. */
+const duyuru = (id: number, d: Partial<Duyuru> & Pick<Duyuru, 'metin' | 'zaman' | 'yazan'>): Duyuru => ({
+  id,
+  hedef: 'herkes',
+  hedef_vakif: null,
+  hedef_unvanlar: null,
+  hedef_iller: null,
+  duzenlendi: null,
+  benim: false,
+  okundu: true,
+  dosyalar: [],
+  sabit: false,
+  bitis: gunSonuSonra(30),
+  onay: false,
+  onemli: false,
+  yonetir: false,
+  anket: null,
+  okuyan: null,
+  hedef_sayisi: null,
+  yayin: null,
+  hatirlatildi: null,
+  ...d,
+});
+const YONETIM_ADI = { id: 9, ad: 'Köprü', soyad: 'YÖNETİMİ', unvan: 'Genel yönetici', vakif: 'DERİNCE' };
+
+/** Gelen duyurular; yazabilen (müdür, yönetici) ayrıca "Gönderdiklerim"de kendi yazdıklarını görür. */
+const duyurular = (ben: Ben): Duyuru[] => {
+  const gelen = [
+    duyuru(2, {
+      metin: '**Köprü’ye hoş geldiniz**\nYeni sürümde:\n- Profil fotoğrafını kadrajlama\n- Bilgisayarlarım ekranı\n- Duyuru önizlemesi',
+      zaman: once(50),
+      yazan: YONETIM_ADI,
+      okundu: false,
+      sabit: true,
+      onay: true,
+    }),
+    duyuru(3, {
+      metin: '**Cumartesi 22.00’de kısa bakım**\nKöprü yarım saat kadar bağlanamayabilir; yazdığınız mesajlar bağlantı gelince gider.',
+      zaman: once(60 * 26),
+      yazan: YONETIM_ADI,
+      okundu: false,
+      onemli: true,
+      bitis: gunSonuSonra(1),
+    }),
+    duyuru(1, {
+      hedef: 'vakif',
+      hedef_vakif: 'DERİNCE',
+      metin: '**Yılsonu yemeği için hangi gün uygun?**\nOylarınızı cuma akşamına kadar bekliyorum. Menü ekte.',
+      zaman: once(60 * 5),
+      yazan: { id: 2, ad: 'Ayşe', soyad: 'DEMİR', unvan: 'Vakıf Müdürü', vakif: 'DERİNCE' },
+      dosyalar: [{ id: 'f1', ad: 'Yemek listesi.pdf', boyut: 182_000 }],
+      bitis: gunSonuSonra(7),
+      anket: {
+        coklu: false,
+        secenekler: [
+          { id: 1, metin: 'Cuma akşamı', oy: 2 },
+          { id: 2, metin: 'Cumartesi öğlen', oy: 1 },
+        ],
+        oyum: [1],
+        katilan: 3,
+      },
+    }),
+    // İzmit il merkezi: müdürü Kocaeli'nin il sorumlusudur.
+    duyuru(4, {
+      hedef_iller: ['Kocaeli'],
+      metin: '**9 Ocak il toplantısı**\nSaat 10.00’da İzmit’te. Gündem ekte.',
+      zaman: once(60 * 24 * 8),
+      yazan: { id: 10, ad: 'Serkan', soyad: 'KOÇ', unvan: 'Vakıf Müdürü', vakif: 'İZMİT' },
+      dosyalar: [{ id: 'f2', ad: 'Gündem.pdf', boyut: 96_000 }],
+      bitis: gunSonuSonra(23),
+    }),
+  ];
+  if (!ben.yetki.duyuru && !ben.mudur) return gelen;
+  // Müdür kendi vakfına, yönetici herkese yazar.
+  const kitle = ben.yetki.duyuru ? 2_480 : 14;
+  const benim = {
+    ...(ben.yetki.duyuru ? {} : { hedef: 'vakif' as const, hedef_vakif: 'DERİNCE' }),
+    yazan: { id: ben.id, ad: ben.ad, soyad: ben.soyad, unvan: ben.unvan, vakif: 'DERİNCE' },
+    benim: true,
+    yonetir: true,
+    hedef_sayisi: kitle,
+  };
+  return [
+    duyuru(11, { ...benim, metin: '**Yeni yıl mesaisi**\n2 Ocak’ta mesai 10.00’da başlar.', zaman: yarinDokuz(), yayin: yarinDokuz(), bitis: gunSonuSonra(8) }),
+    duyuru(12, {
+      ...benim,
+      metin: '**Kişisel veri saklama talimatı**\nYeni talimatı okuyup “Okudum”a basın.',
+      zaman: once(60 * 30),
+      onay: true,
+      okuyan: Math.round(kitle * 0.64),
+      hatirlatildi: once(60 * 20),
+      bitis: gunSonuSonra(1),
+    }),
+    duyuru(13, { ...benim, metin: '**Arşiv düzenlemesi**\nPerşembe öğleden sonra arşiv odası kapalı.', zaman: once(60 * 24 * 2), okuyan: Math.round(kitle * 0.77), bitis: gunSonuSonra(12) }),
+    ...gelen,
+  ];
+};
+
+/** "Kim okudu" ekranı: müdürün 14 kişilik vakfında onay isteyen duyuru (9 kişi onayladı, 5 kişi onaylamadı). */
+const okuyan = (ad: string, soyad: string, unvan: string, dk: number) => ({ ad, soyad, unvan, vakif: 'DERİNCE', zaman: once(dk) });
+const okumayan = (ad: string, soyad: string, unvan: string) => ({ ad, soyad, unvan, vakif: 'DERİNCE' });
+const OKUMA = {
+  okuyanlar: [
+    okuyan('Mehmet', 'KAYA', 'Büro Görevlisi', 40),
+    okuyan('Selin', 'AYDIN', 'Sosyal Yardım ve İnceleme Görevlisi', 90),
+    okuyan('Kemal', 'ARI', 'Yardımcı Hizmet Görevlisi', 200),
+    okuyan('Gül', 'YAVUZ', 'Muhasebe Görevlisi', 260),
+    okuyan('Oğuz', 'TEKİN', 'Sosyal Yardım ve İnceleme Görevlisi', 320),
+    okuyan('Derya', 'KILIÇ', 'Büro Görevlisi', 400),
+    okuyan('Yusuf', 'ŞEN', 'Şoför', 600),
+    okuyan('Esra', 'POLAT', 'Sosyal Yardım ve İnceleme Görevlisi', 900),
+    okuyan('Tuncay', 'EROL', 'Büro Görevlisi', 1300),
+  ],
+  okumayanlar: [
+    okumayan('Fatma', 'ÖZTÜRK', 'Büro Görevlisi'),
+    okumayan('Burak', 'ER', 'Geçici Personel'),
+    okumayan('Hülya', 'DOĞAN', 'Sosyal Yardım ve İnceleme Görevlisi'),
+    okumayan('Cem', 'AKSOY', 'Yardımcı Hizmet Görevlisi'),
+    okumayan('Nihan', 'ÇAKIR', 'Muhasebe Görevlisi'),
+  ],
+  okumayan_sayisi: 5,
+};
 
 const YONETIM: YonetimOzeti = {
   vakif: DERINCE,
@@ -214,6 +295,7 @@ const YONETIM: YonetimOzeti = {
     { id: 3, ad: 'Mehmet', soyad: 'KAYA', unvan: 'Büro Görevlisi', mudur: false },
     { id: 7, ad: 'Selin', soyad: 'AYDIN', unvan: 'Sosyal Yardım ve İnceleme Görevlisi', mudur: false },
   ],
+  mudur_atar: true,
 };
 
 const YONETICI: YoneticiOzeti = {
@@ -225,15 +307,19 @@ const YONETICI: YoneticiOzeti = {
   ],
 };
 
+const IL = (il: string): Yetki => ({ kurucu: false, duyuru: true, uyelik: true, iller: [il] });
+const DUYURU: Yetki = { kurucu: false, duyuru: true, uyelik: false, iller: null };
 const YONETICILER: YoneticilerOzeti = {
   yoneticiler: [
-    { id: 1, ad: 'Ali', soyad: 'YILMAZ', unvan: 'Sosyal Yardım ve İnceleme Görevlisi', vakif: 'DERİNCE', yetki: YETKILER.kurucu! },
-    { id: 4, ad: 'Zeynep', soyad: 'ARSLAN', unvan: 'Sosyal Yardım ve İnceleme Görevlisi', vakif: 'KÖRFEZ', yetki: { kurucu: false, duyuru: true, uyelik: true, iller: ['KOCAELİ'] } },
-    { id: 6, ad: 'Elif', soyad: 'ŞAHİN', unvan: 'Büro Görevlisi', vakif: 'KÖRFEZ', yetki: { kurucu: false, duyuru: true, uyelik: false, iller: null } },
+    { id: 1, ad: 'Ali', soyad: 'YILMAZ', unvan: 'Sosyal Yardım ve İnceleme Görevlisi', vakif: 'DERİNCE', yetki: YETKILER.kurucu!, atanan: YETKILER.kurucu!, merkez: null },
+    // İl merkezinin müdürü: il sorumluluğu müdürlükle gelir, kendisine verilmiş yetkisi yok.
+    { id: 8, ad: 'Hasan', soyad: 'ÇELİK', unvan: 'Vakıf Müdürü', vakif: 'KOCAELİ', yetki: IL('KOCAELİ'), atanan: YETKILER.uye!, merkez: 'KOCAELİ' },
+    { id: 4, ad: 'Zeynep', soyad: 'ARSLAN', unvan: 'Sosyal Yardım ve İnceleme Görevlisi', vakif: 'KÖRFEZ', yetki: IL('SAKARYA'), atanan: IL('SAKARYA'), merkez: null },
+    { id: 6, ad: 'Elif', soyad: 'ŞAHİN', unvan: 'Büro Görevlisi', vakif: 'KÖRFEZ', yetki: DUYURU, atanan: DUYURU, merkez: null },
   ],
   kayit: [
     { id: 2, zaman: once(60 * 3), yapan: 'Zeynep ARSLAN', islem: 'mudur_yapildi', kisi: 'Ayşe DEMİR', vakif: 'DERİNCE', ayrinti: '' },
-    { id: 1, zaman: once(60 * 28), yapan: 'Ali YILMAZ', islem: 'yetki_verildi', kisi: 'Zeynep ARSLAN', vakif: null, ayrinti: 'İl sorumlusu · KOCAELİ' },
+    { id: 1, zaman: once(60 * 28), yapan: 'Ali YILMAZ', islem: 'yetki_verildi', kisi: 'Zeynep ARSLAN', vakif: null, ayrinti: 'İl sorumlusu: SAKARYA' },
   ],
   iller: ['KOCAELİ', 'SAKARYA', 'İSTANBUL'],
 };
@@ -277,7 +363,11 @@ export function sahteApi(q: URLSearchParams): Api {
     yuklemeler: async () => [],
     grup: async (id) => GRUPLAR[id] ?? null,
     foto: async () => null,
-    duyurular: async () => DUYURULAR,
+    duyurular: async () => duyurular(ben),
+    duyuruOkuma: async () => OKUMA,
+    duyuruIller: async () => ['Kocaeli', 'Sakarya', 'Bolu', 'Düzce'],
+    // Müdür yalnız kendi vakfına yazar; yönetici ille, vakıfla ya da bütün Türkiye'ye.
+    duyuruKitle: async (_hedef, ek) => (ek?.iller?.length ? 48 * ek.iller.length : ek?.vakif_id || !ben.yetki.duyuru ? 14 : 2_480),
     hatirlaticilar: async () => HATIRLATICILAR,
     cihazIstekleri: async () => [],
     cihazlarim: async () => CIHAZLAR,

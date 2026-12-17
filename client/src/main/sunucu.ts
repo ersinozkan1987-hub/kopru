@@ -170,6 +170,22 @@ export class SunucuIstekleri {
     await this.ag().istek(`/api/duyuru/${id}`, 'DELETE');
   }
 
+  duyuruIller() {
+    return this.ag().istek<string[]>('/api/duyuru/iller');
+  }
+
+  async duyuruKitle(hedef: DuyuruHedefi, ek: Pick<DuyuruEk, 'vakif_id' | 'unvanlar' | 'iller'> = {}) {
+    return (await this.ag().istek<{ sayi: number }>('/api/duyuru/kitle', 'POST', { hedef, ...ek })).sayi;
+  }
+
+  async duyuruBitis(id: number, gun: number) {
+    await this.ag().istek(`/api/duyuru/${id}/bitis`, 'PUT', { gun });
+  }
+
+  async duyuruHatirlat(id: number) {
+    return (await this.ag().istek<{ sayi: number }>(`/api/duyuru/${id}/hatirlat`, 'POST')).sayi;
+  }
+
   /* ---------- Gruplar ---------- */
 
   /** Grup ayrıntısı; üyesi değilsem (ya da grup yoksa) null. Ağ ve sunucu hataları olduğu gibi fırlatılır. */

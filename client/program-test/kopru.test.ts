@@ -709,17 +709,21 @@ describe('duyurular', () => {
   const panel = (p: Program) => p.ana.getByRole('dialog', { name: 'Duyurular', exact: true });
   const serit = (p: Program) => p.ana.locator('.okunmamis-serit', { hasText: 'yeni duyuru' });
   const zil = (p: Program) => p.ana.getByRole('button', { name: 'Duyurular', exact: true }).locator('.rozet');
-  const kart = (p: Program, metin: string) => panel(p).locator('.duyuru-kart', { hasText: metin });
+  /** Listedeki duyuru: gelenlerde satır, gönderdiklerimde kart. */
+  const kart = (p: Program, metin: string) => panel(p).locator('.duyuru-satir, .duyuru-giden', { hasText: metin });
   /** Programın sunucudan duyuru listesini kaç kez istediği (ana süreçte, ağ katmanında sayılır). */
   const listeIstegi = (p: Program) => p.app.evaluate(() => (globalThis as unknown as { __duyuruIstegi: number }).__duyuruIstegi);
-  /** Müdür, açık duran panelinden duyuru yazar. */
+  /** Müdür, açık duran panelinden duyuru yazar: metin, sonra gönderim adımı; yazınca "Gönderdiklerim"e döner. */
   const duyur = async (metin: string) => {
+    await panel(meral).getByRole('button', { name: 'Yeni duyuru' }).click();
     await panel(meral).getByPlaceholder('Duyuru metni').fill(metin);
+    await panel(meral).getByRole('button', { name: 'İleri: Gönderim' }).click();
     await panel(meral).getByRole('button', { name: 'Duyur', exact: true }).click();
     await kart(meral, metin).waitFor();
   };
   const kaldir = async (metin: string) => {
-    await kart(meral, metin).getByRole('button', { name: 'Duyuruyu kaldır' }).click();
+    await kart(meral, metin).getByRole('button', { name: 'Duyuru işlemleri' }).click();
+    await meral.ana.getByRole('menuitem', { name: 'Kaldır', exact: true }).click();
     await meral.ana.getByRole('alertdialog', { name: 'Duyuru kaldırılsın mı?' }).getByRole('button', { name: 'Kaldır', exact: true }).click();
     await kart(meral, metin).waitFor({ state: 'detached' });
   };
@@ -752,12 +756,19 @@ describe('duyurular', () => {
     expect([await listeIstegi(ayse), await listeIstegi(burak)]).toEqual([0, 0]);
   });
 
-  it('panel açılınca liste alınır; duyuru okunur, zil ve şerit söner', async () => {
+  it('panel açılınca liste alınır; duyuru açılınca okunur, zil ve şerit söner', async () => {
     await serit(burak).click();
     await kart(burak, 'Yarın 10:00’da toplantı').waitFor();
     expect(await listeIstegi(burak)).toBeGreaterThan(0);
+    // Paneli açmak okundu saymaz: duyuru açılınca okunur.
+    await zil(burak).filter({ hasText: '1' }).waitFor();
+    await kart(burak, 'Yarın 10:00’da toplantı').click();
+    await panel(burak).getByRole('button', { name: 'Duyurular', exact: true }).waitFor();
     await serit(burak).waitFor({ state: 'detached' });
     await zil(burak).waitFor({ state: 'detached' });
+    // Esc önce listeye döndürür, sonra paneli kapatır.
+    await burak.ana.keyboard.press('Escape');
+    await kart(burak, 'Yarın 10:00’da toplantı').waitFor();
     await burak.ana.keyboard.press('Escape');
     await panel(burak).waitFor({ state: 'detached' });
   });

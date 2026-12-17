@@ -1,18 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import {
   baglantiParcalari,
+  baslikAyir,
+  baslikliMetin,
   bicimle,
   bulunanParcalar,
+  duyuruSonGunu,
+  duzMetin,
   gunAnahtari,
   gunAyYaz,
   gunEtiketi,
+  gunFarki,
   gunKisaAyYaz,
+  gunSonra,
   haftaGunuYaz,
   kalinYap,
   katla,
   listeYap,
   saatYaz,
   satirIci,
+  tarihSaatGirdisi,
+  tarihSaatten,
+  tarihten,
 } from '../src/renderer/src/bicim';
 
 describe('sohbette arama', () => {
@@ -79,6 +88,22 @@ describe('duyuru biçimi', () => {
     expect(listeYap('- a\nb', 0, 5).metin).toBe('- a\n- b');
     expect(listeYap('- a\n- b', 0, 7).metin).toBe('a\nb');
   });
+
+  it('başlık metnin kalın ilk satırıdır; ayrılır ve geri birleşir', () => {
+    expect(baslikliMetin(' Bayram  mesaisi ', 'Nöbet listesi ekte.\n')).toBe('**Bayram mesaisi**\nNöbet listesi ekte.');
+    expect(baslikAyir('**Bayram mesaisi**\n\nNöbet listesi ekte.')).toEqual({ baslik: 'Bayram mesaisi', govde: 'Nöbet listesi ekte.' });
+    expect(baslikAyir('**Yalnız başlık**')).toEqual({ baslik: 'Yalnız başlık', govde: '' });
+    // Başlıksız metin olduğu gibi kalır; boş başlık yazılmaz, başlıktaki yıldız atılır.
+    expect(baslikliMetin('', 'Metin')).toBe('Metin');
+    expect(baslikliMetin('**Kalın** başlık', 'x')).toBe('**Kalın başlık**\nx');
+    // Satırın yalnız bir kısmı kalınsa ya da ilk satır değilse başlık sayılmaz.
+    for (const m of ['**Toplantı** yarın', '**a** ve **b**\nc', 'Giriş\n**Bölüm**', '** boşluklu **\nx'])
+      expect(baslikAyir(m)).toEqual({ baslik: null, govde: m });
+  });
+
+  it('listedeki önizleme düz metindir', () => {
+    expect(duzMetin('Gündem:\n- **Bir**\n2) İki\n\nSon')).toBe('Gündem: Bir İki Son');
+  });
 });
 
 describe('tarih ve saat', () => {
@@ -100,6 +125,25 @@ describe('tarih ve saat', () => {
     expect(gunEtiketi(new Date(2026, 10, 29, 12, 0), simdi)).toBe('29 Kasım');
     expect(gunEtiketi(new Date(2025, 11, 31, 12, 0), simdi)).toBe('31 Aralık 2025');
     expect(gunEtiketi(new Date(2025, 11, 31, 23, 0), new Date(2026, 0, 1, 1, 0))).toBe('Dün');
+  });
+
+  it('duyuru süresi: gün farkı ay ve yıl sınırını doğru geçer; son gün bitişin bir an öncesidir', () => {
+    expect(gunFarki(new Date(2026, 11, 31, 23, 0), new Date(2027, 0, 1, 0, 30))).toBe(1);
+    expect(gunFarki(new Date(2026, 11, 17, 15, 0), new Date(2027, 0, 16))).toBe(30);
+    expect(gunFarki(new Date(2026, 11, 17), new Date(2026, 11, 17, 23, 59))).toBe(0);
+    expect(gunAnahtari(gunSonra(new Date(2026, 11, 17, 15, 0), 30))).toBe(gunAnahtari(new Date(2027, 0, 16)));
+    // Sunucu bitişi son günün ertesi gece yarısına yazar.
+    const son = duyuruSonGunu(new Date(2026, 11, 19).toISOString());
+    expect(gunAnahtari(son)).toBe(gunAnahtari(new Date(2026, 11, 18)));
+  });
+
+  it('tarih ve saat girdileri: yazılan değer geri okunur, geçersiz değer null verir', () => {
+    const t = new Date(2026, 11, 5, 9, 7);
+    expect(tarihSaatGirdisi(t)).toBe('2026-12-05T09:07');
+    expect(tarihSaatten(tarihSaatGirdisi(t))).toBe(t.getTime());
+    expect(tarihten('2026-12-05')).toBe(new Date(2026, 11, 5).getTime());
+    expect(tarihSaatten('')).toBeNull();
+    expect(tarihten('5 Aralık')).toBeNull();
   });
 
   it('gün anahtarı aynı takvim gününde eşit, komşu günlerde farklıdır', () => {

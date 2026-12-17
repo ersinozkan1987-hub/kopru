@@ -80,6 +80,33 @@ export function listeYap(metin: string, bas: number, son: number): { metin: stri
   return { metin: metin.slice(0, ilk) + yeni + metin.slice(sonu), bas: ilk, son: ilk + yeni.length };
 }
 
+/** Başlık sayılan ilk satır: tümü kalın, içinde yıldız yok. */
+const BASLIK = /^\*\*([^\s*](?:[^\n*]*[^\s*])?)\*\*[ \t]*(?:\n+|$)/;
+
+/**
+ * Duyurunun başlığı ayrı saklanmaz: metnin tümü kalın ilk satırıdır. Eski programlar onu kalın bir ilk satır olarak
+ * gösterir. Başlığı olmayan (eski) duyuruda başlık null'dur.
+ */
+export function baslikAyir(metin: string): { baslik: string | null; govde: string } {
+  const e = BASLIK.exec(metin);
+  return e ? { baslik: e[1]!, govde: metin.slice(e[0].length) } : { baslik: null, govde: metin };
+}
+
+/** Başlık ve gövdeden saklanacak metin. Başlıktaki yıldızlar ve satır sonları atılır; boş başlık yazılmaz. */
+export function baslikliMetin(baslik: string, govde: string): string {
+  const b = baslik.replace(/\*/g, '').replace(/\s+/g, ' ').trim();
+  const g = govde.trim();
+  return b ? (g ? `**${b}**\n${g}` : `**${b}**`) : g;
+}
+
+/** Listedeki kısa önizleme: kalın ve madde işaretleri atılmış, satırları birleşmiş düz metin. */
+export const duzMetin = (metin: string) =>
+  metin
+    .replace(/\*\*/g, '')
+    .replace(/^\s*(?:[-•]|\d{1,3}[.)])\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 /* ---------- Sohbette arama ---------- */
 
 /**
@@ -171,6 +198,22 @@ const iki = (n: number) => String(n).padStart(2, '0');
 export const tarihGirdisi = (t: Date) => `${t.getFullYear()}-${iki(t.getMonth() + 1)}-${iki(t.getDate())}`;
 /** `<input type="time">` değeri: "14:05". */
 export const saatGirdisi = (t: Date) => `${iki(t.getHours())}:${iki(t.getMinutes())}`;
+/** `<input type="datetime-local">` değeri (yerel): "2026-12-10T14:05". */
+export const tarihSaatGirdisi = (t: Date) => `${tarihGirdisi(t)}T${saatGirdisi(t)}`;
+/** `<input type="datetime-local">` değerinden yerel an (epoch ms); boş ya da geçersizse null. */
+export const tarihSaatten = (d: string) => girdidenZaman(d.slice(0, 10), d.slice(11));
+/** `<input type="date">` değerinden o günün yerel başlangıcı; boş ya da geçersizse null. */
+export const tarihten = (d: string) => girdidenZaman(d, '00:00');
+/** `a` gününden `b` gününe kaç takvim günü var (yerel; saatlere ve yaz saatine bakılmaz). */
+export const gunFarki = (a: Date, b: Date) =>
+  Math.round((Date.UTC(b.getFullYear(), b.getMonth(), b.getDate()) - Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())) / 86_400_000);
+/** `t` gününden `gun` gün sonraki günün yerel başlangıcı. */
+export const gunSonra = (t: Date, gun: number) => new Date(t.getFullYear(), t.getMonth(), t.getDate() + gun);
+/**
+ * Duyurunun son günü: sunucu bitişi son günün ertesi gece yarısına (Türkiye saatiyle) yazar, bu yüzden bir an öncesi
+ * son gündür.
+ */
+export const duyuruSonGunu = (bitis: string) => new Date(Date.parse(bitis) - 1);
 /** Tarih ve saat girdilerinden yerel an (epoch ms); biri boş ya da geçersizse null. */
 export function girdidenZaman(tarih: string, saat: string): number | null {
   const t = /^(\d{4})-(\d{2})-(\d{2})$/.exec(tarih);

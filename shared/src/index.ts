@@ -215,6 +215,8 @@ export interface YonetimOzeti {
   basvurular: Basvuru[];
   davetler: Davet[];
   uyeler: Uye[];
+  /** Bakan kişi bu vakıfta müdür belirler ve müdür daveti üretir: Köprü yöneticisi; il merkezinde yalnızca genel yönetici ve kurucu. */
+  mudur_atar: boolean;
 }
 
 /** Köprü yöneticisinin gördüğü vakıf satırı. */
@@ -388,8 +390,9 @@ export const sohbetGrubu = (sohbetId: number) => -sohbetId;
 /* ---------- Köprü yöneticileri ---------- */
 
 /**
- * Yönetici yetkileri. Kurucu tektir ve her şeyi yapar; yöneticileri yalnızca o atar.
- * duyuru: herkese, ünvanlara, vakıflara duyuru yazar ve başkasının duyurusunu kaldırır.
+ * Yönetici yetkileri. Kurucu tektir ve her şeyi yapar; genel yöneticiyi yalnızca o, il ve duyuru sorumlusunu o ya da
+ * genel yönetici atar. İl merkezinin müdürü atanmasa da kendi ilinin il sorumlusudur (bkz. ilMerkeziMi).
+ * duyuru: herkese, ünvanlara, vakıflara duyuru yazar ve altındakilerin duyurusunu kaldırır.
  * uyelik: müdür belirler, müdür daveti üretir, müdürü olmayan vakıfların başvurularına bakar, üyeleri yönetir.
  * iller: yetkinin geçerli olduğu iller; null ise bütün Türkiye.
  */
@@ -401,7 +404,7 @@ export interface Yetki {
 }
 export const YETKISIZ: Yetki = { kurucu: false, duyuru: false, uyelik: false, iller: null };
 
-/** Kurucunun atarken seçtiği şablonlar: genel yönetici (Türkiye), il sorumlusu (seçilen iller), duyuru sorumlusu (yalnızca duyuru). */
+/** Yönetici atanırken seçilen şablonlar: genel yönetici (Türkiye), il sorumlusu (seçilen iller), duyuru sorumlusu (yalnızca duyuru). */
 export const YONETICI_SABLONLARI = ['genel', 'il', 'duyuru'] as const;
 export type YoneticiSablonu = (typeof YONETICI_SABLONLARI)[number];
 export const SABLON_ADI: Record<YoneticiSablonu | 'kurucu', string> = {
@@ -412,10 +415,26 @@ export const SABLON_ADI: Record<YoneticiSablonu | 'kurucu', string> = {
 };
 export const sablonu = (y: Yetki): YoneticiSablonu | 'kurucu' | null =>
   y.kurucu ? 'kurucu' : y.uyelik ? (y.iller ? 'il' : 'genel') : y.duyuru ? 'duyuru' : null;
+
+/**
+ * Yetki derecesi. Kişi yalnızca derecesi kendisininkinden küçük olanın yetkisini, müdürlüğünü, bilgisini ve üyeliğini
+ * değiştirir, başvurusuna karar verir, duyurusunu kaldırır; yalnızca kendisininkinden küçük derecede yetki verir.
+ * Eşitine ve üstüne dokunamaz. Sunucudaki karşılığı `etkin_yetki` görünümünün `derece` sütunudur.
+ */
+export const DERECE = { kurucu: 4, genel: 3, il: 2, duyuru: 2, mudur: 1, uye: 0 } as const;
+/** Yönetici yetkisinin derecesi (müdürlük katılmaz: yetkisi olmayan müdür için 0). */
+export const yetkiDerecesi = (y: Yetki): number => DERECE[sablonu(y) ?? 'uye'];
+/**
+ * İlin merkez vakfı (Kocaeli SYDV, Ardahan SYDV): adı ilin adıyla aynı olan vakıf; her ilde bir tane vardır. Müdürü o ilin
+ * il sorumlusudur, bu yüzden müdürünü genel yönetici belirler.
+ */
+export const ilMerkeziMi = (v: { ad: string; il: string }) => v.ad === v.il;
+/** İl adı (vakıf tablosundaki `il`); sunucu ayrıca vakıfların illeri arasında olduğuna bakar. */
+const IlAdi = z.string().trim().min(1).max(40);
 /** `sablon: null` yetkiyi kaldırır. İl sorumlusunda en az bir il gerekir; duyuru sorumlusunda il verilmezse bütün Türkiye. */
 export const YoneticiAyarSema = z.object({
   sablon: z.enum(YONETICI_SABLONLARI).nullable(),
-  iller: z.array(z.string().trim().min(1).max(40)).max(81).optional(),
+  iller: z.array(IlAdi).max(81).optional(),
 });
 
 export interface YoneticiKisi {
@@ -424,9 +443,14 @@ export interface YoneticiKisi {
   soyad: string;
   unvan: string;
   vakif: string;
+  /** Yürürlükteki yetki: il merkezinin müdürüne müdürlükle gelen il sorumluluğu dahil. */
   yetki: Yetki;
+  /** Kurucunun ya da genel yöneticinin verdiği yetki; yetki formu bunu değiştirir. */
+  atanan: Yetki;
+  /** Kişi bir ilin merkez vakfının müdürüyse o il: o ilin il sorumluluğu müdürlükle gelir, yetki formundan kaldırılmaz. */
+  merkez: string | null;
 }
-/** Yönetici işlemlerinin kaydı (yalnızca kurucu görür). */
+/** Yönetici işlemlerinin kaydı: kurucu hepsini, genel yönetici kendisinin ve altındakilerin işlemlerini görür. */
 export interface YoneticiKaydi {
   id: number;
   zaman: string;
@@ -476,30 +500,58 @@ export const DuyuruAnketSema = z.object({
 export const DuyuruOySema = z.object({ secenekler: z.array(z.number().int().positive()).max(ANKET_SECENEK_UST) });
 export const DuyuruSabitSema = z.object({ sabit: z.boolean() });
 export const DuyuruDuzenleSema = z.object({ metin: z.string().trim().min(1).max(DUYURU_UST) });
-export const DuyuruYazSema = z.object({
+/**
+ * Duyurunun süresi (gün): yayınlandığı günden bu kadar gün sonraki günün sonunda (Türkiye saatiyle) kendiliğinden kalkar.
+ * Süresiz duyuru yoktur; süre verilmezse DUYURU_VARSAYILAN_GUN.
+ */
+export const DUYURU_VARSAYILAN_GUN = 30;
+export const DUYURU_EN_UZUN_GUN = 365;
+/** Duyuru en erken bu kadar dakika, en geç bu kadar gün sonrasına zamanlanır. */
+export const DUYURU_ZAMANLAMA_EN_ERKEN_DK = 5;
+export const DUYURU_ZAMANLAMA_GUN = 90;
+const DuyuruGun = z.number().int().min(1).max(DUYURU_EN_UZUN_GUN);
+/** Duyurunun kime gideceği; yazarken ve yazmadan önce kişi sayısını sorarken aynı. */
+const DuyuruHedefSema = z.object({
   hedef: z.enum(DUYURU_HEDEFLERI),
-  metin: z.string().trim().min(1).max(DUYURU_UST),
   /** hedef 'vakif' iken: yazılacak vakıf. Verilmezse kendi vakfı; başka vakfa yalnızca Köprü yönetimi yazar. */
   vakif_id: z.number().int().positive().optional(),
   /** hedef 'unvan' iken zorunlu: duyurunun gideceği ünvanlar (bir ya da birkaçı). */
   unvanlar: z.array(z.enum(UNVANLAR)).min(1).max(UNVANLAR.length).optional(),
+  /**
+   * Yalnızca bu illere gider (vakıf hedefinde verilmez). Verilmezse yazanın yetki alanının tamamı: bütün Türkiye ya da
+   * il sorumlusunun illeri. İl sorumlusu yalnızca kendi illerinden seçer.
+   */
+  iller: z.array(IlAdi).min(1).max(81).optional(),
+});
+export const DuyuruKitleSema = DuyuruHedefSema;
+export const DuyuruYazSema = DuyuruHedefSema.extend({
+  metin: z.string().trim().min(1).max(DUYURU_UST),
   /** Önceden yüklenmiş ek dosyalar (POST /api/duyuru/dosya). */
   dosyalar: z.array(z.string().uuid()).max(DUYURU_DOSYA_UST).optional(),
   /** Listenin başında tutulur. */
   sabit: z.boolean().optional(),
-  /** Bu kadar gün sonra kendiliğinden kalkar; verilmezse süresiz. */
-  bitis_gun: z.number().int().min(1).max(365).optional(),
-  /** "Okudum" onayı istenir: paneli açmak okundu saymaz, kişi düğmeye basar. */
+  /** Süre (gün); verilmezse DUYURU_VARSAYILAN_GUN. */
+  bitis_gun: DuyuruGun.optional(),
+  /** "Okudum" onayı istenir: duyuruyu açmak okundu saymaz, kişi düğmeye basar. */
   onay: z.boolean().optional(),
+  /** "Önemli" işareti: listede ve bildirimde öne çıkar. */
+  onemli: z.boolean().optional(),
   anket: DuyuruAnketSema.optional(),
+  /** Zamanlanmış yayın: duyuru bu anda yayınlanır ve hedefine o zaman bildirilir; o zamana dek yalnızca yazan görür. */
+  yayin: z.string().datetime({ offset: true }).optional(),
 });
+/** Süreyi değiştirir: bugünden (zamanlanmış duyuruda yayın gününden) bu kadar gün sonraki günün sonunda kalkar. */
+export const DuyuruBitisSema = z.object({ gun: DuyuruGun });
 export type DuyuruEk = {
   vakif_id?: number;
   unvanlar?: Unvan[];
+  iller?: string[];
   sabit?: boolean;
   bitis_gun?: number;
   onay?: boolean;
+  onemli?: boolean;
   anket?: z.infer<typeof DuyuruAnketSema>;
+  yayin?: string;
 };
 
 export interface DuyuruDosyasi {
@@ -518,9 +570,9 @@ export interface DuyuruAnketi {
 }
 /** Kimin okuduğu, kimin okumadığı: yazana ve duyuruyu yönetebilen yöneticiye. */
 export interface DuyuruOkuma {
-  okuyanlar: { ad: string; soyad: string; vakif: string; zaman: string }[];
+  okuyanlar: { ad: string; soyad: string; unvan: string; vakif: string; zaman: string }[];
   /** En çok 300 kişi; tamamı `okumayan_sayisi`. */
-  okumayanlar: { ad: string; soyad: string; vakif: string }[];
+  okumayanlar: { ad: string; soyad: string; unvan: string; vakif: string }[];
   okumayan_sayisi: number;
 }
 
@@ -532,7 +584,7 @@ export interface Duyuru {
   hedef_vakif: string | null;
   /** hedef 'unvan' ise ünvanlar. */
   hedef_unvanlar: string[] | null;
-  /** İl sorumlusunun duyurusu: yalnızca bu illere gider; null ise il sınırı yok. */
+  /** Yalnızca bu illere gider (yazan seçti ya da il sorumlusunun illeri); null ise il sınırı yok. */
   hedef_iller: string[] | null;
   /** Sade biçim taşıyabilir: **kalın**, satır başında "- " ya da "1. " ile liste; bağlantılar kendiliğinden tanınır. */
   metin: string;
@@ -544,17 +596,28 @@ export interface Duyuru {
   okundu: boolean;
   dosyalar: DuyuruDosyasi[];
   sabit: boolean;
-  /** Kendiliğinden kalkacağı zaman; null ise süresiz. */
-  bitis: string | null;
+  /**
+   * Kendiliğinden kalkacağı an: son gününün bitimi (Türkiye saatiyle gece yarısı). Eski sunucular süresiz duyuruda null
+   * gönderirdi; artık her duyurunun süresi vardır.
+   */
+  bitis: string;
   /** "Okudum" onayı istenir. */
   onay: boolean;
+  /** Yazan "önemli" olarak işaretledi. */
+  onemli: boolean;
   /** Bakan kişi duyuruyu yönetebilir (yazan ya da kapsamındaki yönetici): kaldırır, sabitler, okuma listesini görür. */
   yonetir: boolean;
   anket: DuyuruAnketi | null;
   /** Okuyan ve hedefteki kişi sayısı: yalnızca yönetebilene. */
   okuyan: number | null;
   hedef_sayisi: number | null;
+  /** Zamanlanmış ve henüz yayınlanmamış duyurunun yayın zamanı; böyle bir duyuruyu yalnızca yazan görür. */
+  yayin: string | null;
+  /** Okumayanlara son hatırlatmanın zamanı: yalnızca yönetebilene. */
+  hatirlatildi: string | null;
 }
+/** Okumayanlara hatırlatma, duyuru başına bu kadar saatte bir gönderilebilir. */
+export const DUYURU_HATIRLATMA_SAAT = 24;
 
 /**
  * Duyuru olayının, alıcının okunmamış duyurularına etkisi. Program zildeki sayıyı bununla, liste istemeden günceller;
@@ -642,8 +705,11 @@ export type SunucuMesaj =
     }
   /** Grubun adı ya da üyeleri değişti (çıkarılan kişiye de gider). */
   | { t: 'grup_degisti'; grup_id: number }
-  /** Duyurular değişti; `yeni` doluysa bana yeni bir duyuru geldi (bildirim gösterilir). */
-  | ({ t: 'duyuru'; yeni?: { yazan: string; metin: string } } & DuyuruDegisimi)
+  /**
+   * Duyurular değişti; `yeni` doluysa bana yeni bir duyuru geldi (bildirim gösterilir). `hatirlatma`: yeni değil, okumadığım
+   * bir duyuru için yazanın hatırlatması.
+   */
+  | ({ t: 'duyuru'; yeni?: { yazan: string; metin: string; hatirlatma?: boolean; onemli?: boolean } } & DuyuruDegisimi)
   | { t: 'gonderildi'; mesaj_id: string }
   /** kod: istemcinin karar verdiği hata türü (mesaj metni yalnızca gösterim içindir). */
   | { t: 'hata'; mesaj: string; mesaj_id?: string; kod?: SunucuHataKodu }

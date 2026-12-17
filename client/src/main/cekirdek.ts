@@ -749,7 +749,10 @@ export class Cekirdek extends EventEmitter<{
         return this.mesaj.cihazlarDegisti(m.kullanici_id);
       case 'duyuru': {
         const { yeni, ...degisim } = m;
-        if (yeni) this.genelBildirim(`Duyuru: ${yeni.yazan}`, yeni.metin, 'Yeni duyuru');
+        if (yeni) {
+          const tur = yeni.hatirlatma ? 'Duyuru hatırlatması' : yeni.onemli ? 'Önemli duyuru' : 'Duyuru';
+          this.genelBildirim(`${tur}: ${yeni.yazan}`, yeni.metin, 'Yeni duyuru');
+        }
         return this.yay(degisim);
       }
       case 'grup_degisti':

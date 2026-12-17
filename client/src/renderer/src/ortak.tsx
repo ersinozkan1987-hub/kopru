@@ -381,6 +381,42 @@ export function Pencerecik({ baslik, kapat, children }: { baslik: string; kapat:
 }
 
 /**
+ * İl seçimi (yönetici atarken, duyuruyu illere gönderirken): seçilen iller ve aramaya uyanlar çip olarak görünür, basınca
+ * seçilir ya da bırakılır. Seçenek azsa (il sorumlusunun illeri) arama kutusu çıkmaz, hepsi gösterilir. `tumu` verilirse
+ * başta bir çip daha durur: hiç il seçili değilken basılıdır ("Tüm Türkiye"), basınca seçimi boşaltır.
+ */
+export function IlSecici({ iller, secili, setSecili, tumu }: { iller: string[]; secili: string[]; setSecili: (l: string[]) => void; tumu?: string }) {
+  const [q, setQ] = useState('');
+  const az = iller.length <= 12;
+  const aranan = q.trim().toLocaleUpperCase('tr-TR');
+  const gorunen = az ? iller : iller.filter((il) => secili.includes(il) || (aranan && il.toLocaleUpperCase('tr-TR').includes(aranan)));
+  const degistir = (il: string) => (setSecili(secili.includes(il) ? secili.filter((x) => x !== il) : [...secili, il]), setQ(''));
+  return (
+    <>
+      {!az && (
+        <label className="arama-alani cerceveli">
+          <Ikon ad="ara" />
+          <span className="gizli-etiket">İl ara</span>
+          <input placeholder="İl yazın" value={q} onChange={(e) => setQ(e.target.value)} />
+        </label>
+      )}
+      <div className="duyuru-kime" role="group" aria-label="İller">
+        {tumu && (
+          <button type="button" className="kime-cip" aria-pressed={secili.length === 0} onClick={() => setSecili([])}>
+            {tumu}
+          </button>
+        )}
+        {gorunen.map((il) => (
+          <button type="button" key={il} className="kime-cip" aria-pressed={secili.includes(il)} onClick={() => degistir(il)}>
+            {il}
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/**
  * Duyuru ya da mesaj metnindeki http(s) adresi: tıklanınca varsayılan tarayıcıda açılır. Yazısı adresin kendisidir
  * (arkasına başka adres gizlenemez); pencere kendi içinde hiçbir adrese gitmez.
  */

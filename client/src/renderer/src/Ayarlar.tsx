@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AYDINLATMA_ADRESI, CIHAZ_UST, type Cihazim, type ListeKisi } from '@sydv/shared';
+import { AYDINLATMA_ADRESI, CIHAZ_UST, DERECE, yetkiDerecesi, type Cihazim, type ListeKisi } from '@sydv/shared';
 import type { Ben } from '../../ortak';
 import { api, hataMetni } from './api';
 import { FotoKirp } from './FotoKirp';
@@ -132,7 +132,7 @@ export function Ayarlar({
 
         {yonetimVar && (
           <AyarGrubu baslik="Yönetim">
-            {ben.yetki?.kurucu && (
+            {ben.yetki && yetkiDerecesi(ben.yetki) >= DERECE.genel && (
               <AyarSatiri ikon="kisiler" ton="vurgu" deger="Yetkiler, işlem kaydı" onClick={yoneticileriAc}>
                 Yöneticiler
               </AyarSatiri>
