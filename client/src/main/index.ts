@@ -55,7 +55,8 @@ import { onbellegiTemizle } from './ag';
 import { Cekirdek } from './cekirdek';
 import { guvenliDosyaAdi, internettenGeldi, SOHBETSIZ, type GonderilecekDosya } from './mesajlasma';
 import { noktaEkle, ROZET_BOYU, rozetYazisi, sayiRozeti } from './rozet';
-import { ayarOku, ayarYaz } from './depo';
+import { ayarGuncelle, ayarOku } from './depo';
+import { SOHBET_EN_KUCUK, sohbetPenceresiYeri } from './pencereBoyutu';
 import { Guncelleyici } from './guncelleme';
 import { ZodError } from 'zod';
 import { gunluk, gunlukKur, hataMetni, yutVeKaydet } from './gunluk';
@@ -159,11 +160,28 @@ function windowsKapaniyor() {
   cikiliyor = true;
 }
 
+/** Kullanıcının sohbet penceresine en son verdiği boyut (ayarlar.json: sohbet_boyutu); yoksa dikey varsayılan. */
+let sohbetBoyutu: unknown = null;
+
 function sohbetAc(sohbetId: number) {
   const acik = sohbetler.get(sohbetId);
   if (acik) return oneGetir(acik);
-  const w = pencere(`/sohbet/${sohbetId}`, { width: 560, height: 640, minWidth: 380, minHeight: 400 });
+  // Pencere, kullanıcının o an baktığı ekranda (fare imlecinin bulunduğu) açılır ve o ekrana sığdırılır.
+  const alan = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const w = pencere(`/sohbet/${sohbetId}`, {
+    ...sohbetPenceresiYeri(sohbetBoyutu, alan),
+    minWidth: SOHBET_EN_KUCUK.genislik,
+    minHeight: SOHBET_EN_KUCUK.yukseklik,
+  });
   sohbetler.set(sohbetId, w);
+  // Kullanıcı pencereyi boyutlandırınca bu boyut hatırlanır, sonraki sohbet pencereleri de böyle açılır. Ekranı
+  // kaplayan (büyütülmüş, tam ekran) boyut hatırlanmaz. Windows bu olayı sürükleme bitince bir kez gönderir.
+  w.on('resized', () => {
+    if (w.isMaximized() || w.isFullScreen()) return;
+    const [genislik, yukseklik] = w.getSize() as [number, number];
+    sohbetBoyutu = { genislik, yukseklik };
+    void ayarGuncelle({ sohbet_boyutu: { genislik, yukseklik } }).catch(yutVeKaydet('sohbet penceresi boyutu'));
+  });
   w.on('focus', () => {
     cekirdek.ondekiSohbet = sohbetId;
     sondur(w);
@@ -482,7 +500,7 @@ powerMonitor.on('lock-screen', () => {
 async function durumGocu() {
   const ayar = await ayarOku();
   if (ayar.durum_gocu) return;
-  await ayarYaz({ ...ayar, durum_gocu: true });
+  await ayarGuncelle({ durum_gocu: true });
   const ben = cekirdek.ben;
   if (ben?.durum === 'disarida') cekirdek.durumAyarla('cevrimici', ben.durum_mesaji);
 }
@@ -678,7 +696,7 @@ tut('simdiGuncelle', async () => {
 tut('bildirimSesi', async (acik: unknown) => {
   if (typeof acik === 'boolean') {
     sesKapali = !acik;
-    await ayarYaz({ ...(await ayarOku()), ses_kapali: sesKapali });
+    await ayarGuncelle({ ses_kapali: sesKapali });
   }
   return !sesKapali;
 });
@@ -1075,7 +1093,7 @@ async function surumNotu() {
   if (!ayar.son_surum || !dahaYeni(ayar.son_surum, ONBELLEGE_YAZAN_SON_SURUM)) await onbellegiTemizle().catch(yutVeKaydet('önbellek temizliği'));
   if (ayar.son_surum)
     new Notification({ title: 'Köprü güncellendi', body: `Program ${app.getVersion()} sürümüne güncellendi.`, icon: ikon() }).show();
-  await ayarYaz({ ...ayar, son_surum: app.getVersion() });
+  await ayarGuncelle({ son_surum: app.getVersion() });
 }
 
 app.whenReady().then(async () => {
@@ -1084,7 +1102,9 @@ app.whenReady().then(async () => {
   tepsi.on('click', () => anaPencereyiGoster());
   tepsiMenusu();
   const gizli = process.argv.includes('--gizli');
-  sesKapali = !!(await ayarOku()).ses_kapali;
+  const ayar = await ayarOku();
+  sesKapali = !!ayar.ses_kapali;
+  sohbetBoyutu = ayar.sohbet_boyutu ?? null;
   // Önceki çalışmadan kalan (program beklenmedik kapandıysa ya da dosya açık kaldıysa) açık fotoğraf kopyaları.
   void acilanlariSil();
   // Program her zaman Windows açılışında tepside başlar (sorulmaz); kaldırıcı bu kaydı siler.

@@ -41,6 +41,8 @@ export interface Ayarlar {
   son_surum?: string;
   /** Eski sürümlerin hesaba kendiliğinden yazdığı "Dışarıda" bir kez Çevrimiçi'ne çevrildi (bkz. index.ts → durumGocu). */
   durum_gocu?: boolean;
+  /** Kullanıcının sohbet penceresine en son verdiği boyut; bütün sohbet pencereleri bununla açılır (pencereBoyutu.ts). */
+  sohbet_boyutu?: { genislik: number; yukseklik: number };
 }
 
 const kok = () => app.getPath('userData');
@@ -112,6 +114,13 @@ export async function ayarOku(): Promise<Ayarlar> {
   }
 }
 
-export async function ayarYaz(a: Ayarlar): Promise<void> {
-  await atomikYaz(ayarYolu(), JSON.stringify(a, null, 2));
+/**
+ * Ayar dosyasında verilen alanları değiştirir. Değişiklikler sırayla okunup yazılır: aynı anda gelen iki değişiklik
+ * (açılıştaki iki iş, pencere boyutu) birbirini ezmez ve aynı geçici dosyayı paylaşmaz.
+ */
+let ayarSirasi: Promise<unknown> = Promise.resolve();
+export function ayarGuncelle(degisiklik: Partial<Ayarlar>): Promise<void> {
+  const p = ayarSirasi.then(async () => atomikYaz(ayarYolu(), JSON.stringify({ ...(await ayarOku()), ...degisiklik }, null, 2)));
+  ayarSirasi = p.catch(() => {});
+  return p;
 }

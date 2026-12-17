@@ -104,6 +104,10 @@ describe('lisans bildirimi', () => {
   });
 });
 
+/** Sayfanın penceresinin boyutu: [genişlik, yükseklik]. */
+const pencereBoyutu = (p: Program, s: Page) =>
+  p.app.evaluate(({ BrowserWindow }, adres) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === adres)?.getSize(), s.url());
+
 describe('mesajlaşma', () => {
   it('kayıt olan kullanıcı ana ekranda kendi adını ve Çevrimiçi durumunu görür', async () => {
     await ayse.ana.locator('.profil-ad', { hasText: 'Ayşe DENEME' }).waitFor();
@@ -144,6 +148,24 @@ describe('mesajlaşma', () => {
     await expect.poll(() => burak.app.evaluate(() => (globalThis as unknown as Acilanlar).__acilan)).toEqual([adres]);
     expect(burakinSohbeti.url()).toBe(pencereAdresi);
     await burakinSohbeti.getByPlaceholder('Mesaj yazın…').waitFor();
+  });
+
+  it('sohbet penceresi yatay açılır; kullanıcının verdiği boyut hatırlanır, sonraki sohbet penceresi de öyle açılır', async () => {
+    const [genislik, yukseklik] = (await pencereBoyutu(ayse, ayseninSohbeti))!;
+    expect(genislik).toBeGreaterThan(yukseklik!);
+    // Kullanıcının pencere kenarını sürükleyip bırakması: Windows boyutlandırma bitince bir kez "resized" gönderir.
+    await ayse.app.evaluate(({ BrowserWindow }, adres) => {
+      const w = BrowserWindow.getAllWindows().find((p) => p.webContents.getURL() === adres)!;
+      w.setSize(640, 560);
+      w.emit('resized');
+    }, ayseninSohbeti.url());
+    await sohbetiKapat(ayse, ayseninSohbeti);
+    ayseninSohbeti = await sohbetAc(ayse, 'Burak DENEME');
+    expect(await pencereBoyutu(ayse, ayseninSohbeti)).toEqual([640, 560]);
+    // Boyut ayar dosyasına da yazılır: program yeniden açılınca da kullanılır (bkz. "yeniden başlatma").
+    await expect
+      .poll(async () => JSON.parse(await readFile(join(ayse.dizin, 'ayarlar.json'), 'utf8')).sohbet_boyutu)
+      .toEqual({ genislik: 640, yukseklik: 560 });
   });
 });
 
@@ -993,6 +1015,8 @@ describe('yeniden başlatma', () => {
     await ayse.ana.locator('.profil-ad', { hasText: 'Ayşe DENEME' }).waitFor();
     const sohbet = await sohbetAc(ayse, 'Burak DENEME');
     await sohbet.locator('.balon.gelen', { hasText: 'Hazır, gönderiyorum' }).waitFor();
+    // Kapanmadan önce verilen boyut ("mesajlaşma") yeni açılışta da geçerlidir.
+    expect(await pencereBoyutu(ayse, sohbet)).toEqual([640, 560]);
   });
 
   it('ekranı kilitliyken (Dışarıda görünürken) kapanan program, açılıp PIN girilince Çevrimiçi döner', async () => {
