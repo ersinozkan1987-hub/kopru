@@ -1,4 +1,4 @@
-import type { Api, FotoApi, HatirlatmaApi, SohbetApi } from '../../ortak';
+import type { Api, FotoApi, HatirlaticiApi, HatirlatmaApi, SohbetApi } from '../../ortak';
 
 declare global {
   interface Window {
@@ -11,6 +11,8 @@ export const api = window.api;
 export const sohbetApi: SohbetApi = window.api;
 /** Hatırlatıcı uyarı penceresinin görebildiği kısım (ana süreç de bunu zorlar). */
 export const hatirlatmaApi: HatirlatmaApi = window.api;
+/** Hatırlatıcılar penceresinin görebildiği kısım (ana süreç de bunu zorlar). */
+export const hatirlaticiApi: HatirlaticiApi = window.api;
 /** Fotoğraf penceresinin görebildiği kısım (ana süreç de bunu zorlar). */
 export const fotoApi: FotoApi = window.api;
 

@@ -202,6 +202,55 @@ export function tekrarMetni(k: { baslangic: number; tekrar: Tekrar }): string {
   return gun > aySonu(2028, ay) ? `${kac} ${AY_ADLARI[ay]} ayının son günü` : `${kac} ${gun} ${AY_ADLARI[ay]}`;
 }
 
+/* ---------- Tekrar seçicisi ---------- */
+
+/** İki tekrar kuralı aynı mı: alanların ve haftanın günlerinin sırası önemsizdir. */
+export function ayniTekrar(a: Tekrar | undefined, b: Tekrar | undefined): boolean {
+  const anahtar = (t: Tekrar | undefined) =>
+    t === undefined ? '' : JSON.stringify(Object.entries(t.t === 'hafta' ? { ...t, gunler: [...t.gunler].sort((x, y) => x - y) } : t).sort(([x], [y]) => (x < y ? -1 : 1)));
+  return anahtar(a) === anahtar(b);
+}
+
+export interface TekrarSecenegi {
+  /** Seçicide görünen yazı: tekrarMetni ("Her ayın son iş günü"). */
+  ad: string;
+  tekrar: Tekrar;
+}
+
+/**
+ * Tekrar seçicisinin hazır seçenekleri, görünecekleri sırayla. Başlangıç gününden türetilir: haftanın günü, ayın günü
+ * (ayın son günüyse "son gün"), ayın kaçıncı haftası (beşinciyse "son"). Liste her başlangıçta aynı uzunluktadır:
+ * `tekrariTasi` seçeneği sırasıyla tanır.
+ */
+export function tekrarSecenekleri(baslangic: number): TekrarSecenegi[] {
+  const t = new Date(baslangic);
+  const hg = haftaGunu(t);
+  const gun = t.getDate() === aySonu(t.getFullYear(), t.getMonth()) ? 31 : t.getDate();
+  const kacinci = Math.ceil(t.getDate() / 7);
+  const sira = (kacinci <= 4 ? kacinci : -1) as 1 | 2 | 3 | 4 | -1;
+  const kurallar: Tekrar[] = [
+    { t: 'gun', her: 1 },
+    { t: 'hafta', her: 1, gunler: [1, 2, 3, 4, 5] },
+    { t: 'hafta', her: 1, gunler: [hg] },
+    { t: 'ay', her: 1, gun },
+    { t: 'ayGunu', her: 1, sira, gun: hg },
+    { t: 'ayGunu', her: 1, sira: 1, gun: 'isgunu' },
+    { t: 'ayGunu', her: 1, sira: -1, gun: 'isgunu' },
+    { t: 'ay', her: 12, gun },
+  ];
+  return kurallar.map((tekrar) => ({ ad: tekrarMetni({ baslangic, tekrar }), tekrar }));
+}
+
+/**
+ * Başlangıç değişince, eski günden türetilmiş hazır tekrar yeni günü izler ("Her Perşembe" → "Her Cuma"); elle kurulmuş
+ * tekrar ve günden bağımsız olanlar ("Her gün", "Her ayın son iş günü") olduğu gibi kalır.
+ */
+export function tekrariTasi(tekrar: Tekrar | undefined, eski: number, yeni: number): Tekrar | undefined {
+  if (!tekrar) return tekrar;
+  const i = tekrarSecenekleri(eski).findIndex((s) => ayniTekrar(s.tekrar, tekrar));
+  return i === -1 ? tekrar : tekrarSecenekleri(yeni)[i]!.tekrar;
+}
+
 /* ---------- Hazır zamanlar ---------- */
 
 export interface ZamanSecenegi {

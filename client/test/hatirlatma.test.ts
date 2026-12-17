@@ -1,11 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  ayniTekrar,
   ertelemeSecenekleri,
   hazirZamanlar,
   ilkZaman,
   sonraki,
   tamamla,
+  tekrariTasi,
   tekrarMetni,
+  tekrarSecenekleri,
   vadesiGelenler,
   type Bitis,
   type Hatirlatici,
@@ -278,6 +281,44 @@ describe('ilk zaman ve tamamlama', () => {
       h('onemli', { onem: 'onemli' }),
     ];
     expect(vadesiGelenler(liste, 200).map((x) => x.id)).toEqual(['acil', 'onemli', 'normal']);
+  });
+});
+
+describe('tekrar seçicisi', () => {
+  const adlar = (b: number) => tekrarSecenekleri(b).map((s) => s.ad);
+
+  it('hazır seçenekler başlangıç gününden türer', () => {
+    // 10 Aralık 2026 Perşembe: ayın 2. perşembesi.
+    expect(adlar(an(2026, 12, 10))).toEqual([
+      'Her gün',
+      'Hafta içi her gün',
+      'Her Perşembe',
+      'Her ayın 10. günü',
+      'Her ayın 2. perşembesi',
+      'Her ayın ilk iş günü',
+      'Her ayın son iş günü',
+      'Her yıl 10 Aralık',
+    ]);
+    // 31 Aralık: ayın son günü ve son perşembesi (beşinci hafta "son" sayılır).
+    expect(adlar(an(2026, 12, 31)).slice(3, 5)).toEqual(['Her ayın son günü', 'Her ayın son perşembesi']);
+    // Seçeneklerin her biri başlangıçtan sonra gerçekten bir zaman üretir.
+    for (const s of tekrarSecenekleri(an(2026, 12, 31))) expect(sonraki({ baslangic: an(2026, 12, 31), tekrar: s.tekrar }, an(2026, 12, 31))).not.toBeNull();
+  });
+
+  it('aynı kural alan ve gün sırasından bağımsız tanınır', () => {
+    expect(ayniTekrar({ t: 'hafta', her: 1, gunler: [5, 1] }, { gunler: [1, 5], her: 1, t: 'hafta' })).toBe(true);
+    expect(ayniTekrar({ t: 'hafta', her: 2, gunler: [1] }, { t: 'hafta', her: 1, gunler: [1] })).toBe(false);
+    expect(ayniTekrar(undefined, undefined)).toBe(true);
+    expect(ayniTekrar(undefined, { t: 'gun', her: 1 })).toBe(false);
+  });
+
+  it('başlangıç değişince günden türeyen hazır tekrar yeni günü izler, elle kurulan kalır', () => {
+    const [persembe, cuma] = [an(2026, 12, 10), an(2026, 12, 11)];
+    expect(tekrariTasi({ t: 'hafta', her: 1, gunler: [4] }, persembe, cuma)).toEqual({ t: 'hafta', her: 1, gunler: [5] });
+    expect(tekrariTasi({ t: 'ay', her: 12, gun: 10 }, persembe, cuma)).toEqual({ t: 'ay', her: 12, gun: 11 });
+    expect(tekrariTasi({ t: 'ayGunu', her: 1, sira: -1, gun: 'isgunu' }, persembe, cuma)).toEqual({ t: 'ayGunu', her: 1, sira: -1, gun: 'isgunu' });
+    expect(tekrariTasi({ t: 'hafta', her: 2, gunler: [4] }, persembe, cuma)).toEqual({ t: 'hafta', her: 2, gunler: [4] });
+    expect(tekrariTasi(undefined, persembe, cuma)).toBeUndefined();
   });
 });
 

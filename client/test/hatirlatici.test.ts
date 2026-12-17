@@ -188,7 +188,47 @@ describe('hatırlatıcı servisi: tekrar', () => {
   });
 });
 
+describe('hatırlatıcı servisi: taşınmada içe alma', () => {
+  it('geçerli kayıtları ekler, olanı ve bozuğu atlar; uyarı durumu taşınmaz', async () => {
+    const s = await kur();
+    const olan = await s.h.kaydet(girdi('Bu bilgisayarda', T0 + DK));
+    const kayit = (id: string, baslik: string, ek: Partial<Hatirlatici> = {}): Hatirlatici => ({ ...girdi(baslik, T0 - DK), id, zaman: T0 - DK, olusturma: 0, ...ek });
+    const gelen = [
+      kayit('t1', 'Zamanı geçmiş'),
+      kayit('t2', 'Bitmiş', { tamamlandi: T0 - 2 * DK }),
+      { ...kayit('t3', 'Bozuk'), onem: 'cok' },
+      kayit(olan, 'Aynı kimlik'),
+    ];
+    expect(await s.h.iceAl(gelen)).toBe(2);
+    expect((await s.h.hepsi()).map((h) => h.baslik)).toEqual(['Bu bilgisayarda', 'Zamanı geçmiş', 'Bitmiş']);
+    expect(await diskte(s.yol, s.anahtar)).toEqual(await s.h.hepsi());
+    // Zamanı geçmiş olan bu bilgisayarda da uyarır.
+    s.ilerle(0);
+    expect(s.uyarilar.at(-1)?.kim).toEqual(['Zamanı geçmiş']);
+    // Paket yeniden gelirse iki kez eklenmez.
+    expect(await s.h.iceAl(gelen)).toBe(0);
+    expect(() => s.h.iceAl('metin')).toThrow();
+  });
+
+  it('üst sınıra sığmayanlardan önce tamamlananlar bırakılır', async () => {
+    const s = await kur();
+    const kayit = (i: number, ek: Partial<Hatirlatici> = {}): Hatirlatici => ({ ...girdi(`İş ${i}`, T0 + DK), id: `k${i}`, zaman: T0 + DK, olusturma: 0, ...ek });
+    expect(await s.h.iceAl(Array.from({ length: HATIRLATICI_UST - 2 }, (_, i) => kayit(i)))).toBe(HATIRLATICI_UST - 2);
+    expect(await s.h.iceAl([kayit(5000, { tamamlandi: T0 }), kayit(5001), kayit(5002), kayit(5003)])).toBe(2);
+    const son = (await s.h.hepsi()).slice(-2).map((h) => h.id);
+    expect(son).toEqual(['k5001', 'k5002']);
+  });
+});
+
 describe('hatırlatıcı servisi: düzenleme', () => {
+  it('kaydetme hatırlatıcının kimliğini döndürür (yeni kurulan pencerede seçilir)', async () => {
+    const s = await kur();
+    const id = await s.h.kaydet(girdi('Yeni', T0 + DK));
+    expect((await s.h.hepsi()).map((h) => h.id)).toEqual([id]);
+    expect(await s.h.kaydet(girdi('Yeni adı', T0 + DK), id)).toBe(id);
+    expect((await s.h.hepsi())[0]!.baslik).toBe('Yeni adı');
+  });
+
   it('yalnızca başlık, not ya da önem değişirse bekleyen zaman ve erteleme korunur', async () => {
     const s = await kur();
     await s.h.kaydet(girdi('Eski', T0 + DK, { not: 'not' }));

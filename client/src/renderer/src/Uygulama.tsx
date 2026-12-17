@@ -5,6 +5,7 @@ import { Ana } from './Ana';
 import { FotografPenceresi } from './Fotograf';
 import { Giris, OnayBekleniyor } from './Giris';
 import { Guncelleme } from './Guncelleme';
+import { HatirlaticiPenceresi } from './Hatirlaticilar';
 import { HatirlatmaPenceresi } from './Hatirlatma';
 import { PinGir, PinOlustur } from './Pin';
 import { Sohbet } from './Sohbet';
@@ -13,6 +14,8 @@ export function Uygulama() {
   const sohbet = /^#\/sohbet\/(-?\d+)$/.exec(location.hash);
   /** Zamanı gelen hatırlatıcıların küçük penceresi. */
   const hatirlatma = location.hash === '#/hatirlatma';
+  /** Hatırlatıcıların kendi penceresi (listeler, liste, ayrıntı). */
+  const hatirlaticilar = location.hash === '#/hatirlaticilar';
   /** Sohbetteki fotoğrafın ayrı penceresi: sohbet ve mesaj kimliği. */
   const foto = /^#\/foto\/(-?\d+)\/([0-9a-f-]{36})$/i.exec(location.hash);
   const [asama, setAsama] = useState<Asama | null>(null);
@@ -30,9 +33,10 @@ export function Uygulama() {
   }, []);
 
   if (asama === null) return null;
-  if (asama === 'denetleniyor') return sohbet || hatirlatma || foto ? null : <Guncelleme />;
+  if (asama === 'denetleniyor') return sohbet || hatirlatma || hatirlaticilar || foto ? null : <Guncelleme />;
   // Köprü kilitlenince ana süreç bu pencereyi kapatır; o ana dek de içerik göstermez.
   if (hatirlatma) return asama === 'hazir' ? <HatirlatmaPenceresi /> : null;
+  if (hatirlaticilar) return asama === 'hazir' ? <HatirlaticiPenceresi /> : null;
   if (foto) return asama === 'hazir' ? <FotografPenceresi sohbetId={Number(foto[1])} mesajId={foto[2]!} /> : null;
   if (sohbet) {
     if (asama === 'hazir') acildi.current = true;

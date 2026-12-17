@@ -109,6 +109,10 @@ export interface MesajBaglami {
   gruplariGetir: () => Promise<void>;
   /** Geçmiş içe alındıktan sonra sohbet listesini yeniden kurar. */
   listeyiYenile: () => Promise<void>;
+  /** Bu bilgisayarın hatırlatıcıları: taşınmada geçmiş paketine girer. */
+  hatirlaticilar: () => Promise<unknown[]>;
+  /** Taşınılan bilgisayardan gelen hatırlatıcıları ekler; eklenen sayısını döndürür. */
+  hatirlaticilariIceAl: (liste: unknown[]) => Promise<number>;
 }
 
 /**
@@ -649,6 +653,9 @@ export class Mesajlasma {
     }
     const sayi = paket.sohbetler.reduce((t, s) => t + s.kayitlar.length, 0);
     if (sayi === 0 && !s.tasinma) return 0;
+    // Taşınmada hatırlatıcılar da gider: bu bilgisayardaki oturum kapanınca onlar da silinir. Okunamazlarsa aktarım
+    // yapılmaz (eski oturum da kapanmaz); kullanıcı "Geçmişi yeniden gönder" ile yeniden dener.
+    if (s.tasinma) paket.hatirlaticilar = await this.b.hatirlaticilar();
     const { anahtar, sifreli } = paketSifrele(gzipSync(Buffer.from(JSON.stringify(paket))));
     if (sifreli.length > DOSYA_UST_SINIR) throw new Error('Geçmiş tek seferde aktarılamayacak kadar büyük');
     const { dosya_id } = await this.ag.ikiliGonder<{ dosya_id: string }>('/api/dosya', 'POST', sifreli, 'application/octet-stream');
@@ -692,11 +699,14 @@ export class Mesajlasma {
     if (sayi > 0) await this.b.listeyiYenile();
     if (kuyruga > 0) this.hat.hepsiniDene();
     if (tasinan !== null) {
+      // Hatırlatıcılar da eski oturum kapanmadan önce alınır; yalnızca taşınmada kabul edilir.
+      const hatirlatici = paket.hatirlaticilar ? await this.b.hatirlaticilariIceAl(paket.hatirlaticilar) : 0;
       await this.ag.istek(`/api/cihaz/${tasinan}`, 'DELETE');
+      const alinan = [sayi > 0 && `${sayi} mesaj`, hatirlatici > 0 && `${hatirlatici} hatırlatıcı`].filter(Boolean).join(' ve ');
       this.b.bildirim({
         sohbetId: SOHBETSIZ,
         baslik: 'Hesabınız bu bilgisayara taşındı',
-        metin: `Eski bilgisayarınızdaki oturum kapatıldı.${sayi > 0 ? ` ${sayi} mesaj bu bilgisayara alındı.` : ''}`,
+        metin: `Eski bilgisayarınızdaki oturum kapatıldı.${alinan ? ` ${alinan} bu bilgisayara alındı.` : ''}`,
       });
     } else if (sayi > 0)
       this.b.bildirim({ sohbetId: SOHBETSIZ, baslik: 'Mesaj geçmişiniz aktarıldı', metin: `Diğer bilgisayarınızdan ${sayi} mesaj bu bilgisayara alındı.` });

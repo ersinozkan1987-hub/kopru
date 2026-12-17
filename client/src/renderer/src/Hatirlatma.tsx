@@ -8,6 +8,7 @@ import { HataKutusu, useDakika } from './ortak';
 /**
  * Zamanı gelen hatırlatıcıların küçük penceresi: her biri Tamamla ya da Ertele denene kadar burada durur.
  * Pencereyi ana süreç açar, bekleyen kalmayınca kapatır ve sayıya göre boylar (kart yüksekliği sabittir).
+ * En çok seçilen iki erteleme düğmedir (tek tık); gerisi "Diğer…" kutusundadır.
  */
 export function HatirlatmaPenceresi() {
   const [liste, setListe] = useState<Hatirlatici[] | null>(null);
@@ -35,19 +36,30 @@ export function HatirlatmaPenceresi() {
   );
 }
 
+/** Kartta düğme olarak duran ertelemeler; ertelemeSecenekleri'ndeki adlarıyla. */
+const TEK_TIK: Record<string, string> = { '15 dakika': '15 dk', '1 saat': '1 saat' };
+
 function Kart({ h, simdi, calistir }: { h: Hatirlatici; simdi: number; calistir: (p: Promise<unknown>) => void }) {
   /** "Başka zaman…" seçilince seçim kutusunun yerini tarih ve saat girdisi alır. */
   const [baska, setBaska] = useState<string | null>(null);
   const baskaZaman = baska === null ? null : girdidenZaman(baska.slice(0, 10), baska.slice(11));
+  const secenekler = ertelemeSecenekleri(simdi);
   return (
-    <section className={`hatirlatma-kart ${h.onem}`}>
+    <section className="hatirlatma-kart" aria-label={h.baslik}>
       <div className="hatirlatma-baslik" title={h.not ? `${h.baslik}\n${h.not}` : h.baslik}>
         {h.baslik}
       </div>
-      <div className="alt-yazi">
-        {h.onem !== 'normal' && <b className={`onem-yazi ${h.onem}`}>{ONEM_ADLARI[h.onem]} · </b>}
-        {zamanEtiketi(new Date(siradaki(h)), new Date(simdi))}
-        {h.tekrar && ` · ${tekrarMetni({ baslangic: h.baslangic, tekrar: h.tekrar })}`}
+      <div className="alt-yazi hatirlatma-alt">
+        {h.onem !== 'normal' && (
+          <b className={`hatirlatma-onem ${h.onem}`}>
+            <Ikon ad="bayrak" boyut={11} dolu />
+            {ONEM_ADLARI[h.onem]}
+          </b>
+        )}
+        <span>
+          {zamanEtiketi(new Date(siradaki(h)), new Date(simdi))}
+          {h.tekrar && ` · ${tekrarMetni({ baslangic: h.baslangic, tekrar: h.tekrar })}`}
+        </span>
       </div>
       <div className="hatirlatma-dugmeler">
         {baska === null ? (
@@ -56,8 +68,15 @@ function Kart({ h, simdi, calistir }: { h: Hatirlatici; simdi: number; calistir:
               <Ikon ad="onay" boyut={15} />
               Tamamla
             </button>
+            {secenekler
+              .filter((s) => s.ad in TEK_TIK)
+              .map((s) => (
+                <button key={s.ad} className="dugme kucuk ikincil" aria-label={`${s.ad} ertele`} title={`${s.ad} ertele`} onClick={() => calistir(api.hatirlaticiErtele(h.id, s.zaman))}>
+                  {TEK_TIK[s.ad]}
+                </button>
+              ))}
             <label className="hatirlatma-ertele">
-              <span className="gizli-etiket">{`Ertele: ${h.baslik}`}</span>
+              <span className="gizli-etiket">Başka zamana ertele</span>
               <select
                 className="girdi"
                 value=""
@@ -68,13 +87,15 @@ function Kart({ h, simdi, calistir }: { h: Hatirlatici; simdi: number; calistir:
                 }}
               >
                 <option value="" disabled hidden>
-                  Ertele…
+                  Diğer…
                 </option>
-                {ertelemeSecenekleri(simdi).map((s) => (
-                  <option key={s.ad} value={s.zaman}>
-                    {s.ad}
-                  </option>
-                ))}
+                {secenekler
+                  .filter((s) => !(s.ad in TEK_TIK))
+                  .map((s) => (
+                    <option key={s.ad} value={s.zaman}>
+                      {s.ad}
+                    </option>
+                  ))}
                 <option value="baska">Başka zaman…</option>
               </select>
             </label>

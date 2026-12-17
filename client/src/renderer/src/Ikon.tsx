@@ -172,6 +172,19 @@ const YOLLAR = {
   // Dışarı ok: satır programın dışında (tarayıcıda) açılır.
   disari: <path d="M14 5h5v5M19 5l-8 8M11 7H6v11h11v-5" />,
   dondur: <path d="M20 12a8 8 0 1 1-2.35-5.65L20 8.7M20 4v4.7h-4.7" />,
+  takvim: (
+    <>
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M16 3v4M8 3v4M3 10h18" />
+    </>
+  ),
+  gunes: (
+    <>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4" />
+    </>
+  ),
+  liste: <path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01" />,
 } as const;
 
 export type IkonAdi = keyof typeof YOLLAR;

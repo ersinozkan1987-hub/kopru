@@ -39,6 +39,7 @@ import {
 import {
   DOSYA_ADET_UST,
   FOTO_KANALLARI,
+  HATIRLATICI_KANALLARI,
   HATIRLATMA_KANALLARI,
   KANALLAR,
   KILIT_KANALLARI,
@@ -230,6 +231,26 @@ function fotografAc(sohbetId: number, mesajId: string) {
   w.on('query-session-end', windowsKapaniyor);
   w.on('closed', () => {
     if (fotoPenceresi === w) fotoPenceresi = null;
+  });
+}
+
+/* ---------- Hatırlatıcılar penceresi ---------- */
+
+let hatirlaticiPenceresi: BrowserWindow | null = null;
+/**
+ * Hatırlatıcıların kendi penceresi: listeler, liste ve seçilenin ayrıntısı yan yana. Tek pencere vardır; açıksa öne gelir.
+ * Sohbet penceresinin ilk boyutunda, imlecin bulunduğu ekranın ortasında açılır. Köprü kilitlenince kapatılır
+ * (değişiklikler yazıldıkları anda kaydedildiği için pencerede bekleyen iş kalmaz).
+ */
+function hatirlaticilariAc() {
+  if (hatirlaticiPenceresi) return oneGetir(hatirlaticiPenceresi);
+  const alan = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const w = pencere('/hatirlaticilar', { ...sohbetPenceresiYeri(null, alan), minWidth: 760, minHeight: 480, title: 'Hatırlatıcılar — Köprü' });
+  hatirlaticiPenceresi = w;
+  w.on('page-title-updated', (e) => e.preventDefault());
+  w.on('query-session-end', windowsKapaniyor);
+  w.on('closed', () => {
+    if (hatirlaticiPenceresi === w) hatirlaticiPenceresi = null;
   });
 }
 
@@ -553,6 +574,7 @@ cekirdek.on('olay', (o) => {
     bildirimleriKapat();
     // Kilitlenince ve hesap kaldırılınca: çözülmüş fotoğraf ekranda, Windows'ta açılmış fotoğrafların kopyaları diskte kalmaz.
     fotoPenceresi?.destroy();
+    hatirlaticiPenceresi?.destroy();
     void acilanlariSil();
   }
   if (o.asama === 'kilitli') sohbetleriGizle();
@@ -612,13 +634,18 @@ cekirdek.on('hatirlatma', ({ baslik, metin }) => {
 
 const SOHBET_IZINLI = new Set<string>(SOHBET_KANALLARI);
 const HATIRLATMA_IZINLI = new Set<string>(HATIRLATMA_KANALLARI);
+const HATIRLATICI_IZINLI = new Set<string>(HATIRLATICI_KANALLARI);
 const FOTO_IZINLI = new Set<string>(FOTO_KANALLARI);
 const KILIT_IZINLI = new Set<string>(KILIT_KANALLARI);
 
-/** En az yetki: ana pencere her kanalı; sohbet, fotoğraf ve uyarı pencereleri yalnızca kendi listelerini çağırabilir; tanınmayan gönderen hiçbirini. */
+/**
+ * En az yetki: ana pencere her kanalı; sohbet, fotoğraf, hatırlatıcı ve uyarı pencereleri yalnızca kendi listelerini
+ * çağırabilir; tanınmayan gönderen hiçbirini.
+ */
 function pencereIzinli(gonderen: Electron.WebContents, kanal: string): boolean {
   if (gonderen === anaPencere?.webContents) return true;
   if (gonderen === hatirlatmaPenceresi?.webContents) return HATIRLATMA_IZINLI.has(kanal);
+  if (gonderen === hatirlaticiPenceresi?.webContents) return HATIRLATICI_IZINLI.has(kanal);
   if (gonderen === fotoPenceresi?.webContents) return FOTO_IZINLI.has(kanal);
   for (const w of sohbetler.values()) if (!w.isDestroyed() && w.webContents === gonderen) return SOHBET_IZINLI.has(kanal);
   return false;
@@ -628,6 +655,7 @@ function pencereIzinli(gonderen: Electron.WebContents, kanal: string): boolean {
 const bizimPencere = (gonderen: Electron.WebContents) =>
   gonderen === anaPencere?.webContents ||
   gonderen === hatirlatmaPenceresi?.webContents ||
+  gonderen === hatirlaticiPenceresi?.webContents ||
   gonderen === fotoPenceresi?.webContents ||
   [...sohbetler.values()].some((w) => !w.isDestroyed() && w.webContents === gonderen);
 
@@ -971,6 +999,7 @@ tut('grupUyeEkle', (id: unknown, kisi: unknown) => cekirdek.sunucu.grupUyeEkle(s
 tut('grupUyeCikar', (id: unknown, kisi: unknown) => cekirdek.sunucu.grupUyeCikar(sayi(id), sayi(kisi)));
 tut('guvenlikNumarasi', (id: unknown) => cekirdek.mesaj.guvenlikNumarasi(sayi(id)));
 // Hatırlatıcılar: isteğin biçimini servis denetler (bkz. hatirlatici.ts).
+tut('hatirlaticilariAc', () => hatirlaticilariAc());
 tut('hatirlaticilar', () => cekirdek.hatirlatici.hepsi());
 tut('hatirlaticiKaydet', (girdi: unknown, id: unknown) => cekirdek.hatirlatici.kaydet(girdi, id ?? undefined));
 tut('hatirlaticiSil', (idler: unknown) => cekirdek.hatirlatici.sil(idler));

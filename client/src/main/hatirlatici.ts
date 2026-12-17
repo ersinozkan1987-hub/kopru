@@ -96,7 +96,8 @@ export interface HatirlaticiBaglami {
 }
 
 /**
- * Bu bilgisayarın hatırlatıcıları: yerel anahtarla şifreli tek dosyada durur, sunucuya gitmez. Zamanı geleni
+ * Bu bilgisayarın hatırlatıcıları: yerel anahtarla şifreli tek dosyada durur, sunucuda tutulmaz (yalnızca yeni
+ * bilgisayara taşınırken geçmiş paketinin içinde, uçtan uca şifreli gider; bkz. `iceAl`). Zamanı geleni
  * `uyar` ile bildirir. Uyarı durumu (kim, en son ne zaman uyarıldı) bellektedir: program yeniden açılınca zamanı
  * geçmiş olanlar yeniden uyarılır.
  */
@@ -177,13 +178,15 @@ export class Hatirlaticilar {
     return this.liste.filter((h) => vadesiGeldi(h, simdi)).length;
   }
 
-  /** Yeni hatırlatıcı kurar; `id` verilirse onu düzenler. */
-  kaydet(ham: unknown, id?: unknown): Promise<void> {
+  /** Yeni hatırlatıcı kurar; `id` verilirse onu düzenler. Hatırlatıcının kimliğini döndürür. */
+  kaydet(ham: unknown, id?: unknown): Promise<string> {
+    // Geçersiz girdi beklemeden reddedilir (hiçbir şey yazılmaz).
     const g = girdiCoz(ham);
-    return this.degistir((liste, simdi) => {
+    const yeniId = randomUUID();
+    const yazildi = this.degistir((liste, simdi) => {
       if (id === undefined) {
         if (liste.length >= HATIRLATICI_UST) throw new Error(`En çok ${HATIRLATICI_UST} hatırlatıcı tutulabilir. Tamamlananları temizleyin.`);
-        return [...liste, { ...g, id: randomUUID(), zaman: zamaniBul(g, simdi), olusturma: simdi }];
+        return [...liste, { ...g, id: yeniId, zaman: zamaniBul(g, simdi), olusturma: simdi }];
       }
       const eski = bul(liste, id);
       let yeni: Hatirlatici;
@@ -197,6 +200,8 @@ export class Hatirlaticilar {
       }
       return liste.map((h) => (h === eski ? yeni : h));
     });
+    // Düzenlenen kayıt `bul` ile bulundu: kimlik o kaydınkiyle aynıdır.
+    return yazildi.then(() => (id === undefined ? yeniId : (id as string)));
   }
 
   sil(ham: unknown): Promise<void> {
@@ -235,6 +240,32 @@ export class Hatirlaticilar {
       this.sonUyari.delete(eski.id);
       return liste.map((h) => (h === eski ? { ...eski, ertelendi } : h));
     });
+  }
+
+  /**
+   * Taşınılan eski bilgisayardan gelen hatırlatıcıları ekler; eklenen sayısını döndürür. Her kayıt diskteki kayıt gibi
+   * denetlenir, geçersizi atlanır. Bu bilgisayarda zaten olan (aynı kimlikli) eklenmez: paket yeniden gönderilirse
+   * iki kez gelmez. Üst sınıra sığmayanlardan önce tamamlanmış olanlar bırakılır. Uyarı durumu taşınmaz: zamanı
+   * geçmiş olanlar bu bilgisayarda yeniden uyarır.
+   */
+  iceAl(ham: unknown): Promise<number> {
+    const kayitlar = z.array(z.unknown()).max(HATIRLATICI_UST * 2).parse(ham);
+    const gecerli = kayitlar.flatMap((k): Hatirlatici[] => {
+      const r = KayitSema.safeParse(k);
+      return r.success ? [r.data] : [];
+    });
+    if (gecerli.length < kayitlar.length) gunluk(`taşınan hatırlatıcılardan ${kayitlar.length - gecerli.length} geçersiz kayıt atlandı`);
+    let eklenen = 0;
+    return this.degistir((liste) => {
+      const olan = new Set(liste.map((h) => h.id));
+      const gelen: Hatirlatici[] = [];
+      for (const h of gecerli) if (!olan.has(h.id)) (olan.add(h.id), gelen.push(h));
+      // Bekleyenler önce (sıralama kararlıdır: kendi aralarında geldikleri sırada kalırlar).
+      gelen.sort((a, b) => Number(a.tamamlandi !== undefined) - Number(b.tamamlandi !== undefined));
+      const yeni = gelen.slice(0, Math.max(0, HATIRLATICI_UST - liste.length));
+      eklenen = yeni.length;
+      return yeni.length === 0 ? liste : [...liste, ...yeni];
+    }).then(() => eklenen);
   }
 
   /** `f`, yazmadan hemen önce o anki listeyle çalışır; aynı listeyi döndürürse hiçbir şey yazılmaz. */

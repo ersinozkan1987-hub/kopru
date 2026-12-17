@@ -1,5 +1,6 @@
-import { useCallback, useState, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  ayniTekrar,
   ertelemeSecenekleri,
   GUN_ADLARI,
   GUN_KISA,
@@ -8,7 +9,11 @@ import {
   ONEM_ADLARI,
   SIRA_ADLARI,
   siradaki,
+  sonraki,
+  tekrariTasi,
   tekrarMetni,
+  tekrarSecenekleri,
+  vadesiGeldi,
   vadesiGelenler,
   type Bitis,
   type Hatirlatici,
@@ -16,86 +21,262 @@ import {
   type Onem,
   type Tekrar,
 } from '../../hatirlatma';
-import { api, hataMetni } from './api';
-import { girdidenZaman, gunAnahtari, saatGirdisi, saatYaz, tarihGirdisi, zamanEtiketi } from './bicim';
-import { Ikon } from './Ikon';
-import { BaglamMenusu, HataKutusu, Onay, PanelBasligi, Pencerecik, useDakika, useEsc, useGonderim } from './ortak';
+import { hatirlaticiApi as api, hataMetni } from './api';
+import { girdidenZaman, gunAnahtari, gunAyYilYaz, gunKisaAyYaz, haftaGunuYaz, saatGirdisi, saatYaz, tarihGirdisi, zamanEtiketi } from './bicim';
+import { Ikon, type IkonAdi } from './Ikon';
+import { HataKutusu, Onay, useDakika, useEsc, useGonderim } from './ortak';
 
-const ONEMLER: Onem[] = ['normal', 'onemli', 'acil'];
-const etiket = (t: number, simdi: number) => zamanEtiketi(new Date(t), new Date(simdi));
-
-/**
- * Hatırlatıcılar: yalnızca bu bilgisayarda durur. Üstte hızlı ekleme (başlık + hazır zaman), altında zamanı gelenler,
- * bugünküler, yaklaşanlar ve tamamlananlar. Liste ana pencereden gelir; her değişiklikte ana süreç haber verir.
+/*
+ * Hatırlatıcıların kendi penceresi: solda listeler, ortada hatırlatıcılar (zamanına göre gruplu), sağda seçilenin
+ * ayrıntısı. Ayrıntıdaki değişiklikler yazıldıkları anda kaydedilir; zaman ve tekrar kendi seçicilerinde seçilir.
+ * Hatırlatıcılar yalnızca bu bilgisayarda, şifreli dosyada durur.
  */
-export function Hatirlaticilar({ liste, kapat }: { liste: Hatirlatici[]; kapat: () => void }) {
+
+type Gorunum = 'tumu' | 'bugun' | 'onemli' | 'tekrar' | 'tamam';
+const GORUNUMLER: { k: Gorunum; ad: string; ikon: IkonAdi }[] = [
+  { k: 'tumu', ad: 'Tümü', ikon: 'liste' },
+  { k: 'bugun', ad: 'Bugün', ikon: 'gunes' },
+  { k: 'onemli', ad: 'Önemli', ikon: 'bayrak' },
+  { k: 'tekrar', ad: 'Tekrarlanan', ikon: 'tekrar' },
+  { k: 'tamam', ad: 'Tamamlanan', ikon: 'onay' },
+];
+const ONEMLER: Onem[] = ['normal', 'onemli', 'acil'];
+
+const bekliyor = (h: Hatirlatici) => h.tamamlandi === undefined;
+const gunEk = (simdi: number, ek: number) => {
+  const t = new Date(simdi);
+  return gunAnahtari(new Date(t.getFullYear(), t.getMonth(), t.getDate() + ek));
+};
+const SUZGEC: Record<Gorunum, (h: Hatirlatici, simdi: number) => boolean> = {
+  tumu: bekliyor,
+  bugun: (h, simdi) => bekliyor(h) && (siradaki(h) <= simdi || gunAnahtari(new Date(siradaki(h))) === gunEk(simdi, 0)),
+  onemli: (h) => bekliyor(h) && h.onem !== 'normal',
+  tekrar: (h) => bekliyor(h) && !!h.tekrar,
+  tamam: (h) => !bekliyor(h),
+};
+const BOS_YAZI: Record<Gorunum, string> = {
+  tumu: 'Bekleyen hatırlatıcı yok. Yukarıya ne hatırlatılacağını yazıp bir zaman seçin.',
+  bugun: 'Bugün için hatırlatıcı yok.',
+  onemli: 'Önemli ya da acil işaretli hatırlatıcı yok.',
+  tekrar: 'Tekrarlanan hatırlatıcı yok.',
+  tamam: 'Tamamlanan hatırlatıcı yok.',
+};
+
+interface Grup {
+  ad: string;
+  gecikti?: true;
+  liste: Hatirlatici[];
+}
+
+/** Bekleyenler zamanına göre gruplanır (zamanı gelenler en üstte, acil önce); tamamlananlar yeniden eskiye. */
+function grupla(liste: Hatirlatici[], gorunum: Gorunum, simdi: number): Grup[] {
+  if (gorunum === 'tamam') return liste.length === 0 ? [] : [{ ad: 'Tamamlanan', liste: [...liste].sort((a, b) => b.tamamlandi! - a.tamamlandi!) }];
+  const ileride = liste.filter((h) => siradaki(h) > simdi).sort((a, b) => siradaki(a) - siradaki(b));
+  const gunu = (h: Hatirlatici) => gunAnahtari(new Date(siradaki(h)));
+  const [bugun, yarin] = [gunEk(simdi, 0), gunEk(simdi, 1)];
+  const gruplar: Grup[] = [
+    { ad: 'Zamanı geldi', gecikti: true, liste: vadesiGelenler(liste, simdi) },
+    { ad: 'Bugün', liste: ileride.filter((h) => gunu(h) === bugun) },
+    { ad: 'Yarın', liste: ileride.filter((h) => gunu(h) === yarin) },
+    { ad: 'Daha sonra', liste: ileride.filter((h) => gunu(h) !== bugun && gunu(h) !== yarin) },
+  ];
+  return gruplar.filter((g) => g.liste.length > 0);
+}
+
+/** Satırdaki zaman: grubun başlığı günü söylediği için bugün ve yarın yalnızca saattir. */
+function satirZamani(h: Hatirlatici, simdi: number): string {
+  if (h.tamamlandi !== undefined) return `Tamamlandı: ${zamanEtiketi(new Date(h.tamamlandi), new Date(simdi))}`;
+  const t = new Date(siradaki(h));
+  if (siradaki(h) <= simdi) return zamanEtiketi(t, new Date(simdi));
+  const gun = gunAnahtari(t);
+  if (gun === gunEk(simdi, 0) || gun === gunEk(simdi, 1)) return saatYaz(t);
+  const yil = t.getFullYear() === new Date(simdi).getFullYear() ? '' : ` ${t.getFullYear()}`;
+  return `${gunKisaAyYaz(t)}${yil} ${haftaGunuYaz(t)} ${saatYaz(t)}`;
+}
+
+const bitisMetni = (b: Bitis) => ('kez' in b ? `${b.kez} kez` : `${gunAyYilYaz(new Date(`${b.tarih}T00:00`))} tarihine kadar`);
+
+/** Hatırlatıcının kaydedilecek hali: `d`'deki alanlar değişir (undefined verilen alan kalkar). */
+function girdiYap(h: Hatirlatici, d: Partial<HatirlaticiGirdi> = {}): HatirlaticiGirdi {
+  const { baslik, not, onem, baslangic, tekrar, bitis } = { ...h, ...d };
+  return {
+    baslik,
+    ...(not ? { not } : {}),
+    onem,
+    baslangic,
+    ...(tekrar ? { tekrar } : {}),
+    ...(tekrar && bitis ? { bitis } : {}),
+  };
+}
+
+/** Açık seçici ya da onay; hatırlatıcı kimlikle tutulur, her çizimde listedeki güncel hali okunur. */
+type Secici =
+  | { t: 'yeni'; baslik: string }
+  | { t: 'zaman' | 'tekrar' | 'ertele'; id: string }
+  | { t: 'sil'; idler: string[] };
+
+export function HatirlaticiPenceresi() {
+  const [liste, setListe] = useState<Hatirlatici[] | null>(null);
   const [hata, setHata] = useState('');
-  /** Açık form: düzenlenen hatırlatıcı ya da yenisi için başlık. */
-  const [form, setForm] = useState<{ h?: Hatirlatici; baslik?: string } | null>(null);
-  const [ertelenen, setErtelenen] = useState<Hatirlatici | null>(null);
-  const [silinecek, setSilinecek] = useState<Hatirlatici[] | null>(null);
-  const [tamamlananAcik, setTamamlananAcik] = useState(false);
-  const formKapat = useCallback(() => setForm(null), []);
-  const erteleKapat = useCallback(() => setErtelenen(null), []);
-  const silKapat = useCallback(() => setSilinecek(null), []);
-  useEsc(kapat, !form && !ertelenen && !silinecek);
-  // "Bugün" ve "Zamanı geldi" bölümleri saate bağlıdır.
+  const [gorunum, setGorunum] = useState<Gorunum>('tumu');
+  /** Kullanıcının seçtiği; yoksa (ya da silindiyse) görünen listenin ilki seçili sayılır. */
+  const [secili, setSecili] = useState<string | null>(null);
+  const [yeniBaslik, setYeniBaslik] = useState('');
+  const [secici, setSecici] = useState<Secici | null>(null);
+  const yeniRef = useRef<HTMLInputElement>(null);
+  const seciciKapat = useCallback(() => setSecici(null), []);
+  // "Zamanı geldi", "Bugün" ve göreli zamanlar saate bağlıdır.
   useDakika();
 
+  useEffect(() => {
+    document.title = 'Hatırlatıcılar';
+    const yenile = () => void api.hatirlaticilar().then(setListe, (e) => setHata(hataMetni(e)));
+    yenile();
+    return api.olay((o) => o.t === 'hatirlaticilar' && yenile());
+  }, []);
+
+  const calistir = useCallback((p: Promise<unknown>) => (setHata(''), void p.catch((e) => setHata(hataMetni(e)))), []);
+
+  if (!liste) return hata ? <HataKutusu metin={hata} /> : null;
   const simdi = Date.now();
-  const calistir = (p: Promise<unknown>) => (setHata(''), void p.catch((e) => setHata(hataMetni(e))));
-  const vadesi = vadesiGelenler(liste, simdi);
-  const ileride = liste.filter((h) => h.tamamlandi === undefined && siradaki(h) > simdi).sort((a, b) => siradaki(a) - siradaki(b));
-  const bugunMu = (h: Hatirlatici) => gunAnahtari(new Date(siradaki(h))) === gunAnahtari(new Date(simdi));
-  const tamamlanan = liste.filter((h) => h.tamamlandi !== undefined).sort((a, b) => b.tamamlandi! - a.tamamlandi!);
-  const satir = (h: Hatirlatici) => (
-    <Satir key={h.id} h={h} simdi={simdi} calistir={calistir} duzenle={() => setForm({ h })} ertele={() => setErtelenen(h)} sil={() => setSilinecek([h])} />
-  );
+  const gorunen = liste.filter((h) => SUZGEC[gorunum](h, simdi));
+  const gruplar = grupla(gorunen, gorunum, simdi);
+  const secilen = liste.find((h) => h.id === secili) ?? gruplar[0]?.liste[0] ?? null;
+  const bul = (id: string) => liste.find((h) => h.id === id);
+  const seciciH = secici && 'id' in secici ? bul(secici.id) : undefined;
+  const gorunumAdi = GORUNUMLER.find((g) => g.k === gorunum)!.ad;
+
+  /**
+   * Yeni hatırlatıcı kurulur ve seçilir; görünen liste onu göstermiyorsa "Tümü"ne geçilir. Liste seçimle birlikte
+   * tazelenir: yenisi listede yokken seçilen, ilk satıra düşüp orada sabitlenmesin.
+   */
+  async function yeniKur(baslik: string, zaman: number) {
+    const id = await api.hatirlaticiKaydet({ baslik, onem: 'normal', baslangic: zaman });
+    // Kurulduktan sonra okuma hatası pencereyi açık tutup ikinci kez kurdurmasın: liste olay gelince de tazelenir.
+    const yeni = await api.hatirlaticilar().catch(() => null);
+    if (yeni) setListe(yeni);
+    setYeniBaslik('');
+    setSecili(id);
+    if (gorunum !== 'tumu' && !(gorunum === 'bugun' && gunAnahtari(new Date(zaman)) === gunEk(Date.now(), 0))) setGorunum('tumu');
+    yeniRef.current?.focus();
+  }
 
   return (
-    <div className="perde alt" onClick={kapat}>
-      <div className="panel yonetim" role="dialog" aria-label="Hatırlatıcılar" onClick={(e) => e.stopPropagation()}>
-        <PanelBasligi ikon="zil" baslik="Hatırlatıcılar" altBaslik="Yalnızca bu bilgisayarda" kapat={kapat} />
-        <div className="yonetim-govde">
-          <HizliEkle simdi={simdi} calistir={calistir} ayrinti={(baslik) => setForm({ baslik })} />
+    <div className="hp">
+      <nav className="hp-kenar" aria-label="Listeler">
+        {GORUNUMLER.map((g) => {
+          const sayi = liste.filter((h) => SUZGEC[g.k](h, simdi)).length;
+          return (
+            <button key={g.k} className="hp-gorunum" aria-current={gorunum === g.k ? 'page' : undefined} onClick={() => (setGorunum(g.k), setSecili(null))}>
+              <Ikon ad={g.ikon} boyut={18} />
+              <span className="hp-gorunum-ad">{g.ad}</span>
+              {sayi > 0 && <span className="hp-sayi">{sayi}</span>}
+            </button>
+          );
+        })}
+        <p className="hp-gizlilik">
+          <Ikon ad="kilit" boyut={14} />
+          <span>Bu bilgisayarda şifreli durur, sunucuda tutulmaz; yeni bilgisayara taşınırken onunla gider. Köprü kapalıyken hatırlatma gelmez.</span>
+        </p>
+      </nav>
+
+      <section className="hp-orta" aria-labelledby="hp-baslik">
+        <div className="hp-orta-ust">
+          <div className="hp-baslik">
+            <h1 id="hp-baslik">{gorunumAdi}</h1>
+            <span className="alt-yazi">{BUGUN.format(new Date(simdi))}</span>
+          </div>
+          <form
+            className="hp-ekle"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (yeniBaslik.trim()) setSecici({ t: 'yeni', baslik: yeniBaslik.trim() });
+            }}
+          >
+            <Ikon ad="arti" boyut={18} />
+            <label className="hp-ekle-alan">
+              <span className="gizli-etiket">Yeni hatırlatıcının başlığı</span>
+              <input ref={yeniRef} placeholder="Yeni hatırlatıcı ekle" maxLength={200} value={yeniBaslik} onChange={(e) => setYeniBaslik(e.target.value)} autoFocus />
+            </label>
+            <button type="submit" className="dugme kucuk ikincil" disabled={!yeniBaslik.trim()}>
+              <Ikon ad="saat" boyut={15} />
+              Ne zaman?
+            </button>
+          </form>
           {hata && <HataKutusu metin={hata} />}
-          {liste.length === 0 && <p className="not">Henüz hatırlatıcı yok. Başlığı yazıp bir zaman seçin; tekrar ve önem için Ayrıntı’yı açın.</p>}
-          <Bolum baslik="Zamanı geldi" liste={vadesi} satir={satir} />
-          <Bolum baslik="Bugün" liste={ileride.filter(bugunMu)} satir={satir} />
-          <Bolum baslik="Yaklaşan" liste={ileride.filter((h) => !bugunMu(h))} satir={satir} />
-          {tamamlanan.length > 0 && (
-            <>
-              <h4>
-                <button className="bolum-ac" aria-expanded={tamamlananAcik} onClick={() => setTamamlananAcik((a) => !a)}>
-                  <Ikon ad={tamamlananAcik ? 'asagi' : 'sag'} boyut={14} />
-                  {`Tamamlanan (${tamamlanan.length})`}
-                </button>
-                {tamamlananAcik && (
-                  <button className="baglanti-dugme" onClick={() => setSilinecek(tamamlanan)}>
-                    Temizle
-                  </button>
-                )}
-              </h4>
-              {tamamlananAcik && tamamlanan.map(satir)}
-            </>
-          )}
-          <p className="not">Hatırlatıcılar bu bilgisayarda şifreli saklanır, sunucuya gönderilmez. Köprü kapalıyken hatırlatma gelmez.</p>
         </div>
-      </div>
-      {form && <HatirlaticiFormu ilk={form.h} baslik={form.baslik} kapat={formKapat} />}
-      {ertelenen && <ErtelePenceresi h={ertelenen} kapat={erteleKapat} />}
-      {silinecek && (
+        <div className="hp-liste">
+          {gruplar.length === 0 && <p className="hp-bos">{BOS_YAZI[gorunum]}</p>}
+          {gruplar.map((g) => (
+            <div key={g.ad} role="group" aria-label={g.ad}>
+              <h2 className={g.gecikti ? 'hp-grup gecikti' : 'hp-grup'}>{g.ad}</h2>
+              {g.liste.map((h) => (
+                <Satir
+                  key={h.id}
+                  h={h}
+                  simdi={simdi}
+                  secili={h.id === secilen?.id}
+                  sec={() => setSecili(h.id)}
+                  calistir={calistir}
+                  ertele={() => setSecici({ t: 'ertele', id: h.id })}
+                />
+              ))}
+            </div>
+          ))}
+          {gorunum === 'tamam' && gorunen.length > 0 && (
+            <button className="baglanti-dugme hp-temizle" onClick={() => setSecici({ t: 'sil', idler: gorunen.map((h) => h.id) })}>
+              Tamamlananları temizle
+            </button>
+          )}
+        </div>
+      </section>
+
+      <section className="hp-ayrinti" aria-label="Seçili hatırlatıcı">
+        {secilen ? (
+          <Ayrinti
+            key={secilen.id}
+            h={secilen}
+            simdi={simdi}
+            calistir={calistir}
+            hata={setHata}
+            sabitle={liste.some((h) => h.id === secili) ? undefined : setSecili}
+            sec={(t) => setSecici({ t, id: secilen.id })}
+            sil={() => setSecici({ t: 'sil', idler: [secilen.id] })}
+          />
+        ) : (
+          <p className="hp-bos">Ayrıntısını görmek için bir hatırlatıcı seçin.</p>
+        )}
+      </section>
+
+      {secici?.t === 'yeni' && (
+        <ZamanSecici baslik="Ne zaman hatırlatayım?" alt={secici.baslik} ilk={sonrakiSaatBasi(simdi)} hizli uygula={(z) => yeniKur(secici.baslik, z)} kapat={seciciKapat} />
+      )}
+      {secici?.t === 'zaman' && seciciH && (
+        <ZamanSecici
+          baslik={seciciH.tekrar ? 'Başlangıç ve saat' : 'Ne zaman?'}
+          alt={seciciH.baslik}
+          ilk={seciciH.baslangic}
+          hizli={!seciciH.tekrar}
+          uygula={(z) => api.hatirlaticiKaydet(girdiYap(seciciH, { baslangic: z, tekrar: tekrariTasi(seciciH.tekrar, seciciH.baslangic, z) }), seciciH.id)}
+          kapat={seciciKapat}
+        />
+      )}
+      {secici?.t === 'tekrar' && seciciH && (
+        <TekrarSecici h={seciciH} uygula={(d) => api.hatirlaticiKaydet(girdiYap(seciciH, d), seciciH.id)} kapat={seciciKapat} />
+      )}
+      {secici?.t === 'ertele' && seciciH && <ErteleSecici h={seciciH} kapat={seciciKapat} />}
+      {secici?.t === 'sil' && (
         <Onay
           ikon="cop"
           tehlike
-          baslik={silinecek.length === 1 ? 'Hatırlatıcı silinsin mi?' : `${silinecek.length} tamamlanan hatırlatıcı silinsin mi?`}
+          baslik={secici.idler.length === 1 ? 'Hatırlatıcı silinsin mi?' : `${secici.idler.length} tamamlanan hatırlatıcı silinsin mi?`}
           onayMetni="Sil"
-          onayla={() => api.hatirlaticiSil(silinecek.map((h) => h.id))}
-          kapat={silKapat}
+          onayla={() => api.hatirlaticiSil(secici.idler)}
+          kapat={seciciKapat}
         >
-          {silinecek.length === 1 ? (
+          {secici.idler.length === 1 ? (
             <>
-              <b>{silinecek[0]!.baslik}</b> {silinecek[0]!.tekrar ? 'bütün tekrarlarıyla silinir.' : 'silinir.'} Geri alınamaz.
+              <b>{bul(secici.idler[0]!)?.baslik}</b> {bul(secici.idler[0]!)?.tekrar ? 'bütün tekrarlarıyla silinir.' : 'silinir.'} Geri alınamaz.
             </>
           ) : (
             'Tamamlanan hatırlatıcıların hepsi listeden kalkar. Geri alınamaz.'
@@ -106,114 +287,60 @@ export function Hatirlaticilar({ liste, kapat }: { liste: Hatirlatici[]; kapat: 
   );
 }
 
-function Bolum({ baslik, liste, satir }: { baslik: string; liste: Hatirlatici[]; satir: (h: Hatirlatici) => ReactNode }) {
-  if (liste.length === 0) return null;
-  return (
-    <>
-      <h4>{baslik}</h4>
-      {liste.map(satir)}
-    </>
-  );
-}
+const BUGUN = new Intl.DateTimeFormat('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' });
+const AY_YIL = new Intl.DateTimeFormat('tr-TR', { month: 'long', year: 'numeric' });
+const GUN_UZUN = new Intl.DateTimeFormat('tr-TR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
-/** Başlığı yazıp bir zaman düğmesine basmak hatırlatıcıyı kurar; Enter ya da "Ayrıntı…" formu açar. */
-function HizliEkle({ simdi, calistir, ayrinti }: { simdi: number; calistir: (p: Promise<unknown>) => void; ayrinti: (baslik: string) => void }) {
-  const [baslik, setBaslik] = useState('');
-  const dolu = !!baslik.trim();
-  const formuAc = () => (ayrinti(baslik.trim()), setBaslik(''));
-  return (
-    <div className="duyuru-yaz">
-      <label>
-        <span className="gizli-etiket">Yeni hatırlatıcının başlığı</span>
-        <input
-          className="girdi"
-          placeholder="Neyi hatırlatayım?"
-          maxLength={200}
-          value={baslik}
-          onChange={(e) => setBaslik(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && dolu && formuAc()}
-          autoFocus
-        />
-      </label>
-      <div className="duyuru-kime" role="group" aria-label="Ne zaman">
-        {hazirZamanlar(simdi).map((z) => (
-          <button
-            key={z.ad}
-            className="kime-cip"
-            disabled={!dolu}
-            title={etiket(z.zaman, simdi)}
-            onClick={() => (
-              calistir(
-                api.hatirlaticiKaydet({
-                  baslik: baslik.trim(),
-                  onem: 'normal',
-                  baslangic: z.zaman,
-                }),
-              ),
-              setBaslik('')
-            )}
-          >
-            {z.ad}
-          </button>
-        ))}
-        <button className="kime-cip" onClick={formuAc}>
-          Ayrıntı…
-        </button>
-      </div>
-    </div>
-  );
-}
+/** Yeni hatırlatıcının takvimde önerilen zamanı: bir sonraki saat başı. */
+const sonrakiSaatBasi = (simdi: number) => Math.ceil((simdi + 60_000) / 3_600_000) * 3_600_000;
 
 function Satir({
   h,
   simdi,
+  secili,
+  sec,
   calistir,
-  duzenle,
   ertele,
-  sil,
 }: {
   h: Hatirlatici;
   simdi: number;
+  secili: boolean;
+  sec: () => void;
   calistir: (p: Promise<unknown>) => void;
-  duzenle: () => void;
   ertele: () => void;
-  sil: () => void;
 }) {
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const menuKapat = useCallback(() => setMenu(null), []);
   const tamam = h.tamamlandi !== undefined;
-  const vadesi = !tamam && siradaki(h) <= simdi;
-  const menuAc = (e: MouseEvent) => (e.preventDefault(), setMenu({ x: e.clientX, y: e.clientY }));
+  const vadesi = vadesiGeldi(h, simdi);
   return (
-    <div className={`hatirlatici ${h.onem}${vadesi ? ' vadesi' : ''}${tamam ? ' tamam' : ''}`} onContextMenu={menuAc}>
+    <div className={`hp-satir${secili ? ' secili' : ''}${tamam ? ' tamam' : ''}`}>
       <button
-        className="hatirlatici-tamam"
+        className={`hp-tamam ${h.onem}`}
         role="checkbox"
         aria-checked={tamam}
         aria-label={`Tamamlandı: ${h.baslik}`}
         title={tamam ? 'Geri al' : h.tekrar ? 'Tamamla (sıradaki tekrara geçer)' : 'Tamamla'}
         onClick={() => calistir(api.hatirlaticiTamamla(h.id, tamam))}
       >
-        {tamam && <Ikon ad="onay" boyut={14} />}
+        <span className="hp-halka">{tamam && <Ikon ad="onay" boyut={13} />}</span>
       </button>
-      <button className="hatirlatici-govde" title="Düzenle" onClick={duzenle}>
-        <span className="hatirlatici-baslik">{h.baslik}</span>
-        <span className="alt-yazi">
-          {h.onem !== 'normal' && (
-            <>
-              <b className={`onem-yazi ${h.onem}`}>
-                <Ikon ad="bayrak" boyut={11} dolu /> {ONEM_ADLARI[h.onem]}
-              </b>
-              {' · '}
-            </>
+      <button className="hp-satir-govde" aria-current={secili ? 'true' : undefined} onClick={sec}>
+        <span className="hp-satir-baslik">{h.baslik}</span>
+        <span className="hp-satir-alt">
+          <span className={vadesi ? 'gecikti' : undefined}>
+            {satirZamani(h, simdi)}
+            {!tamam && h.ertelendi !== undefined && ' · ertelendi'}
+          </span>
+          {!tamam && h.onem !== 'normal' && (
+            <span className={`onem-yazi ${h.onem}`}>
+              <Ikon ad="bayrak" boyut={11} dolu />
+              {ONEM_ADLARI[h.onem]}
+            </span>
           )}
-          {tamam ? `Tamamlandı: ${etiket(h.tamamlandi!, simdi)}` : etiket(siradaki(h), simdi)}
-          {!tamam && h.ertelendi !== undefined && ' · ertelendi'}
-          {h.tekrar && (
-            <>
-              {' · '}
-              <Ikon ad="tekrar" boyut={11} /> {tekrarMetni({ baslangic: h.baslangic, tekrar: h.tekrar })}
-            </>
+          {!tamam && h.tekrar && (
+            <span>
+              <Ikon ad="tekrar" boyut={11} />
+              {tekrarMetni({ baslangic: h.baslangic, tekrar: h.tekrar })}
+            </span>
           )}
         </span>
       </button>
@@ -222,47 +349,627 @@ function Satir({
           Ertele
         </button>
       )}
-      <button className="ikon-dugme kucuk" aria-label={`Diğer işlemler: ${h.baslik}`} title="Diğer işlemler" aria-haspopup="menu" onClick={menuAc}>
-        <Ikon ad="diger" boyut={16} />
-      </button>
-      {menu && (
-        <BaglamMenusu x={menu.x} y={menu.y} kapat={menuKapat}>
-          <button role="menuitem" className="menu-oge" onClick={duzenle}>
-            <Ikon ad="kalem" boyut={17} />
-            Düzenle
-          </button>
-          {!tamam && (
-            <button role="menuitem" className="menu-oge" onClick={ertele}>
-              <Ikon ad="saat" boyut={17} />
-              Ertele
-            </button>
-          )}
-          <button role="menuitem" className="menu-oge tehlike" onClick={sil}>
-            <Ikon ad="cop" boyut={17} />
-            Sil
-          </button>
-        </BaglamMenusu>
-      )}
     </div>
   );
 }
 
-/** Hazır erteleme süreleri ya da seçilen bir zaman. */
-function ErtelePenceresi({ h, kapat }: { h: Hatirlatici; kapat: () => void }) {
+/* ---------- Ayrıntı: değişiklikler kendiliğinden kaydedilir ---------- */
+
+/** Başlık ve not yazılırken bu kadar duraklanınca kaydedilir (alandan çıkınca ve Enter'da hemen). */
+const YAZI_BEKLEME_MS = 800;
+
+function Ayrinti({
+  h,
+  simdi,
+  calistir,
+  hata,
+  sabitle,
+  sec,
+  sil,
+}: {
+  h: Hatirlatici;
+  simdi: number;
+  calistir: (p: Promise<unknown>) => void;
+  hata: (m: string) => void;
+  /**
+   * Seçili yoksa (ya da silindiyse) gösterilen ilk hatırlatıcıyı seçili yapar: liste yeniden sıralanınca (ör. önemi
+   * değişince) ayrıntı başkasına geçmez.
+   */
+  sabitle?: (id: string) => void;
+  sec: (t: 'zaman' | 'tekrar' | 'ertele') => void;
+  sil: () => void;
+}) {
+  const [baslik, setBaslik] = useState(h.baslik);
+  const [not, setNot] = useState(h.not ?? '');
+  /** Yazılan ama henüz kaydedilmemiş başlık ve not; kayıt her zaman hatırlatıcının en güncel haliyle birleştirilir. */
+  const taslak = useRef({ baslik: h.baslik, not: h.not ?? '' });
+  const guncel = useRef(h);
+  guncel.current = h;
+  const zamanlayici = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  /** Başlık ya da not değiştiyse kaydeder. Boş başlık kaydedilmez (alan uyarı gösterir). */
+  const yaz = useCallback(() => {
+    clearTimeout(zamanlayici.current);
+    const g = guncel.current;
+    const [b, n] = [taslak.current.baslik.trim(), taslak.current.not.trim()];
+    if (!b || (b === g.baslik && n === (g.not ?? ''))) return;
+    void api.hatirlaticiKaydet(girdiYap(g, { baslik: b, not: n || undefined }), g.id).catch((e) => hata(hataMetni(e)));
+  }, [hata]);
+  // Her çizimde: liste görünümü değişip aynı hatırlatıcı ilk sırada kalsa da seçim sabitlenir.
+  useEffect(() => sabitle?.(h.id));
+  // Başka hatırlatıcı seçilince ya da pencere kapanırken bekleyen yazı kaydedilir.
+  useEffect(() => {
+    window.addEventListener('beforeunload', yaz);
+    return () => (window.removeEventListener('beforeunload', yaz), yaz());
+  }, [yaz]);
+
+  const yaziDegisti = (d: Partial<{ baslik: string; not: string }>) => {
+    taslak.current = { ...taslak.current, ...d };
+    if (d.baslik !== undefined) setBaslik(d.baslik);
+    if (d.not !== undefined) setNot(d.not);
+    clearTimeout(zamanlayici.current);
+    zamanlayici.current = setTimeout(yaz, YAZI_BEKLEME_MS);
+  };
+  /** Önem gibi anında kaydedilen değişiklik: yazılmış başlık ve not da birlikte gider. */
+  const kaydet = (d: Partial<HatirlaticiGirdi>) => {
+    clearTimeout(zamanlayici.current);
+    const [b, n] = [taslak.current.baslik.trim(), taslak.current.not.trim()];
+    calistir(api.hatirlaticiKaydet(girdiYap(h, { baslik: b || h.baslik, not: n || undefined, ...d }), h.id));
+  };
+
+  const tamam = h.tamamlandi !== undefined;
+  const vadesi = vadesiGeldi(h, simdi);
+  const s = new Date(simdi);
+  const ardindan = !tamam && h.tekrar ? sonraki(h, h.zaman) : null;
+
+  return (
+    <>
+      <div className="hp-ayrinti-govde">
+        <label className="alan">
+          Başlık
+          <input
+            className="girdi hp-baslik-girdi"
+            maxLength={200}
+            value={baslik}
+            onChange={(e) => yaziDegisti({ baslik: e.target.value })}
+            onBlur={yaz}
+            onKeyDown={(e) => e.key === 'Enter' && yaz()}
+          />
+          {!baslik.trim() && <span className="not">Başlık boş kalamaz; yazmazsanız eski başlık kalır.</span>}
+        </label>
+        <label className="alan">
+          Not
+          <textarea
+            className="girdi cok-satir"
+            rows={3}
+            maxLength={2000}
+            placeholder="İsteğe bağlı"
+            value={not}
+            onChange={(e) => yaziDegisti({ not: e.target.value })}
+            onBlur={yaz}
+          />
+        </label>
+
+        <div className="hp-ozellikler">
+          <button className="hp-ozellik" onClick={() => sec('zaman')}>
+            <Ikon ad="takvim" boyut={18} />
+            <span className="hp-ozellik-metin">
+              <span className="hp-ozellik-ad">{h.tekrar ? 'Başlangıç' : 'Ne zaman'}</span>
+              <span className="hp-ozellik-deger">{zamanEtiketi(new Date(h.baslangic), s)}</span>
+            </span>
+            <Ikon ad="sag" boyut={16} />
+          </button>
+          <button className="hp-ozellik" onClick={() => sec('tekrar')}>
+            <Ikon ad="tekrar" boyut={18} />
+            <span className="hp-ozellik-metin">
+              <span className="hp-ozellik-ad">Tekrar</span>
+              <span className="hp-ozellik-deger">
+                {h.tekrar ? `${tekrarMetni({ baslangic: h.baslangic, tekrar: h.tekrar })}${h.tekrar.t === 'aralik' ? '' : `, ${saatYaz(new Date(h.baslangic))}`}` : 'Tekrarlanmaz'}
+                {h.bitis && ` · ${bitisMetni(h.bitis)}`}
+              </span>
+            </span>
+            <Ikon ad="sag" boyut={16} />
+          </button>
+        </div>
+
+        <div className="alan">
+          <span id="hp-onem">Önem</span>
+          <div className="hp-bolumlu" role="group" aria-labelledby="hp-onem">
+            {ONEMLER.map((o) => (
+              <button key={o} className={`onem-yazi ${o}`} aria-pressed={h.onem === o} onClick={() => h.onem !== o && kaydet({ onem: o })}>
+                {o !== 'normal' && <Ikon ad="bayrak" boyut={12} dolu />}
+                {ONEM_ADLARI[o]}
+              </button>
+            ))}
+          </div>
+          {h.onem === 'acil' && <span className="not">Acil hatırlatıcı, tamamlanana ya da ertelenene dek 5 dakikada bir yeniden uyarır.</span>}
+        </div>
+
+        <div className={`ozet-kutu${vadesi ? ' uyari' : ''}`} role="status">
+          {tamam ? (
+            <span>Tamamlandı: {zamanEtiketi(new Date(h.tamamlandi!), s)}</span>
+          ) : (
+            <>
+              <span>
+                {vadesi ? 'Zamanı geldi: ' : 'Sıradaki hatırlatma: '}
+                <b>{zamanEtiketi(new Date(siradaki(h)), s)}</b>
+                {h.ertelendi !== undefined && ' (ertelendi)'}
+              </span>
+              {ardindan !== null && <span>Ardından: {zamanEtiketi(new Date(ardindan), s)}</span>}
+            </>
+          )}
+          <div className="hp-ozet-dugmeler">
+            {tamam ? (
+              <button className="dugme kucuk ikincil" onClick={() => calistir(api.hatirlaticiTamamla(h.id, true))}>
+                Geri al
+              </button>
+            ) : (
+              <>
+                <button className="dugme kucuk" onClick={() => calistir(api.hatirlaticiTamamla(h.id))}>
+                  <Ikon ad="onay" boyut={15} />
+                  Tamamla
+                </button>
+                <button className="dugme kucuk ikincil" onClick={() => sec('ertele')}>
+                  Ertele
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+      <div className="hp-ayrinti-alt">
+        <span className="not">Değişiklikler kendiliğinden kaydedilir.</span>
+        <button className="dugme kucuk tehlike" onClick={sil}>
+          <Ikon ad="cop" boyut={15} />
+          Sil
+        </button>
+      </div>
+    </>
+  );
+}
+
+/* ---------- Seçiciler ---------- */
+
+function SeciciPenceresi({ baslik, alt, kapat, children }: { baslik: string; alt: string; kapat: () => void; children: ReactNode }) {
+  useEsc(kapat);
+  return (
+    <div className="perde" onClick={kapat}>
+      <div className="pencerecik hp-secici" role="dialog" aria-label={baslik} onClick={(e) => e.stopPropagation()}>
+        <div>
+          <h3>{baslik}</h3>
+          <p className="not hp-secici-alt">{alt}</p>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+const SAATLER = ['09:00', '10:00', '14:00', '17:00'];
+
+/**
+ * Tarih ve saat: hazır zamanlar (bir tıkla seçilir ve uygulanır), ay takvimi ve saat. Geçmiş günler seçilemez; bugünün
+ * geçmiş bir saati seçilebilir (tek seferlik hatırlatıcı kaydedilince hemen hatırlatır).
+ */
+function ZamanSecici({
+  baslik,
+  alt,
+  ilk,
+  hizli,
+  uygula,
+  kapat,
+}: {
+  baslik: string;
+  alt: string;
+  ilk: number;
+  /** Hazır zamanlar gösterilsin mi (tekrarlıda başlangıç için anlamsızdır). */
+  hizli: boolean;
+  uygula: (zaman: number) => Promise<unknown>;
+  kapat: () => void;
+}) {
   const simdi = Date.now();
-  const yarimSaat = new Date(simdi + 30 * 60_000);
-  const [baska, setBaska] = useState(`${tarihGirdisi(yarimSaat)}T${saatGirdisi(yarimSaat)}`);
+  const [gun, setGun] = useState(() => tarihGirdisi(new Date(ilk)));
+  const [saat, setSaat] = useState(() => saatGirdisi(new Date(ilk)));
+  const { bekle, hata, gonder } = useGonderim(kapat);
+  const zaman = girdidenZaman(gun, saat);
+  return (
+    <SeciciPenceresi baslik={baslik} alt={alt} kapat={kapat}>
+      <div className="hp-zaman">
+        <Takvim secili={gun} sec={setGun} simdi={simdi} />
+        <div className="hp-zaman-yan">
+          {hizli && (
+            <div className="alan">
+              <span id="hp-hizli">Hızlı seç</span>
+              <div className="hp-cipler" role="group" aria-labelledby="hp-hizli">
+                {hazirZamanlar(simdi).map((z) => (
+                  <button key={z.ad} className="kime-cip" disabled={bekle} title={zamanEtiketi(new Date(z.zaman), new Date(simdi))} onClick={() => void gonder(() => uygula(z.zaman))}>
+                    {z.ad}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="alan">
+            <span id="hp-saat">Saat</span>
+            <div className="hp-cipler" role="group" aria-labelledby="hp-saat">
+              {SAATLER.map((s) => (
+                <button key={s} className="kime-cip" aria-pressed={saat === s} onClick={() => setSaat(s)}>
+                  {s}
+                </button>
+              ))}
+              <label>
+                <span className="gizli-etiket">Başka saat</span>
+                <input className="girdi hp-saat-girdi" type="time" value={saat} onChange={(e) => setSaat(e.target.value)} />
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className={`ozet-kutu${zaman !== null && zaman <= simdi && hizli ? ' uyari' : ''}`} role="status">
+        {zaman === null ? (
+          'Geçerli bir saat girin.'
+        ) : (
+          <>
+            <span>
+              {hizli ? 'Hatırlatma: ' : 'Başlangıç: '}
+              <b>{zamanEtiketi(new Date(zaman), new Date(simdi))}</b>
+            </span>
+            {zaman <= simdi && hizli && <span>Bu zaman geçti; kaydedince hemen hatırlatır.</span>}
+          </>
+        )}
+      </div>
+      {hata && <HataKutusu metin={hata} />}
+      <div className="dugmeler">
+        <button className="dugme ikincil" onClick={kapat}>
+          Vazgeç
+        </button>
+        <button className="dugme" disabled={bekle || zaman === null} onClick={() => zaman !== null && void gonder(() => uygula(zaman))}>
+          Tamam
+        </button>
+      </div>
+    </SeciciPenceresi>
+  );
+}
+
+/** Ay takvimi; hafta Pazartesi başlar. `secili`: 'YYYY-AA-GG'. */
+function Takvim({ secili, sec, simdi }: { secili: string; sec: (gun: string) => void; simdi: number }) {
+  const [ay, setAy] = useState(() => {
+    const t = new Date(`${secili}T00:00`);
+    return new Date(t.getFullYear(), t.getMonth(), 1);
+  });
+  const bugun = new Date(simdi);
+  const bugunA = gunAnahtari(bugun);
+  const [yil, a] = [ay.getFullYear(), ay.getMonth()];
+  const bosluk = (ay.getDay() + 6) % 7;
+  const gunler = Array.from({ length: new Date(yil, a + 1, 0).getDate() }, (_, i) => new Date(yil, a, i + 1));
+  const oncekiYok = yil * 12 + a <= bugun.getFullYear() * 12 + bugun.getMonth();
+  return (
+    <div className="hp-takvim">
+      <div className="hp-takvim-ust">
+        <button className="ikon-dugme kucuk" aria-label="Önceki ay" disabled={oncekiYok} onClick={() => setAy(new Date(yil, a - 1, 1))}>
+          <Ikon ad="geri" boyut={16} />
+        </button>
+        <span aria-live="polite">{AY_YIL.format(ay)}</span>
+        <button className="ikon-dugme kucuk" aria-label="Sonraki ay" onClick={() => setAy(new Date(yil, a + 1, 1))}>
+          <Ikon ad="sag" boyut={16} />
+        </button>
+      </div>
+      <div className="hp-takvim-izgara" aria-hidden="true">
+        {GUN_KISA.map((g) => (
+          <span key={g} className="hp-takvim-gun-adi">
+            {g}
+          </span>
+        ))}
+      </div>
+      <div className="hp-takvim-izgara" role="group" aria-label="Gün">
+        {Array.from({ length: bosluk }, (_, i) => (
+          <span key={`b${i}`} />
+        ))}
+        {gunler.map((t) => {
+          const deger = tarihGirdisi(t);
+          return (
+            <button
+              key={deger}
+              className={`hp-gun${gunAnahtari(t) === bugunA ? ' bugun' : ''}`}
+              aria-pressed={deger === secili}
+              aria-label={GUN_UZUN.format(t)}
+              disabled={gunAnahtari(t) < bugunA}
+              onClick={() => sec(deger)}
+            >
+              {t.getDate()}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Tekrar seçicisi ---------- */
+
+type Birim = 'dakika' | 'saat' | 'gun' | 'hafta' | 'ay' | 'yil';
+const BIRIMLER: [Birim, string][] = [
+  ['dakika', 'dakika'],
+  ['saat', 'saat'],
+  ['gun', 'gün'],
+  ['hafta', 'hafta'],
+  ['ay', 'ay'],
+  ['yil', 'yıl'],
+];
+type Sira = 1 | 2 | 3 | 4 | -1;
+const SIRALAR: Sira[] = [1, 2, 3, 4, -1];
+
+/** "Özel…" tekrarın alanları: girdiler metin olarak tutulur, `ozelTekrar` ile kurala çevrilir. */
+interface Ozel {
+  birim: Birim;
+  her: string;
+  gunler: number[];
+  /** Ay ve yılda: ayın belirli günü mü, sıralı bir haftanın günü mü. */
+  ayTuru: 'gun' | 'sira';
+  ayGunu: number;
+  sira: Sira;
+  siraGunu: number | 'isgunu';
+}
+
+const haftaGunu = (t: Date) => ((t.getDay() + 6) % 7) + 1;
+
+function ozelKur(h: Hatirlatici): Ozel {
+  const b = new Date(h.baslangic);
+  const t = h.tekrar;
+  let birim: Birim = 'hafta';
+  let her = 1;
+  if (t?.t === 'aralik') [birim, her] = t.dk % 60 === 0 ? ['saat', t.dk / 60] : ['dakika', t.dk];
+  else if (t?.t === 'gun' || t?.t === 'hafta') [birim, her] = [t.t, t.her];
+  else if (t) [birim, her] = t.her % 12 === 0 ? ['yil', t.her / 12] : ['ay', t.her];
+  return {
+    birim,
+    her: String(her),
+    gunler: t?.t === 'hafta' ? t.gunler : [haftaGunu(b)],
+    ayTuru: t?.t === 'ayGunu' ? 'sira' : 'gun',
+    ayGunu: t?.t === 'ay' ? t.gun : b.getDate(),
+    sira: t?.t === 'ayGunu' ? t.sira : (Math.min(4, Math.ceil(b.getDate() / 7)) as Sira),
+    siraGunu: t?.t === 'ayGunu' ? t.gun : haftaGunu(b),
+  };
+}
+
+const tamSayi = (s: string, ust: number) => {
+  const n = Number(s);
+  return Number.isInteger(n) && n >= 1 && n <= ust ? n : null;
+};
+
+/** Özel tekrarın kuralı; eksik ya da geçersiz alan varsa null. */
+function ozelTekrar(o: Ozel): Tekrar | null {
+  const her = tamSayi(o.her, o.birim === 'yil' ? 80 : 1000);
+  if (her === null) return null;
+  if (o.birim === 'dakika' || o.birim === 'saat') return { t: 'aralik', dk: o.birim === 'saat' ? her * 60 : her };
+  if (o.birim === 'gun') return { t: 'gun', her };
+  if (o.birim === 'hafta') return o.gunler.length === 0 ? null : { t: 'hafta', her, gunler: [...o.gunler].sort((a, b) => a - b) };
+  const ay = o.birim === 'yil' ? her * 12 : her;
+  return o.ayTuru === 'gun' ? { t: 'ay', her: ay, gun: o.ayGunu } : { t: 'ayGunu', her: ay, sira: o.sira, gun: o.siraGunu };
+}
+
+/**
+ * Tekrar: başlangıç gününden türetilmiş hazır seçenekler (bir tıkla), az kullanılanlar "Özel…"in içinde. Altında bitiş
+ * ve sıradaki iki zaman. Tamam'a basılınca kaydedilir.
+ */
+function TekrarSecici({ h, uygula, kapat }: { h: Hatirlatici; uygula: (d: Partial<HatirlaticiGirdi>) => Promise<unknown>; kapat: () => void }) {
+  const simdi = Date.now();
+  /** Tekrar kaldırılırsa hatırlatıcı sıradaki zamanında bir kez gelir (geçmişteki ilk başlangıcında hemen uyarmaz). */
+  const tekSefer = h.tekrar ? h.zaman : h.baslangic;
+  const secenekler = tekrarSecenekleri(h.baslangic);
+  const [secim, setSecim] = useState<number | 'yok' | 'ozel'>(() => {
+    if (!h.tekrar) return 'yok';
+    const i = secenekler.findIndex((s) => ayniTekrar(s.tekrar, h.tekrar));
+    return i === -1 ? 'ozel' : i;
+  });
+  const [ozel, setOzel] = useState(() => ozelKur(h));
+  const [bitisTuru, setBitisTuru] = useState<'yok' | 'tarih' | 'kez'>(!h.bitis ? 'yok' : 'kez' in h.bitis ? 'kez' : 'tarih');
+  const [bitisTarih, setBitisTarih] = useState(h.bitis && 'tarih' in h.bitis ? h.bitis.tarih : '');
+  const [bitisKez, setBitisKez] = useState(String(h.bitis && 'kez' in h.bitis ? h.bitis.kez : 10));
+  const { bekle, hata, gonder } = useGonderim(kapat);
+  const ayarla = (d: Partial<Ozel>) => setOzel((o) => ({ ...o, ...d }));
+
+  const tekrar: Tekrar | null | undefined = secim === 'yok' ? undefined : secim === 'ozel' ? ozelTekrar(ozel) : secenekler[secim]!.tekrar;
+  let bitis: Bitis | null | undefined;
+  if (bitisTuru === 'tarih') bitis = /^\d{4}-\d{2}-\d{2}$/.test(bitisTarih) ? { tarih: bitisTarih } : null;
+  else if (bitisTuru === 'kez') bitis = ((k) => (k === null ? null : { kez: k }))(tamSayi(bitisKez, 10_000));
+  const gecerli = tekrar !== null && (tekrar === undefined || bitis !== null);
+  const kural = { baslangic: h.baslangic, ...(tekrar ? { tekrar } : {}), ...(tekrar && bitis ? { bitis } : {}) };
+  const ilk = gecerli ? ilkZaman(kural, simdi) : null;
+  const ikinci = tekrar && ilk !== null ? sonraki(kural, ilk) : null;
+  const s = new Date(simdi);
+  const aylik = ozel.birim === 'ay' || ozel.birim === 'yil';
+
+  return (
+    <SeciciPenceresi baslik="Tekrar" alt={`Başlangıç: ${zamanEtiketi(new Date(h.baslangic), s)}`} kapat={kapat}>
+      <fieldset className="hp-tekrarlar">
+        <legend className="gizli-etiket">Ne sıklıkla</legend>
+        <label className="hp-tekrar">
+          <input type="radio" name="tekrar" checked={secim === 'yok'} onChange={() => setSecim('yok')} />
+          Tekrarlanmaz
+        </label>
+        {secenekler.map((o, i) => (
+          <label key={o.ad} className="hp-tekrar">
+            <input type="radio" name="tekrar" checked={secim === i} onChange={() => setSecim(i)} />
+            {o.ad}
+          </label>
+        ))}
+        <label className="hp-tekrar" title="2 haftada bir, saatte bir, ayın 2. salısı…">
+          <input type="radio" name="tekrar" checked={secim === 'ozel'} onChange={() => setSecim('ozel')} />
+          Özel…
+        </label>
+      </fieldset>
+
+      {secim === 'ozel' && (
+        <div className="hp-ozel">
+          <div className="hp-cipler">
+            <span>Her</span>
+            <label>
+              <span className="gizli-etiket">Kaç</span>
+              <input className="girdi hp-sayi-girdi" type="number" min={1} max={ozel.birim === 'yil' ? 80 : 1000} value={ozel.her} onChange={(e) => ayarla({ her: e.target.value })} />
+            </label>
+            <div className="hp-cipler" role="group" aria-label="Birim">
+              {BIRIMLER.map(([b, ad]) => (
+                <button key={b} className="kime-cip" aria-pressed={ozel.birim === b} onClick={() => ayarla({ birim: b })}>
+                  {ad}
+                </button>
+              ))}
+            </div>
+          </div>
+          {ozel.birim === 'hafta' && (
+            <div className="hp-cipler" role="group" aria-label="Haftanın günleri">
+              {GUN_KISA.map((ad, i) => {
+                const g = i + 1;
+                const sec = ozel.gunler.includes(g);
+                return (
+                  <button key={ad} className="kime-cip" aria-pressed={sec} aria-label={GUN_ADLARI[i]} onClick={() => ayarla({ gunler: sec ? ozel.gunler.filter((x) => x !== g) : [...ozel.gunler, g] })}>
+                    {ad}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {aylik && (
+            <>
+              <div className="hp-cipler" role="group" aria-label="Gün türü">
+                <button className="kime-cip" aria-pressed={ozel.ayTuru === 'gun'} onClick={() => ayarla({ ayTuru: 'gun' })}>
+                  Ayın günü
+                </button>
+                <button className="kime-cip" aria-pressed={ozel.ayTuru === 'sira'} onClick={() => ayarla({ ayTuru: 'sira' })}>
+                  Haftanın günü
+                </button>
+              </div>
+              {ozel.ayTuru === 'gun' ? (
+                <label className="alan">
+                  Ayın kaçıncı günü
+                  <select className="girdi" value={ozel.ayGunu} onChange={(e) => ayarla({ ayGunu: Number(e.target.value) })}>
+                    {Array.from({ length: 30 }, (_, i) => (
+                      <option key={i + 1} value={i + 1}>{`${i + 1}. gün`}</option>
+                    ))}
+                    <option value={31}>Son gün</option>
+                  </select>
+                </label>
+              ) : (
+                <div className="iki-alan">
+                  <label className="alan">
+                    Kaçıncı
+                    <select className="girdi" value={ozel.sira} onChange={(e) => ayarla({ sira: Number(e.target.value) as Sira })}>
+                      {SIRALAR.map((x) => (
+                        <option key={x} value={x}>
+                          {SIRA_ADLARI[x][0]!.toLocaleUpperCase('tr-TR') + SIRA_ADLARI[x].slice(1)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="alan">
+                    Hangi gün
+                    <select className="girdi" value={ozel.siraGunu} onChange={(e) => ayarla({ siraGunu: e.target.value === 'isgunu' ? 'isgunu' : Number(e.target.value) })}>
+                      {GUN_ADLARI.map((ad, i) => (
+                        <option key={ad} value={i + 1}>
+                          {ad}
+                        </option>
+                      ))}
+                      <option value="isgunu">İş günü</option>
+                    </select>
+                  </label>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {secim !== 'yok' && (
+        <div className="alan">
+          <span id="hp-bitis">Bitiş</span>
+          <div className="hp-bolumlu" role="group" aria-labelledby="hp-bitis">
+            {(
+              [
+                ['yok', 'Bitmez'],
+                ['tarih', 'Tarihte'],
+                ['kez', 'Kaç kez'],
+              ] as const
+            ).map(([k, ad]) => (
+              <button key={k} aria-pressed={bitisTuru === k} onClick={() => setBitisTuru(k)}>
+                {ad}
+              </button>
+            ))}
+          </div>
+          {bitisTuru === 'tarih' && (
+            <label className="alan">
+              Son gün (dahil)
+              <input className="girdi" type="date" value={bitisTarih} onChange={(e) => setBitisTarih(e.target.value)} />
+            </label>
+          )}
+          {bitisTuru === 'kez' && (
+            <label className="alan">
+              Kaç kez
+              <input className="girdi" type="number" min={1} max={10000} value={bitisKez} onChange={(e) => setBitisKez(e.target.value)} />
+            </label>
+          )}
+        </div>
+      )}
+
+      <div className={`ozet-kutu${gecerli && ilk === null ? ' uyari' : ''}`} role="status">
+        {!gecerli ? (
+          <span>Eksik ya da geçersiz alan var.</span>
+        ) : !tekrar ? (
+          <span>
+            Bir kez: <b>{zamanEtiketi(new Date(tekSefer), s)}</b>
+          </span>
+        ) : (
+          <>
+            <b>
+              {tekrarMetni({ baslangic: h.baslangic, tekrar })}
+              {tekrar.t !== 'aralik' && `, ${saatYaz(new Date(h.baslangic))}`}
+              {bitis && ` · ${bitisMetni(bitis)}`}
+            </b>
+            {ilk === null ? (
+              <span>Bu tekrarın ileride kalan zamanı yok. Başlangıcı ya da bitişi değiştirin.</span>
+            ) : (
+              <span>
+                Sıradaki: {zamanEtiketi(new Date(ilk), s)}
+                {ikinci !== null && `, ardından ${zamanEtiketi(new Date(ikinci), s)}`}
+              </span>
+            )}
+          </>
+        )}
+      </div>
+      {hata && <HataKutusu metin={hata} />}
+      <div className="dugmeler">
+        <button className="dugme ikincil" onClick={kapat}>
+          Vazgeç
+        </button>
+        <button
+          className="dugme"
+          disabled={bekle || !gecerli || (!!tekrar && ilk === null)}
+          onClick={() =>
+            gecerli && void gonder(() => uygula(tekrar ? { tekrar, bitis: bitis ?? undefined } : { tekrar: undefined, bitis: undefined, baslangic: tekSefer }))
+          }
+        >
+          Tamam
+        </button>
+      </div>
+    </SeciciPenceresi>
+  );
+}
+
+/** Erteleme: hazır süreler bir tıkla, ya da seçilen bir zaman. */
+function ErteleSecici({ h, kapat }: { h: Hatirlatici; kapat: () => void }) {
+  const simdi = Date.now();
+  const [baska, setBaska] = useState(() => {
+    const t = new Date(simdi + 30 * 60_000);
+    return `${tarihGirdisi(t)}T${saatGirdisi(t)}`;
+  });
   const { bekle, hata, gonder } = useGonderim(kapat);
   const baskaZaman = girdidenZaman(baska.slice(0, 10), baska.slice(11));
   const ertele = (zaman: number) => void gonder(() => api.hatirlaticiErtele(h.id, zaman));
   return (
-    <Pencerecik baslik="Ertele" kapat={kapat}>
-      <p className="not">{h.baslik}</p>
-      <div className="liste-kart">
+    <SeciciPenceresi baslik="Ertele" alt={h.baslik} kapat={kapat}>
+      <div className="hp-cipler" role="group" aria-label="Hazır süreler">
         {ertelemeSecenekleri(simdi).map((s) => (
-          <button key={s.ad} className="satir-dugme" disabled={bekle} onClick={() => ertele(s.zaman)}>
-            <span className="metin-alani">{s.ad}</span>
-            <span className="sayi">{etiket(s.zaman, simdi)}</span>
+          <button key={s.ad} className="kime-cip" disabled={bekle} title={zamanEtiketi(new Date(s.zaman), new Date(simdi))} onClick={() => ertele(s.zaman)}>
+            {s.ad}
           </button>
         ))}
       </div>
@@ -279,350 +986,6 @@ function ErtelePenceresi({ h, kapat }: { h: Hatirlatici; kapat: () => void }) {
           Ertele
         </button>
       </div>
-    </Pencerecik>
-  );
-}
-
-/* ---------- Ayrıntı formu ---------- */
-
-type Birim = 'yok' | 'dakika' | 'saat' | 'gun' | 'hafta' | 'ay' | 'yil';
-/** Seçim kutusundaki ad ve sayı alanının etiketi. */
-const BIRIMLER: Record<Birim, [string, string]> = {
-  yok: ['Tekrarlanmaz', ''],
-  dakika: ['Dakika', 'Kaç dakikada bir'],
-  saat: ['Saat', 'Kaç saatte bir'],
-  gun: ['Gün', 'Kaç günde bir'],
-  hafta: ['Hafta', 'Kaç haftada bir'],
-  ay: ['Ay', 'Kaç ayda bir'],
-  yil: ['Yıl', 'Kaç yılda bir'],
-};
-type Sira = 1 | 2 | 3 | 4 | -1;
-const SIRALAR: Sira[] = [1, 2, 3, 4, -1];
-
-/** Formun durumu: girdiler metin olarak tutulur, kaydederken `girdiKur` ile hatırlatıcıya çevrilir. */
-interface Taslak {
-  baslik: string;
-  not: string;
-  tarih: string;
-  saat: string;
-  onem: Onem;
-  birim: Birim;
-  her: string;
-  gunler: number[];
-  /** Ay ve yılda: ayın belirli günü mü, sıralı bir haftanın günü mü. */
-  ayTuru: 'gun' | 'sira';
-  ayGunu: number;
-  sira: Sira;
-  siraGunu: number | 'isgunu';
-  bitis: 'yok' | 'tarih' | 'kez';
-  bitisTarih: string;
-  bitisKez: string;
-}
-
-const haftaGunu = (t: Date) => ((t.getDay() + 6) % 7) + 1;
-
-function taslakKur(simdi: number, h?: Hatirlatici, baslik = ''): Taslak {
-  // Yeni hatırlatıcı bir sonraki saat başına kurulur.
-  const b = new Date(h?.baslangic ?? Math.ceil((simdi + 60_000) / 3_600_000) * 3_600_000);
-  const t = h?.tekrar;
-  let birim: Birim = 'yok';
-  let her = 1;
-  if (t?.t === 'aralik') [birim, her] = t.dk % 60 === 0 ? ['saat', t.dk / 60] : ['dakika', t.dk];
-  else if (t?.t === 'gun' || t?.t === 'hafta') [birim, her] = [t.t, t.her];
-  else if (t) [birim, her] = t.her % 12 === 0 ? ['yil', t.her / 12] : ['ay', t.her];
-  return {
-    baslik: h?.baslik ?? baslik,
-    not: h?.not ?? '',
-    tarih: tarihGirdisi(b),
-    saat: saatGirdisi(b),
-    onem: h?.onem ?? 'normal',
-    birim,
-    her: String(her),
-    gunler: t?.t === 'hafta' ? t.gunler : [haftaGunu(b)],
-    ayTuru: t?.t === 'ayGunu' ? 'sira' : 'gun',
-    ayGunu: t?.t === 'ay' ? t.gun : b.getDate(),
-    sira: t?.t === 'ayGunu' ? t.sira : (Math.min(4, Math.ceil(b.getDate() / 7)) as Sira),
-    siraGunu: t?.t === 'ayGunu' ? t.gun : haftaGunu(b),
-    bitis: !h?.bitis ? 'yok' : 'kez' in h.bitis ? 'kez' : 'tarih',
-    bitisTarih: h?.bitis && 'tarih' in h.bitis ? h.bitis.tarih : '',
-    bitisKez: String(h?.bitis && 'kez' in h.bitis ? h.bitis.kez : 10),
-  };
-}
-
-const tamSayi = (s: string, ust: number) => {
-  const n = Number(s);
-  return Number.isInteger(n) && n >= 1 && n <= ust ? n : null;
-};
-
-/** Formdan hatırlatıcı; eksik ya da geçersiz alan varsa null. */
-function girdiKur(t: Taslak, ilk?: Hatirlatici): HatirlaticiGirdi | null {
-  const baslik = t.baslik.trim();
-  // Tarih ve saat değişmediyse başlangıç olduğu gibi kalır: saniyesi yuvarlanıp zamanlama "değişmiş" sayılmasın.
-  const eski = ilk && new Date(ilk.baslangic);
-  const baslangic = eski && tarihGirdisi(eski) === t.tarih && saatGirdisi(eski) === t.saat ? ilk.baslangic : girdidenZaman(t.tarih, t.saat);
-  if (!baslik || baslangic === null) return null;
-  const temel: HatirlaticiGirdi = {
-    baslik,
-    ...(t.not.trim() ? { not: t.not.trim() } : {}),
-    onem: t.onem,
-    baslangic,
-  };
-  if (t.birim === 'yok') return temel;
-  const her = tamSayi(t.her, t.birim === 'yil' ? 80 : 1000);
-  if (her === null) return null;
-  let tekrar: Tekrar;
-  if (t.birim === 'dakika' || t.birim === 'saat') tekrar = { t: 'aralik', dk: t.birim === 'saat' ? her * 60 : her };
-  else if (t.birim === 'gun') tekrar = { t: 'gun', her };
-  else if (t.birim === 'hafta') {
-    if (t.gunler.length === 0) return null;
-    tekrar = { t: 'hafta', her, gunler: [...t.gunler].sort((a, b) => a - b) };
-  } else {
-    const ay = t.birim === 'yil' ? her * 12 : her;
-    tekrar = t.ayTuru === 'gun' ? { t: 'ay', her: ay, gun: t.ayGunu } : { t: 'ayGunu', her: ay, sira: t.sira, gun: t.siraGunu };
-  }
-  let bitis: Bitis | undefined;
-  if (t.bitis === 'tarih') {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(t.bitisTarih)) return null;
-    bitis = { tarih: t.bitisTarih };
-  } else if (t.bitis === 'kez') {
-    const kez = tamSayi(t.bitisKez, 10_000);
-    if (kez === null) return null;
-    bitis = { kez };
-  }
-  return { ...temel, tekrar, ...(bitis ? { bitis } : {}) };
-}
-
-const planAyni = (a: HatirlaticiGirdi, b: HatirlaticiGirdi) =>
-  a.baslangic === b.baslangic && JSON.stringify([a.tekrar ?? null, a.bitis ?? null]) === JSON.stringify([b.tekrar ?? null, b.bitis ?? null]);
-
-function HatirlaticiFormu({ ilk, baslik, kapat }: { ilk?: Hatirlatici; baslik?: string; kapat: () => void }) {
-  const simdi = Date.now();
-  const [t, setT] = useState(() => taslakKur(simdi, ilk, baslik));
-  const { bekle, hata, gonder } = useGonderim(kapat);
-  const ayarla = (d: Partial<Taslak>) => setT((e) => ({ ...e, ...d }));
-  const g = girdiKur(t, ilk);
-  // Zamanlaması değişmeyen kayıtta bekleyen uyarı ve erteleme korunur; değişende sıradaki zaman yeniden hesaplanır.
-  const dokunulmadi = !!ilk && !!g && planAyni(g, ilk);
-  const sirada = !g ? null : dokunulmadi ? (ilk.tamamlandi === undefined ? siradaki(ilk) : null) : ilkZaman(g, simdi);
-  const tekrarli = t.birim !== 'yok';
-  const aylik = t.birim === 'ay' || t.birim === 'yil';
-
-  /** Tarih değişince, tarihten türetilmiş tekrar günü (haftanın ya da ayın günü) de onu izler. */
-  const tarihDegisti = (tarih: string) => {
-    const [eski, yeni] = [girdidenZaman(t.tarih, '00:00'), girdidenZaman(tarih, '00:00')];
-    if (eski === null || yeni === null) return ayarla({ tarih });
-    const [e, y] = [new Date(eski), new Date(yeni)];
-    ayarla({
-      tarih,
-      ...(t.gunler.length === 1 && t.gunler[0] === haftaGunu(e) ? { gunler: [haftaGunu(y)] } : {}),
-      ...(t.ayGunu === e.getDate() ? { ayGunu: y.getDate() } : {}),
-      ...(t.siraGunu === haftaGunu(e) ? { siraGunu: haftaGunu(y) } : {}),
-    });
-  };
-
-  return (
-    <Pencerecik baslik={ilk ? 'Hatırlatıcıyı düzenle' : 'Yeni hatırlatıcı'} kapat={kapat}>
-      <label className="alan">
-        Başlık
-        <input className="girdi" maxLength={200} value={t.baslik} onChange={(e) => ayarla({ baslik: e.target.value })} autoFocus />
-      </label>
-      <label className="alan">
-        Not (isteğe bağlı)
-        <textarea className="girdi cok-satir" rows={2} maxLength={2000} value={t.not} onChange={(e) => ayarla({ not: e.target.value })} />
-      </label>
-      <div className="iki-alan">
-        <label className="alan">
-          {tekrarli ? 'Başlangıç' : 'Tarih'}
-          <input className="girdi" type="date" value={t.tarih} onChange={(e) => tarihDegisti(e.target.value)} />
-        </label>
-        <label className="alan">
-          Saat
-          <input className="girdi" type="time" value={t.saat} onChange={(e) => ayarla({ saat: e.target.value })} />
-        </label>
-      </div>
-
-      <div className="iki-alan">
-        <label className="alan">
-          Tekrar
-          <select className="girdi" value={t.birim} onChange={(e) => ayarla({ birim: e.target.value as Birim })}>
-            {(Object.keys(BIRIMLER) as Birim[]).map((b) => (
-              <option key={b} value={b}>
-                {BIRIMLER[b][0]}
-              </option>
-            ))}
-          </select>
-        </label>
-        {tekrarli && (
-          <label className="alan">
-            {BIRIMLER[t.birim][1]}
-            <input
-              className="girdi"
-              type="number"
-              min={1}
-              max={t.birim === 'yil' ? 80 : 1000}
-              value={t.her}
-              onChange={(e) => ayarla({ her: e.target.value })}
-            />
-          </label>
-        )}
-      </div>
-
-      {t.birim === 'hafta' && (
-        <div className="duyuru-kime" role="group" aria-label="Haftanın günleri">
-          {GUN_KISA.map((ad, i) => {
-            const gun = i + 1;
-            const secili = t.gunler.includes(gun);
-            return (
-              <button
-                key={ad}
-                className="kime-cip"
-                aria-pressed={secili}
-                aria-label={GUN_ADLARI[i]}
-                onClick={() =>
-                  ayarla({
-                    gunler: secili ? t.gunler.filter((x) => x !== gun) : [...t.gunler, gun],
-                  })
-                }
-              >
-                {ad}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {aylik && (
-        <>
-          <div className="duyuru-kime" role="group" aria-label="Gün türü">
-            <button className="kime-cip" aria-pressed={t.ayTuru === 'gun'} onClick={() => ayarla({ ayTuru: 'gun' })}>
-              Ayın günü
-            </button>
-            <button className="kime-cip" aria-pressed={t.ayTuru === 'sira'} onClick={() => ayarla({ ayTuru: 'sira' })}>
-              Haftanın günü
-            </button>
-          </div>
-          {t.ayTuru === 'gun' ? (
-            <label className="alan">
-              Ayın kaçıncı günü
-              <select className="girdi" value={t.ayGunu} onChange={(e) => ayarla({ ayGunu: Number(e.target.value) })}>
-                {Array.from({ length: 30 }, (_, i) => (
-                  <option key={i + 1} value={i + 1}>
-                    {`${i + 1}. gün`}
-                  </option>
-                ))}
-                <option value={31}>Son gün</option>
-              </select>
-            </label>
-          ) : (
-            <div className="iki-alan">
-              <label className="alan">
-                Kaçıncı
-                <select className="girdi" value={t.sira} onChange={(e) => ayarla({ sira: Number(e.target.value) as Sira })}>
-                  {SIRALAR.map((s) => (
-                    <option key={s} value={s}>
-                      {SIRA_ADLARI[s][0]!.toLocaleUpperCase('tr-TR') + SIRA_ADLARI[s].slice(1)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="alan">
-                Hangi gün
-                <select
-                  className="girdi"
-                  value={t.siraGunu}
-                  onChange={(e) =>
-                    ayarla({
-                      siraGunu: e.target.value === 'isgunu' ? 'isgunu' : Number(e.target.value),
-                    })
-                  }
-                >
-                  {GUN_ADLARI.map((ad, i) => (
-                    <option key={ad} value={i + 1}>
-                      {ad}
-                    </option>
-                  ))}
-                  <option value="isgunu">İş günü</option>
-                </select>
-              </label>
-            </div>
-          )}
-        </>
-      )}
-
-      {tekrarli && (
-        <div className="iki-alan">
-          <label className="alan">
-            Bitiş
-            <select className="girdi" value={t.bitis} onChange={(e) => ayarla({ bitis: e.target.value as Taslak['bitis'] })}>
-              <option value="yok">Süresiz</option>
-              <option value="tarih">Tarihe kadar</option>
-              <option value="kez">Belirli sayıda</option>
-            </select>
-          </label>
-          {t.bitis === 'tarih' && (
-            <label className="alan">
-              Son gün (dahil)
-              <input className="girdi" type="date" value={t.bitisTarih} onChange={(e) => ayarla({ bitisTarih: e.target.value })} />
-            </label>
-          )}
-          {t.bitis === 'kez' && (
-            <label className="alan">
-              Kaç kez
-              <input className="girdi" type="number" min={1} max={10000} value={t.bitisKez} onChange={(e) => ayarla({ bitisKez: e.target.value })} />
-            </label>
-          )}
-        </div>
-      )}
-
-      <div className="alan">
-        <span id="onem-etiketi">Önem</span>
-        <div className="duyuru-kime" role="group" aria-labelledby="onem-etiketi">
-          {ONEMLER.map((o) => (
-            <button key={o} className={`kime-cip onem ${o}`} aria-pressed={t.onem === o} onClick={() => ayarla({ onem: o })}>
-              {o !== 'normal' && <Ikon ad="bayrak" boyut={12} dolu />}
-              {ONEM_ADLARI[o]}
-            </button>
-          ))}
-        </div>
-        {t.onem === 'acil' && <span className="not">Acil hatırlatıcı, tamamlanana ya da ertelenene dek 5 dakikada bir yeniden uyarır.</span>}
-      </div>
-
-      <div className="form-alt">
-        {g && (
-          <div className={`ozet-kutu${sirada === null && !dokunulmadi ? ' uyari' : ''}`} role="status">
-            {g.tekrar && (
-              <b>
-                {tekrarMetni({ baslangic: g.baslangic, tekrar: g.tekrar })}
-                {g.tekrar.t !== 'aralik' && `, ${saatYaz(new Date(g.baslangic))}`}
-              </b>
-            )}
-            {sirada !== null ? (
-              <span>
-                {g.tekrar ? 'Sıradaki hatırlatma: ' : 'Hatırlatma: '}
-                {etiket(sirada, simdi)}
-                {sirada <= simdi && ' (zamanı geçti; kaydedince hemen hatırlatır)'}
-              </span>
-            ) : dokunulmadi ? (
-              <span>Bu hatırlatıcı tamamlandı. Yeniden kurmak için zamanını değiştirin.</span>
-            ) : (
-              <span>Bu tekrarın ileride kalan zamanı yok. Başlangıcı ya da bitişi değiştirin.</span>
-            )}
-          </div>
-        )}
-        {hata && <HataKutusu metin={hata} />}
-        <div className="dugmeler">
-          <button className="dugme ikincil" onClick={kapat}>
-            Vazgeç
-          </button>
-          <button
-            className="dugme"
-            disabled={bekle || !g || (!dokunulmadi && sirada === null)}
-            onClick={() => g && void gonder(() => api.hatirlaticiKaydet(g, ilk?.id))}
-          >
-            Kaydet
-          </button>
-        </div>
-      </div>
-    </Pencerecik>
+    </SeciciPenceresi>
   );
 }

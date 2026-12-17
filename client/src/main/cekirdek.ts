@@ -514,6 +514,9 @@ export class Cekirdek extends EventEmitter<{
       kisileriYay: () => this.kisileriYay(),
       gruplariGetir: () => this.gruplariGetir(),
       listeyiYenile: () => this.yenile(),
+      // Hatırlatıcı servisi mesajlaşmadan sonra kurulur; aktarım oturum açıkken yürür.
+      hatirlaticilar: () => this.hatirlatici.hepsi(),
+      hatirlaticilariIceAl: (liste) => this.hatirlatici.iceAl(liste),
     });
     // Program kapanmadan önce sunucuya ulaşmamış mesajlar bağlanınca gönderilir.
     await mesaj.bekleyenleriYukle();

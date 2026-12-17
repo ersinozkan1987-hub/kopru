@@ -459,9 +459,14 @@ export interface Api {
   sohbetSil(id: number): Promise<boolean>;
   guvenlikNumarasi(id: number): Promise<string>;
   /* Hatırlatıcılar: yalnızca bu bilgisayarda, şifreli dosyada durur; sunucuya gitmez. */
+  /** Hatırlatıcıların penceresini açar (açıksa öne getirir). */
+  hatirlaticilariAc(): Promise<void>;
   hatirlaticilar(): Promise<Hatirlatici[]>;
-  /** Yeni hatırlatıcı kurar; `id` verilirse onu düzenler (zamanı değişmediyse bekleyen uyarı ve erteleme korunur). */
-  hatirlaticiKaydet(girdi: HatirlaticiGirdi, id?: string): Promise<void>;
+  /**
+   * Yeni hatırlatıcı kurar; `id` verilirse onu düzenler (zamanı değişmediyse bekleyen uyarı ve erteleme korunur).
+   * Hatırlatıcının kimliğini döndürür.
+   */
+  hatirlaticiKaydet(girdi: HatirlaticiGirdi, id?: string): Promise<string>;
   hatirlaticiSil(idler: string[]): Promise<void>;
   /** Tek seferliği tamamlar, tekrarlıyı sıradaki zamana ilerletir; `geriAl`: tamamlanmışı yeniden bekleyene çevirir. */
   hatirlaticiTamamla(id: string, geriAl?: boolean): Promise<void>;
@@ -486,7 +491,7 @@ export const KANALLAR = [
   'duyurular', 'duyuruYaz', 'duyuruOkundu', 'duyuruSil', 'duyuruDosyaSec', 'duyuruDosyaKaydet', 'duyuruOkudum', 'duyuruOy', 'duyuruSabitle', 'duyuruOkuma', 'duyuruDuzenle', 'baglantiAc',
   'duyuruIller', 'duyuruKitle', 'duyuruBitis', 'duyuruHatirlat',
   'yoneticiler', 'yoneticiAyarla',
-  'hatirlaticilar', 'hatirlaticiKaydet', 'hatirlaticiSil', 'hatirlaticiTamamla', 'hatirlaticiErtele',
+  'hatirlaticilariAc', 'hatirlaticilar', 'hatirlaticiKaydet', 'hatirlaticiSil', 'hatirlaticiTamamla', 'hatirlaticiErtele',
 ] as const satisfies readonly (keyof Api)[];
 
 /** Kanal olmayan, preload'da özel kurulan üyeler. */
@@ -516,6 +521,11 @@ export const KILIT_KANALLARI = [
   'asama', 'surum', 'cikis', 'yeniSurum', 'simdiGuncelle', 'guncellemeDurumu', 'guncellemeTekrar', 'pinGir', 'kaldir', 'okunmamisSayisi',
 ] as const satisfies readonly (typeof KANALLAR)[number][];
 
+/** Hatırlatıcıların penceresinin çağırabildiği kanallar: yalnızca hatırlatıcılar (kurar, düzenler, tamamlar, erteler, siler). */
+export const HATIRLATICI_KANALLARI = [
+  'asama', 'hatirlaticilar', 'hatirlaticiKaydet', 'hatirlaticiSil', 'hatirlaticiTamamla', 'hatirlaticiErtele',
+] as const satisfies readonly (typeof KANALLAR)[number][];
+
 /** Zamanı gelen hatırlatıcıları gösteren küçük pencerenin çağırabildiği kanallar: listeyi okur, tamamlar, erteler. */
 export const HATIRLATMA_KANALLARI = [
   'asama', 'hatirlaticilar', 'hatirlaticiTamamla', 'hatirlaticiErtele',
@@ -530,3 +540,4 @@ export const FOTO_KANALLARI = ['asama', 'gecmis', 'fotografOku', 'dosyaKaydet', 
 export type FotoApi = Pick<Api, (typeof FOTO_KANALLARI)[number] | 'hataBildir' | 'olay'>;
 export type SohbetApi = Pick<Api, (typeof SOHBET_KANALLARI)[number] | 'yaziyor' | 'hataBildir' | 'olay'>;
 export type HatirlatmaApi = Pick<Api, (typeof HATIRLATMA_KANALLARI)[number] | 'hataBildir' | 'olay'>;
+export type HatirlaticiApi = Pick<Api, (typeof HATIRLATICI_KANALLARI)[number] | 'hataBildir' | 'olay'>;

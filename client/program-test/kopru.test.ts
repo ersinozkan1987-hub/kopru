@@ -540,8 +540,17 @@ describe('hatırlatıcılar', () => {
   /** Pencerenin yapmaya yetkisi olmayan bir çağrının sonucu. */
   const silmeyiDene = (s: Page) =>
     s.evaluate(() => (globalThis as unknown as { api: Api }).api.hatirlaticiSil(['yok']).then(() => 'yapıldı', (e: unknown) => String(e)));
-  const panel = () => burak.ana.getByRole('dialog', { name: 'Hatırlatıcılar', exact: true });
+  const zilDugmesi = () => burak.ana.getByRole('button', { name: 'Hatırlatıcılar', exact: true });
   const serit = () => burak.ana.locator('.okunmamis-serit', { hasText: 'hatırlatıcının zamanı geldi' });
+  const hatirlaticiSayfalari = () => burak.app.windows().filter((s) => !s.isClosed() && s.url().endsWith('#/hatirlaticilar'));
+  /** Zil düğmesiyle hatırlatıcıların penceresini açar (adresinden tanınır: o sırada uyarı penceresi de açılabilir). */
+  async function pencereyiAc(): Promise<Page> {
+    await zilDugmesi().click();
+    await expect.poll(() => hatirlaticiSayfalari().length).toBe(1);
+    const p = hatirlaticiSayfalari()[0]!;
+    await p.getByRole('heading', { name: 'Tümü' }).waitFor();
+    return p;
+  }
 
   it('zamanı gelince bildirim çıkar ve uyarı penceresi açılır; pencere sayıya göre boylanır, iş kalmayınca kapanır', async () => {
     /** Uyarı penceresinin iç yüksekliği: bir hatırlatıcıda 120, ikide 224 (stil.css ile index.ts'in ortak ölçüsü). */
@@ -554,7 +563,7 @@ describe('hatırlatıcılar', () => {
     expect((await burak.bildirimler()).slice(once)).toEqual([{ baslik: 'Acil hatırlatıcı', metin: 'Rapor gönder' }]);
     expect(await boy()).toBe(120);
     await serit().waitFor();
-    await burak.ana.getByRole('button', { name: 'Hatırlatıcılar', exact: true }).locator('.rozet', { hasText: '1' }).waitFor();
+    await zilDugmesi().locator('.rozet', { hasText: '1' }).waitFor();
     // Uyarı penceresi yalnız listeler, tamamlar ve erteler; silemez ve yenisini kuramaz.
     expect(await silmeyiDene(uyari)).toContain('Bu pencereden yapılamaz');
 
@@ -565,7 +574,8 @@ describe('hatırlatıcılar', () => {
     expect((await burak.bildirimler()).slice(once + 1)).toEqual([{ baslik: 'Acil hatırlatıcı', metin: 'Evrak imzası' }]);
     await burak.ana.locator('.okunmamis-serit', { hasText: '2 hatırlatıcının zamanı geldi' }).waitFor();
 
-    await uyari.getByLabel('Ertele: Rapor gönder').selectOption({ label: '1 saat' });
+    // En çok kullanılan iki erteleme tek tıktır; gerisi "Diğer…" kutusundadır.
+    await uyari.locator('.hatirlatma-kart', { hasText: 'Rapor gönder' }).getByRole('button', { name: '1 saat ertele' }).click();
     await uyari.locator('.hatirlatma-kart', { hasText: 'Rapor gönder' }).waitFor({ state: 'detached' });
     await expect.poll(boy).toBe(120);
     const kapandi = uyari.waitForEvent('close');
@@ -580,40 +590,79 @@ describe('hatırlatıcılar', () => {
     expect(okuma).toContain('Bu pencereden yapılamaz');
   });
 
-  it('panelde hızlı eklenir, tekrar kurulur, tamamlanan ayrı bölüme geçer', async () => {
-    await burak.ana.getByRole('button', { name: 'Hatırlatıcılar', exact: true }).click();
-    await panel().locator('.hatirlatici', { hasText: 'Rapor gönder' }).locator('.alt-yazi', { hasText: 'ertelendi' }).waitFor();
+  it('kendi penceresinde eklenir, tekrar kurulur, kendiliğinden kaydedilir; tamamlanan ayrı listeye geçer', async () => {
+    const p = await pencereyiAc();
+    const satir = (baslik: string) => p.locator('.hp-satir', { hasText: baslik });
+    await satir('Rapor gönder').locator('.hp-satir-alt', { hasText: 'ertelendi' }).waitFor();
+    // Açıkken zil yenisini açmaz, aynı pencereyi öne getirir.
+    await zilDugmesi().click();
+    expect(hatirlaticiSayfalari()).toHaveLength(1);
+    // Pencere yalnız hatırlatıcılara erişir.
+    const okuma = await p.evaluate(() => (globalThis as unknown as { api: Api }).api.gecmis(1).then(() => 'okundu', (e: unknown) => String(e)));
+    expect(okuma).toContain('Bu pencereden yapılamaz');
 
-    await panel().getByPlaceholder('Neyi hatırlatayım?').fill('Toplantı notları');
-    await panel().getByRole('button', { name: 'Yarın 09:00', exact: true }).click();
-    await panel().locator('.hatirlatici', { hasText: 'Toplantı notları' }).locator('.alt-yazi', { hasText: 'Yarın 09:00' }).waitFor();
+    // Başlık yazılıp Enter'a basılınca zaman sorulur; hazır zaman tek tıkla kurar ve yenisi seçilir.
+    await p.getByPlaceholder('Yeni hatırlatıcı ekle').fill('Toplantı notları');
+    await p.keyboard.press('Enter');
+    const zaman = p.getByRole('dialog', { name: 'Ne zaman hatırlatayım?' });
+    await zaman.getByRole('button', { name: 'Yarın 09:00', exact: true }).click();
+    await zaman.waitFor({ state: 'detached' });
+    await p.getByRole('group', { name: 'Yarın', exact: true }).locator('.hp-satir', { hasText: 'Toplantı notları' }).waitFor();
+    const baslik = p.getByRole('textbox', { name: 'Başlık', exact: true });
+    await expect.poll(() => baslik.inputValue()).toBe('Toplantı notları');
 
-    await panel().getByPlaceholder('Neyi hatırlatayım?').fill('Aylık rapor');
-    await panel().getByRole('button', { name: 'Ayrıntı…' }).click();
-    const form = burak.ana.getByRole('dialog', { name: 'Yeni hatırlatıcı' });
-    expect(await form.getByLabel('Başlık').inputValue()).toBe('Aylık rapor');
-    // Etiket metni seçim kutusunun seçeneklerini de içerir ("Tekrar" + "Tekrarlanmaz"…): tam eşleşme aranmaz.
-    await form.getByLabel('Tekrar').selectOption({ label: 'Ay' });
-    await form.getByRole('button', { name: 'Haftanın günü', exact: true }).click();
-    await form.getByLabel('Kaçıncı').selectOption({ label: 'İlk' });
-    await form.getByLabel('Hangi gün').selectOption({ label: 'Cuma' });
-    await form.getByRole('status').getByText('Her ayın ilk cuması').waitFor();
-    await form.getByRole('button', { name: 'Kaydet' }).click();
-    await form.waitFor({ state: 'detached' });
-    await panel().locator('.hatirlatici', { hasText: 'Aylık rapor' }).locator('.alt-yazi', { hasText: 'Her ayın ilk cuması' }).waitFor();
+    // Takvimden gün ve saat; sonra tekrar "Özel…"ten: her ayın ilk cuması.
+    await p.getByPlaceholder('Yeni hatırlatıcı ekle').fill('Aylık rapor');
+    await p.getByRole('button', { name: 'Ne zaman?', exact: true }).click();
+    await zaman.getByRole('button', { name: 'Sonraki ay' }).click();
+    await zaman.getByRole('group', { name: 'Gün' }).getByRole('button', { name: /^15 / }).click();
+    await zaman.getByRole('button', { name: '10:00', exact: true }).click();
+    await zaman.getByRole('button', { name: 'Tamam' }).click();
+    await zaman.waitFor({ state: 'detached' });
+    await expect.poll(() => baslik.inputValue()).toBe('Aylık rapor');
+    await p.locator('.hp-ozellik', { hasText: 'Tekrar' }).click();
+    const tekrar = p.getByRole('dialog', { name: 'Tekrar' });
+    await tekrar.getByLabel('Özel…').check();
+    await tekrar.getByRole('group', { name: 'Birim' }).getByRole('button', { name: 'ay', exact: true }).click();
+    await tekrar.getByRole('button', { name: 'Haftanın günü', exact: true }).click();
+    await tekrar.getByLabel('Kaçıncı').selectOption({ label: 'İlk' });
+    await tekrar.getByLabel('Hangi gün').selectOption({ label: 'Cuma' });
+    await tekrar.getByRole('status').getByText('Her ayın ilk cuması, 10:00').waitFor();
+    await tekrar.getByRole('button', { name: 'Tamam' }).click();
+    await tekrar.waitFor({ state: 'detached' });
+    await satir('Aylık rapor').locator('.hp-satir-alt', { hasText: 'Her ayın ilk cuması' }).waitFor();
 
-    await panel().getByRole('checkbox', { name: 'Tamamlandı: Toplantı notları' }).click();
-    await panel().getByRole('button', { name: 'Tamamlanan (2)' }).click();
-    await panel().locator('.hatirlatici.tamam', { hasText: 'Toplantı notları' }).waitFor();
-    await burak.ana.keyboard.press('Escape');
-    await panel().waitFor({ state: 'detached' });
+    // Not yazılınca ve önem seçilince Kaydet beklenmez.
+    await p.getByRole('textbox', { name: 'Not', exact: true }).fill('Bütçe tablosunu ekle');
+    await p.getByRole('button', { name: 'Acil', exact: true }).click();
+    await satir('Aylık rapor').locator('.onem-yazi', { hasText: 'Acil' }).waitFor();
+    const kayitli = () =>
+      p.evaluate(() => (globalThis as unknown as { api: Api }).api.hatirlaticilar().then((l) => l.find((h) => h.baslik === 'Aylık rapor')));
+    await expect.poll(async () => (await kayitli())?.not).toBe('Bütçe tablosunu ekle');
+    expect((await kayitli())?.onem).toBe('acil');
+
+    await p.getByRole('checkbox', { name: 'Tamamlandı: Toplantı notları' }).click();
+    await satir('Toplantı notları').waitFor({ state: 'detached' });
+    await p.getByRole('navigation', { name: 'Listeler' }).getByRole('button', { name: /^Tamamlanan/ }).click();
+    await p.locator('.hp-satir.tamam', { hasText: 'Toplantı notları' }).waitFor();
+    await p.getByRole('button', { name: 'Tamamlananları temizle' }).click();
+    await p.getByRole('alertdialog').getByRole('button', { name: 'Sil', exact: true }).click();
+    await p.getByText('Tamamlanan hatırlatıcı yok.').waitFor();
+
+    const kapandi = p.waitForEvent('close');
+    await pencereyiKapat(burak, p);
+    await kapandi;
   });
 
   it('kilitliyken içeriksiz bildirilir, pencere açılmaz; PIN girilince pencere açılır, tamamlanınca kapanır', async () => {
+    // Hatırlatıcıların penceresi de kilitlenince kapanır.
+    const liste = await pencereyiAc();
+    const listeKapandi = liste.waitForEvent('close');
     const once = (await burak.bildirimler()).length;
     await kur(burak.ana, 'Gizli iş', 3000);
     await burak.ekraniKilitle();
     await burak.ana.getByRole('heading', { name: 'Tekrar hoş geldiniz' }).waitFor();
+    await listeKapandi;
     await expect.poll(async () => (await burak.bildirimler()).slice(once), { timeout: 15_000 }).toEqual([{ baslik: 'Hatırlatıcı', metin: 'Zamanı gelen hatırlatıcınız var' }]);
     expect(hatirlatmaAcik(burak)).toBe(false);
 

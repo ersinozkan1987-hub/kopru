@@ -1090,7 +1090,7 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
   );
 
   it(
-    'yeni bilgisayara taşınma: yalnızca T.C. ile eklenir; geçmişi ve gönderilememiş mesajı devralır, sonra eski bilgisayardaki oturumu kapatır',
+    'yeni bilgisayara taşınma: yalnızca T.C. ile eklenir; geçmişi, gönderilememiş mesajı ve hatırlatıcıları devralır, sonra eski bilgisayardaki oturumu kapatır',
     { timeout: 60_000 },
     async () => {
       const h = await uye(12, 'Hale');
@@ -1102,6 +1102,11 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
       await h.c.mesaj.mesajGonder(bId, 'taşınırken bekleyen');
       const bekleyen = await mesajKimligi(h, bId, 'taşınırken bekleyen');
       await h.olay('mesaj_durum', (o) => o.mesaj_id === bekleyen && o.durum === 'bekliyor');
+      // Hatırlatıcılar: biri tekrarlı ve bekliyor, biri tamamlanmış; ikisi de taşınır.
+      await h.c.hatirlatici.kaydet({ baslik: 'Taşınacak iş', onem: 'onemli', baslangic: Date.now() + 3_600_000, tekrar: { t: 'gun', her: 1 } });
+      await h.c.hatirlatici.tamamla(await h.c.hatirlatici.kaydet({ baslik: 'Bitmiş iş', onem: 'normal', baslangic: Date.now() + 3_600_000 }));
+      const hatirlaticilar = structuredClone(await h.c.hatirlatici.hepsi());
+      expect(hatirlaticilar).toHaveLength(2);
 
       // Yeni bilgisayar: form yok, yalnızca T.C. Açık oturumu olmayan T.C. geri çevrilir, giriş ekranında kalınır.
       const h2 = await istemci();
@@ -1125,6 +1130,7 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
       expect((await h2.c.mesaj.gecmis(aId)).map((m) => m.metin)).toEqual(['taşınmadan önce']);
       expect((await h2.c.mesaj.gecmis(bId)).find((m) => m.mesaj_id === bekleyen)).toMatchObject({ yon: 'giden', durum: 'bekliyor' });
       expect((await h2.c.sunucu.cihazlarim()).map((c) => c.bu)).toEqual([true]);
+      expect(await h2.c.hatirlatici.hepsi()).toEqual(hatirlaticilar);
 
       // Gönderilememiş mesajı yeni bilgisayar devraldı: Burak yeniden girince ondan gider.
       const b4 = await istemci();
@@ -1157,11 +1163,14 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
         if (m.t === 'zarf_gonder') gidenler.push(m.kopyalar!.map((k) => k.cihaz_id));
         asil(m);
       };
+      // Birlikte kullanılan bilgisayarlar hatırlatıcıları paylaşmaz (ikisi birden uyarmasın): yalnızca taşınmada giderler.
+      await a2.c.hatirlatici.kaydet({ baslik: 'Yalnız ikinci bilgisayarda', onem: 'normal', baslangic: Date.now() + 3_600_000 });
       expect(await a2.c.cihazOnayla(istek.id, false, PIN)).toEqual({ ok: true });
       await bekle(() => a4.c.asama === 'pin_olustur', 'giriş onaylandı');
       await a4.c.pinOlustur(PIN);
       await hazir(a4);
       await bekle(() => a4.bildirimler.includes('Mesaj geçmişiniz aktarıldı'), 'onaylayan bilgisayardan geçmiş');
+      expect(await a4.c.hatirlatici.hepsi()).toEqual([]);
       expect(a2.c.asama).toBe('hazir');
       await a.olay('yeni_cihazlar', (o) => o.liste.includes(istek.id));
       expect(gidenler.filter((k) => k.length === 1 && k[0] === istek.id)).toEqual([]);

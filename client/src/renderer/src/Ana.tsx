@@ -14,7 +14,6 @@ import { KisiListesi } from './KisiListesi';
 import { Arama } from './Arama';
 import { Duyurular } from './Duyurular';
 import { DUYURU_GECIKME_UST, okunmamisDuyurular, okunmamisUygula, tekUcus } from './duyuruYenileme';
-import { Hatirlaticilar } from './Hatirlaticilar';
 import { Yoneticiler } from './Yoneticiler';
 
 /** Listedeki eylemleri çalıştırır; hata olursa ana pencerenin üstünde gösterilir. */
@@ -110,7 +109,6 @@ export function Ana() {
   const yeniDuyuru = okunmamisDuyuru.size;
   // Hatırlatıcılar: ana süreç her değişiklikte ve birinin zamanı gelince haber verir; sayı o anda yeniden hesaplanır.
   const [hatirlaticilar, setHatirlaticilar] = useState<Hatirlatici[]>([]);
-  const [hatirlaticiPaneli, setHatirlaticiPaneli] = useState(false);
   useEffect(() => {
     const yenile = () => void api.hatirlaticilar().then(setHatirlaticilar, () => {});
     yenile();
@@ -176,7 +174,7 @@ export function Ana() {
           <Ikon ad="duyuru" boyut={20} />
           {yeniDuyuru > 0 && <span className="rozet">{yeniDuyuru}</span>}
         </button>
-        <button className="ikon-dugme dolgu duyuru-dugme" aria-label="Hatırlatıcılar" title="Hatırlatıcılar" onClick={() => setHatirlaticiPaneli(true)}>
+        <button className="ikon-dugme dolgu duyuru-dugme" aria-label="Hatırlatıcılar" title="Hatırlatıcılar" onClick={() => void api.hatirlaticilariAc()}>
           <Ikon ad="zil" boyut={20} />
           {zamaniGelen > 0 && <span className="rozet">{zamaniGelen}</span>}
         </button>
@@ -210,7 +208,7 @@ export function Ana() {
         </button>
       )}
       {zamaniGelen > 0 && (
-        <button className="okunmamis-serit" onClick={() => setHatirlaticiPaneli(true)}>
+        <button className="okunmamis-serit" onClick={() => void api.hatirlaticilariAc()}>
           <Ikon ad="zil" boyut={16} />
           {zamaniGelen === 1 ? '1 hatırlatıcının zamanı geldi' : `${zamaniGelen} hatırlatıcının zamanı geldi`}
           <span className="sag">Aç</span>
@@ -271,7 +269,6 @@ export function Ana() {
       )}
       {yonetim && ozet && <Yonetim ozet={ozet} yenile={ozetYenile} kapat={() => setYonetim(false)} />}
       {duyuruPaneli && ben && <Duyurular ben={ben} liste={duyurular} yenile={duyuruYenile} kapat={() => setDuyuruPaneli(false)} />}
-      {hatirlaticiPaneli && <Hatirlaticilar liste={hatirlaticilar} kapat={() => setHatirlaticiPaneli(false)} />}
       {onay === 'kaldir' && <KaldirOnayi kapat={onayKapat} />}
       {ben?.kosul !== undefined && ben.kosul < KOSUL_SURUM && <MetinKabul />}
       {istekler[0] && <CihazIstegiOnayi key={istekler[0].id} istek={istekler[0]} kapat={() => setIstekler((l) => l.filter((x) => x.id !== istekler[0]!.id))} />}
@@ -443,7 +440,7 @@ function CihazIstegiOnayi({ istek, kapat }: { istek: CihazIstegi; kapat: () => v
           <input type="radio" name="tasinma" checked={tasin} onChange={() => setTasin(true)} />
           <span>
             <b>Yeni bilgisayara taşınıyorum</b>
-            <small>Yeni bilgisayar yazışmaları alınca buradaki oturum kapanır. Hatırlatıcılar taşınmaz.</small>
+            <small>Yazışmalar ve hatırlatıcılar yeni bilgisayara geçince buradaki oturum kapanır.</small>
           </span>
         </label>
       </fieldset>
