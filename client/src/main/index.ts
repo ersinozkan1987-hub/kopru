@@ -456,7 +456,7 @@ function tepsiMenusu() {
       { label: 'Köprü’yü aç', click: () => anaPencereyiGoster() },
       ...(ben
         ? [
-            { label: 'Kilitle', click: () => cekirdek.kilitle() },
+            { label: 'Kilitle', click: () => cekirdek.kilitle('elle') },
             { type: 'separator' as const },
             ...DURUMLAR.map((d) => ({
               label: DURUM_ADI[d],
@@ -504,14 +504,14 @@ function bostaAyarla(b: boolean) {
 setInterval(() => {
   if (!cekirdek.ben) return;
   const bos = powerMonitor.getSystemIdleTime();
-  if (bos >= KILIT_BOSTA_SN) cekirdek.kilitle();
+  if (bos >= KILIT_BOSTA_SN) cekirdek.kilitle('bosta');
   if (bos >= 600) bostaAyarla(true);
   // Kilitliyken fareyi oynatan başkası olabilir: PIN girilince dönülür (kilitAcildi).
   else if (bos < 60 && cekirdek.asama === 'hazir') bostaAyarla(false);
 }, 30_000);
 powerMonitor.on('lock-screen', () => {
   bostaAyarla(true);
-  cekirdek.kilitle();
+  cekirdek.kilitle('ekran');
 });
 
 /**
@@ -525,7 +525,7 @@ async function durumGocu() {
   const ben = cekirdek.ben;
   if (ben?.durum === 'disarida') cekirdek.durumAyarla('cevrimici', ben.durum_mesaji);
 }
-powerMonitor.on('suspend', () => cekirdek.kilitle());
+powerMonitor.on('suspend', () => cekirdek.kilitle('ekran'));
 
 /**
  * Köprü kilitlenince sohbet pencereleri gizlenir (görev çubuğundan da kalkar; küçültülmüş olan oradan açılamasın).
@@ -561,8 +561,11 @@ function kilitAcildi() {
 /* ---------- Çekirdek olayları ---------- */
 
 cekirdek.on('olay', (o) => {
-  // Kilitliyken pencerelere içerik gitmez; kilit açılınca pencereler durumu yeniden okur.
-  if (o.t === 'asama' || cekirdek.asama !== 'kilitli') herkese(o);
+  // Kilitliyken pencerelere içerik gitmez; kilit açılınca pencereler durumu yeniden okur. Kilit ekranı, Köprü'nün
+  // kullanıldığı öteki bilgisayarın adını yazar.
+  if (o.t === 'asama' || o.t === 'etkin' || cekirdek.asama !== 'kilitli') herkese(o);
+  // Kilit ekranı yalnızca sayıları yeniden sorar.
+  else if (o.t === 'duyuru' || o.t === 'hatirlaticilar') herkese({ t: 'kilit' });
   if (o.t === 'ben' || o.t === 'asama') tepsiMenusu();
   if (o.t === 'hatirlaticilar') hatirlatmaGuncelle();
   if (o.t === 'kisiler') okunmamisDegisti(o);
@@ -732,7 +735,7 @@ tut('guncellemeDurumu', () => sonGuncelleme);
 tut('guncellemeTekrar', () => tekrarDene?.());
 tut('pinOlustur', (pin: unknown) => cekirdek.pinOlustur(metin(pin)));
 tut('pinGir', (pin: unknown) => cekirdek.pinGir(metin(pin)));
-tut('kilitle', () => cekirdek.kilitle());
+tut('kilitle', () => cekirdek.kilitle('elle'));
 tut('bagli', () => cekirdek.bagli);
 tut('pinDegistir', (eski: unknown, yeni: unknown) => cekirdek.pinDegistir(metin(eski), yeni === undefined || yeni === null ? undefined : metin(yeni)));
 /** İzinli ünvanlardan biri; değilse hata. */
@@ -919,6 +922,7 @@ ipcMain.on('yaziyor', (e, id: unknown) => {
 });
 tut('okundu', (id: unknown) => cekirdek.mesaj.okundu(sohbetNo(id)));
 tut('okunmamisSayisi', () => okunmamis);
+tut('kilitBilgisi', () => cekirdek.kilitBilgisi(Math.max(1, Math.round(KILIT_BOSTA_SN / 60))));
 tut('foto', (id: unknown, surum: unknown) => cekirdek.foto(sayi(id), Number(surum) || 0));
 // Fotoğraf sayfada kadrajlanır (kırpma, döndürme); gelen baytlar burada yeniden çözülüp küçültülür: sayfaya güvenilmez.
 tut('fotoDegistir', async (veri: unknown) => {

@@ -20,6 +20,12 @@ export const ISRAR_MS = 5 * 60_000;
 /** Zamanlayıcı en çok bu kadar bekler: bilgisayar uykudan dönünce ya da saati değişince bu süre içinde toparlanır. */
 export const YOKLAMA_UST_MS = 30_000;
 export const HATIRLATICI_UST = 1000;
+/**
+ * Silinen hatırlatıcının izi bu kadar tutulur: daha uzun kapalı kalan bilgisayarın oturumu zaten kapanır (60 gün).
+ * İz, kapalıyken silineni bilmeyen bilgisayarın onu geri getirmesini önler.
+ */
+export const SILINEN_OMUR_MS = 60 * 24 * 60 * 60_000;
+const SILINEN_UST = 5000;
 
 /* ---------- Biçim denetimi: hem pencereden gelen istek hem diskteki kayıt ---------- */
 
@@ -53,7 +59,57 @@ const KayitSema = GirdiSema.extend({
   ertelendi: Zaman.optional(),
   tamamlandi: Zaman.optional(),
   olusturma: Zaman,
+  degisti: Zaman.optional(),
 }) satisfies z.ZodType<Hatirlatici>;
+
+const IzSema = z.object({ id: z.string().min(1).max(64), zaman: Zaman });
+
+/** Diskteki dosya. 0.1.88'den önce yalnızca kayıt dizisiydi; o biçim de okunur. */
+const DosyaSema = z.object({
+  kayitlar: z.array(z.unknown()),
+  silinenler: z.array(z.unknown()).default([]),
+  gonderilecek: z.array(z.string().max(64)).default([]),
+});
+
+/** Hesabın öteki bilgisayarlarıyla eşitlenen değişiklik: kayıtlar ve silinenlerin izleri. */
+export interface HatirlaticiDegisimi {
+  kayitlar: Hatirlatici[];
+  silinenler: { id: string; zaman: number }[];
+}
+
+/** Bellekteki ve dosyadaki durum: değişiklik önce kopyası üzerinde yapılır, yazma başarılıysa geçerli olur. */
+interface Durum {
+  liste: Hatirlatici[];
+  /** Silinen hatırlatıcı → silinme anı. */
+  silinenler: Map<string, number>;
+  /** Bu bilgisayarda değişip henüz öteki bilgisayarlara gönderilmemiş (sunucu almamış) kayıt ve izler. */
+  gonderilecek: Set<string>;
+}
+
+const sonDegisim = (h: Hatirlatici) => h.degisti ?? h.olusturma;
+/** Alan sırasından bağımsız özet: aynı anda değişmiş iki kayıttan hangisinin geçerli olacağını her bilgisayar aynı seçer. */
+const ozet = (h: Hatirlatici) => JSON.stringify(Object.entries(h).sort(([a], [b]) => (a < b ? -1 : 1)));
+/** `a`, `b`'nin yerine geçer mi: son değişiklik geçerli; eşitse özeti büyük olan (eşit kayıt yerine geçmez). */
+const yeniMi = (a: Hatirlatici, b: Hatirlatici) => sonDegisim(a) > sonDegisim(b) || (sonDegisim(a) === sonDegisim(b) && ozet(a) > ozet(b));
+
+/** Biçime uyan kayıtlar; uymayanlar atlanır, sayısı günlüğe yazılır. */
+function kayitlariAyikla(kayitlar: unknown[], nereden: string): Hatirlatici[] {
+  const gecerli = kayitlar.flatMap((k): Hatirlatici[] => {
+    const r = KayitSema.safeParse(k);
+    return r.success ? [r.data] : [];
+  });
+  if (gecerli.length < kayitlar.length) gunluk(`${nereden}: ${kayitlar.length - gecerli.length} geçersiz hatırlatıcı atlandı`);
+  return gecerli;
+}
+
+function izleriAyikla(izler: unknown[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const i of izler) {
+    const r = IzSema.safeParse(i);
+    if (r.success) m.set(r.data.id, Math.max(m.get(r.data.id) ?? 0, r.data.zaman));
+  }
+  return m;
+}
 
 /** İsteği denetler ve tek biçime getirir: boş not ve tekrarsız bitiş atılır, haftanın günleri sıralanır. */
 function girdiCoz(ham: unknown): HatirlaticiGirdi {
@@ -93,16 +149,22 @@ export interface HatirlaticiBaglami {
   simdi?: () => number;
   /** Zamanlayıcı; dönen işlev iptal eder (testte elle tetiklenir). */
   zamanla?: (f: () => void, ms: number) => () => void;
+  /** Bu bilgisayarda değişiklik oldu: öteki bilgisayarlara gönderilecek (bkz. bekleyenDegisim). */
+  esitle?(): void;
 }
 
 /**
- * Bu bilgisayarın hatırlatıcıları: yerel anahtarla şifreli tek dosyada durur, sunucuda tutulmaz (yalnızca yeni
- * bilgisayara taşınırken geçmiş paketinin içinde, uçtan uca şifreli gider; bkz. `iceAl`). Zamanı geleni
- * `uyar` ile bildirir. Uyarı durumu (kim, en son ne zaman uyarıldı) bellektedir: program yeniden açılınca zamanı
- * geçmiş olanlar yeniden uyarılır.
+ * Hesabın hatırlatıcıları: bu bilgisayarda yerel anahtarla şifreli tek dosyada durur, sunucuda tutulmaz. Her
+ * değişiklik hesabın öteki bilgisayarlarına uçtan uca şifreli gider (bkz. bekleyenDegisim, birlestir); yeni ya da uzun
+ * süre kapalı kalmış bilgisayar hepsini geçmiş paketiyle alır. İki bilgisayarda değişen kayıtta son değişiklik
+ * geçerlidir. Zamanı geleni `uyar` ile bildirir (Cekirdek yalnızca Köprü'nün kullanıldığı bilgisayarda gösterir).
+ * Uyarı durumu (kim, en son ne zaman uyarıldı) bellektedir: program yeniden açılınca zamanı geçmiş olanlar yeniden
+ * uyarılır.
  */
 export class Hatirlaticilar {
   private liste: Hatirlatici[] = [];
+  private silinenler = new Map<string, number>();
+  private gonderilecek = new Set<string>();
   private readonly sonUyari = new Map<string, number>();
   private yukleme: Promise<void> | null = null;
   /** Değişiklikler sırayla yürür: her biri listeyi dosyaya yazar, yazma başarılıysa bellekte de geçerli olur. */
@@ -148,23 +210,19 @@ export class Hatirlaticilar {
       gunluk(`hatırlatıcılar okunamadı: ${hataMetni(e)}`);
       throw new Error('Hatırlatıcılar şu an okunamıyor. Birkaç saniye sonra yeniden deneyin.');
     }
-    let kayitlar: unknown[];
+    let dosya: z.infer<typeof DosyaSema>;
     try {
       const veri: unknown = JSON.parse(yerelCoz(ham.trim(), this.anahtar));
-      if (!Array.isArray(veri)) throw new Error('liste değil');
-      kayitlar = veri;
+      dosya = Array.isArray(veri) ? { kayitlar: veri, silinenler: [], gonderilecek: [] } : DosyaSema.parse(veri);
     } catch (e) {
       // Çözülemeyen dosya silinmez, kenara alınır; hatırlatıcılar boş listeyle çalışır.
       gunluk(`hatırlatıcı dosyası çözülemedi, kenara alındı: ${hataMetni(e)}`);
       await kilitliyseYineDene(() => rename(this.yol, `${this.yol}.bozuk`));
       return;
     }
-    const gecerli = kayitlar.flatMap((k): Hatirlatici[] => {
-      const r = KayitSema.safeParse(k);
-      return r.success ? [r.data] : [];
-    });
-    if (gecerli.length < kayitlar.length) gunluk(`hatırlatıcı dosyasında ${kayitlar.length - gecerli.length} geçersiz kayıt atlandı`);
-    this.liste = gecerli;
+    this.liste = kayitlariAyikla(dosya.kayitlar, 'hatırlatıcı dosyası');
+    this.silinenler = izleriAyikla(dosya.silinenler);
+    this.gonderilecek = new Set(dosya.gonderilecek);
   }
 
   async hepsi(): Promise<Hatirlatici[]> {
@@ -243,44 +301,148 @@ export class Hatirlaticilar {
   }
 
   /**
-   * Taşınılan eski bilgisayardan gelen hatırlatıcıları ekler; eklenen sayısını döndürür. Her kayıt diskteki kayıt gibi
-   * denetlenir, geçersizi atlanır. Bu bilgisayarda zaten olan (aynı kimlikli) eklenmez: paket yeniden gönderilirse
-   * iki kez gelmez. Üst sınıra sığmayanlardan önce tamamlanmış olanlar bırakılır. Uyarı durumu taşınmaz: zamanı
-   * geçmiş olanlar bu bilgisayarda yeniden uyarır.
+   * Bu bilgisayar yeniden Köprü'nün kullanıldığı bilgisayar oldu: uyarı durumu sıfırlanır, zamanı gelmiş hatırlatıcılar
+   * burada bir kez daha uyarır (öteki bilgisayar kullanılırken buradaki uyarılar gösterilmedi).
    */
-  iceAl(ham: unknown): Promise<number> {
-    const kayitlar = z.array(z.unknown()).max(HATIRLATICI_UST * 2).parse(ham);
-    const gecerli = kayitlar.flatMap((k): Hatirlatici[] => {
-      const r = KayitSema.safeParse(k);
-      return r.success ? [r.data] : [];
-    });
-    if (gecerli.length < kayitlar.length) gunluk(`taşınan hatırlatıcılardan ${kayitlar.length - gecerli.length} geçersiz kayıt atlandı`);
+  uyarilariYenile() {
+    this.sonUyari.clear();
+    if (this.yukleme) this.yoklaVeKur();
+  }
+
+  /**
+   * Hesabın öteki bilgisayarından gelen hatırlatıcıları ve silinenlerin izlerini bu listeyle birleştirir; yeni eklenen
+   * kayıt sayısını döndürür. Her kayıt diskteki kayıt gibi denetlenir, geçersizi atlanır. Aynı kayıtta son değişiklik
+   * geçerlidir; silinmeden sonra değişmiş kayıt kalır, silinmeden önce değişmiş olan düşer. Gelen değişiklik geri
+   * gönderilmez. Üst sınıra sığmayan yeni kayıtlardan önce tamamlanmış olanlar bırakılır. Zamanı değişen kaydın uyarı
+   * durumu sıfırlanır.
+   */
+  birlestir(ham: { kayitlar?: unknown; silinenler?: unknown }): Promise<number> {
+    const kayitlar = kayitlariAyikla(z.array(z.unknown()).max(HATIRLATICI_UST * 2).parse(ham.kayitlar ?? []), 'gelen hatırlatıcılar');
+    const izler = izleriAyikla(z.array(z.unknown()).max(SILINEN_UST * 2).parse(ham.silinenler ?? []));
+    // Bekleyenler önce (sıralama kararlıdır): üst sınırda tamamlanmış olanlar dışarıda kalır.
+    kayitlar.sort((a, b) => Number(a.tamamlandi !== undefined) - Number(b.tamamlandi !== undefined));
     let eklenen = 0;
-    return this.degistir((liste) => {
-      const olan = new Set(liste.map((h) => h.id));
-      const gelen: Hatirlatici[] = [];
-      for (const h of gecerli) if (!olan.has(h.id)) (olan.add(h.id), gelen.push(h));
-      // Bekleyenler önce (sıralama kararlıdır: kendi aralarında geldikleri sırada kalırlar).
-      gelen.sort((a, b) => Number(a.tamamlandi !== undefined) - Number(b.tamamlandi !== undefined));
-      const yeni = gelen.slice(0, Math.max(0, HATIRLATICI_UST - liste.length));
-      eklenen = yeni.length;
-      return yeni.length === 0 ? liste : [...liste, ...yeni];
+    return this.yaz((d) => {
+      const harita = new Map(d.liste.map((h) => [h.id, h]));
+      let degisti = false;
+      for (const [id, zaman] of izler) {
+        const yerel = harita.get(id);
+        if (yerel && sonDegisim(yerel) > zaman) continue;
+        // Bu bilgisayarda hiç olmamış kaydın izi de tutulur: daha eski hâli sonradan gelirse geri gelmez.
+        if ((d.silinenler.get(id) ?? -1) < zaman) {
+          d.silinenler.set(id, zaman);
+          degisti = true;
+        }
+        if (!yerel) continue;
+        harita.delete(id);
+        d.gonderilecek.delete(id);
+        this.sonUyari.delete(id);
+        degisti = true;
+      }
+      eklenen = 0;
+      for (const h of kayitlar) {
+        const iz = d.silinenler.get(h.id);
+        if (iz !== undefined && iz >= sonDegisim(h)) continue;
+        const yerel = harita.get(h.id);
+        if (yerel ? !yeniMi(h, yerel) : harita.size >= HATIRLATICI_UST) continue;
+        if (!yerel) eklenen++;
+        else if (yerel.zaman !== h.zaman || yerel.ertelendi !== h.ertelendi || yerel.tamamlandi !== h.tamamlandi) this.sonUyari.delete(h.id);
+        harita.set(h.id, h);
+        d.silinenler.delete(h.id);
+        d.gonderilecek.delete(h.id);
+        degisti = true;
+      }
+      return degisti ? { ...d, liste: [...harita.values()] } : null;
     }).then(() => eklenen);
   }
 
-  /** `f`, yazmadan hemen önce o anki listeyle çalışır; aynı listeyi döndürürse hiçbir şey yazılmaz. */
+  /** Bütün hatırlatıcılar ve silinenlerin izleri: yeni ya da uzun süre kapalı kalmış bilgisayara geçmiş paketiyle gider. */
+  async hepsiniVer(): Promise<HatirlaticiDegisimi> {
+    await this.hazirla();
+    return { kayitlar: this.liste, silinenler: [...this.silinenler].map(([id, zaman]) => ({ id, zaman })) };
+  }
+
+  /** Öteki bilgisayarlara henüz gitmemiş değişiklikler; yoksa null. Sunucu alınca `gonderildi` ile düşülür. */
+  bekleyenDegisim(): HatirlaticiDegisimi | null {
+    if (this.gonderilecek.size === 0) return null;
+    const kayitlar = this.liste.filter((h) => this.gonderilecek.has(h.id));
+    const olan = new Set(kayitlar.map((h) => h.id));
+    const silinenler = [...this.gonderilecek].flatMap((id) => {
+      const zaman = this.silinenler.get(id);
+      return zaman === undefined || olan.has(id) ? [] : [{ id, zaman }];
+    });
+    return { kayitlar, silinenler };
+  }
+
+  /** Gönderilen değişikliği sunucu aldı: o arada yeniden değişmemiş olanlar artık gönderilmez. */
+  gonderildi(giden: HatirlaticiDegisimi): Promise<void> {
+    return this.yaz((d) => {
+      const simdiki = new Map(d.liste.map((h) => [h.id, h]));
+      let degisti = false;
+      for (const h of giden.kayitlar) {
+        const s = simdiki.get(h.id);
+        if (s && sonDegisim(s) === sonDegisim(h) && d.gonderilecek.delete(h.id)) degisti = true;
+      }
+      for (const i of giden.silinenler) if (!simdiki.has(i.id) && d.silinenler.get(i.id) === i.zaman && d.gonderilecek.delete(i.id)) degisti = true;
+      return degisti ? d : null;
+    });
+  }
+
+  /**
+   * `f`, yazmadan hemen önce o anki listeyle çalışır; aynı listeyi döndürürse hiçbir şey yazılmaz. Değişen kayda son
+   * değişiklik anı yazılır, silinenin izi tutulur; ikisi de öteki bilgisayarlara gönderilmek üzere işaretlenir.
+   */
   private degistir(f: (liste: Hatirlatici[], simdi: number) => Hatirlatici[]): Promise<void> {
+    return this.yaz((d, simdi) => {
+      const yeni = f(d.liste, simdi);
+      if (yeni === d.liste) return null;
+      const eski = new Map(d.liste.map((h) => [h.id, h]));
+      const kalan = new Set<string>();
+      const liste = yeni.map((h) => {
+        kalan.add(h.id);
+        if (eski.get(h.id) === h) return h;
+        d.gonderilecek.add(h.id);
+        d.silinenler.delete(h.id);
+        return { ...h, degisti: simdi };
+      });
+      for (const id of eski.keys())
+        if (!kalan.has(id)) {
+          d.silinenler.set(id, simdi);
+          d.gonderilecek.add(id);
+        }
+      return { ...d, liste };
+    }, true);
+  }
+
+  /**
+   * Değişiklikler sırayla yürür: `f` durumun kopyasıyla çalışır (null: değişiklik yok), sonuç dosyaya yazılır, yazma
+   * başarılıysa bellekte de geçerli olur. `yerel`: değişiklik bu bilgisayarda yapıldı, öteki bilgisayarlara gidecek.
+   */
+  private yaz(f: (d: Durum, simdi: number) => Durum | null, yerel = false): Promise<void> {
     return (this.sira = this.sira
       .catch(() => {})
       .then(async () => {
         await this.hazirla();
         if (this.kapali) throw new Error('Oturum kapalı');
-        const yeni = f(this.liste, this.simdi());
-        if (yeni === this.liste) return;
-        await atomikYaz(this.yol, yerelSifrele(JSON.stringify(yeni), this.anahtar));
-        this.liste = yeni;
-        this.b.degisti();
-        this.yoklaVeKur();
+        const simdi = this.simdi();
+        const d = f({ liste: this.liste, silinenler: new Map(this.silinenler), gonderilecek: new Set(this.gonderilecek) }, simdi);
+        if (!d) return;
+        // Eski izler düşer; en çok SILINEN_UST iz kalır (en yenileri).
+        const izler = [...d.silinenler].filter(([, z]) => simdi - z < SILINEN_OMUR_MS).sort((a, b) => b[1] - a[1]).slice(0, SILINEN_UST);
+        const silinenler = new Map(izler);
+        const olan = new Set(d.liste.map((h) => h.id));
+        const gonderilecek = new Set([...d.gonderilecek].filter((id) => silinenler.has(id) || olan.has(id)));
+        const dosya = { kayitlar: d.liste, silinenler: izler.map(([id, zaman]) => ({ id, zaman })), gonderilecek: [...gonderilecek] };
+        await atomikYaz(this.yol, yerelSifrele(JSON.stringify(dosya), this.anahtar));
+        const listeDegisti = d.liste !== this.liste;
+        this.liste = d.liste;
+        this.silinenler = silinenler;
+        this.gonderilecek = gonderilecek;
+        if (listeDegisti) {
+          this.b.degisti();
+          this.yoklaVeKur();
+        }
+        if (yerel && gonderilecek.size > 0) this.b.esitle?.();
       }));
   }
 

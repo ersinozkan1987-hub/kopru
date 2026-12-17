@@ -207,8 +207,9 @@ export class MesajHatti {
       const alici = this.b.anahtarlar(b.sohbetId);
       const digerCihazlarim = (this.b.anahtarlar(ben.kullanici_id) ?? []).filter((c) => c.cihaz_id !== ben.cihaz_id);
       const i = b.icerik;
-      // Geçmiş aktarımı yalnızca kendi hedef cihazıma, geçmiş isteği kendi öteki cihazlarımın hepsine gider.
-      const kendime = i.tur === 'gecmis' || i.tur === 'gecmis_iste';
+      // Geçmiş aktarımı yalnızca kendi hedef cihazıma; geçmiş isteği ve hatırlatıcı değişikliği kendi öteki cihazlarımın
+      // hepsine gider.
+      const kendime = i.tur === 'gecmis' || i.tur === 'gecmis_iste' || i.tur === 'hatirlatici';
       if (!kendime && !alici) return this.sonraDene();
       if (!kendime && !alici!.some((c) => c.kullanici_id !== ben.kullanici_id)) {
         // Kendi hesabıma adresli içeriği okuyabilecek başka kimse hiç olmayacak: beklemez. Aşağıdaki "yalnızca kendi
@@ -227,7 +228,8 @@ export class MesajHatti {
         : yalnizAliciya
           ? alici!
           : [...alici!, ...digerCihazlarim];
-      if (hedefler.length === 0) return this.sonraDene();
+      // Öteki bilgisayarım kalmadıysa hatırlatıcı değişikliği beklemez: sonradan eklenen bilgisayar hepsini geçmişle alır.
+      if (hedefler.length === 0) return i.tur === 'hatirlatici' ? this.birak(mesajId, b) : this.sonraDene();
 
       const metin = new TextEncoder().encode(JSON.stringify(b.icerik));
       const kopyalar: { cihaz_id: number; govde: string }[] = [];

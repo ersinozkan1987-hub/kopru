@@ -2,7 +2,7 @@
 // Tipler gerçek arayüzle aynıdır: Api değişirse tip denetimi burada da uyarır, görüntüler yeniden alınır.
 import type { Cihazim, Duyuru, Grup, GrupAyrinti, ListeKisi, Vakif, Yetki, YonetimOzeti, YoneticiOzeti, YoneticilerOzeti } from '@sydv/shared';
 import { KOSUL_SURUM } from '@sydv/shared';
-import { okunmamisToplami, type Api, type Asama, type Bekleme, type Ben, type GecmisKayit, type KisiListesi, type Olay } from '../src/ortak';
+import { okunmamisToplami, type Api, type Asama, type Bekleme, type Ben, type GecmisKayit, type KilitNedeni, type KisiListesi, type Olay } from '../src/ortak';
 import { ilkZaman, type Hatirlatici, type HatirlaticiGirdi } from '../src/hatirlatma';
 
 const DERINCE: Vakif = { id: 1, ad: 'DERİNCE', ilce: 'DERİNCE', il: 'KOCAELİ' };
@@ -325,8 +325,8 @@ const YONETICILER: YoneticilerOzeti = {
 };
 
 const CIHAZLAR: Cihazim[] = [
-  { id: 1, ad: 'DERINCE-PC-02', olusturma: once(60 * 24 * 40), son_gorulme: once(1), bu: true, bagli: true },
-  { id: 2, ad: 'EV-DIZUSTU', olusturma: once(60 * 24 * 9), son_gorulme: once(60 * 14), bu: false, bagli: false },
+  { id: 1, ad: 'DERINCE-PC-02', olusturma: once(60 * 24 * 40), son_gorulme: once(1), bu: true, bagli: true, etkin: true },
+  { id: 2, ad: 'EV-DIZUSTU', olusturma: once(60 * 24 * 9), son_gorulme: once(60 * 14), bu: false, bagli: false, etkin: false },
 ];
 
 export function sahteApi(q: URLSearchParams): Api {
@@ -352,6 +352,19 @@ export function sahteApi(q: URLSearchParams): Api {
     kisiler: async () => LISTE,
     // Kilit ekranında "3 yeni mesaj bekliyor" yazar.
     okunmamisSayisi: async () => okunmamisToplami(LISTE),
+    // Kilit ekranı: ?neden=bosta|ekran|elle (yoksa açılış), ?hak=1..5 (kalan yanlış PIN hakkı), ?etkin=EV-DIZUSTU (Köprü
+    // öteki bilgisayarda kullanılıyor), ?diger=yok (PIN'imi unuttum: öteki bilgisayar bilinmiyor).
+    kilitBilgisi: async () => ({
+      ben: { ad: ben.ad, soyad: ben.soyad, vakif: ben.vakif.ad, foto: null },
+      neden: (q.get('neden') as KilitNedeni | null) ?? 'acilis',
+      bostaDk: 15,
+      mesaj: okunmamisToplami(LISTE),
+      duyuru: 1,
+      hatirlatici: 2,
+      kalanHak: Number(q.get('hak')) || 5,
+      baska: q.get('etkin'),
+      diger: q.get('diger') === 'yok' ? null : 'EV-DIZUSTU',
+    }),
     kisi: async (id) => KISILER.find((k) => k.id === id) ?? null,
     ara: async () => ({ kisiler: [ZEYNEP, ELIF], vakiflar: [{ ...KORFEZ, personel_sayisi: 3 }] }),
     vakifPersonel: async () => [

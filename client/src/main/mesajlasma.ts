@@ -9,6 +9,7 @@ import {
   gorunmezleriAt,
   grupMu,
   grupSohbeti,
+  HATIRLATICI_PARCA_UST,
   IcerikSema,
   ONIZLEME_BICIM,
   ONIZLEME_UST,
@@ -31,6 +32,7 @@ import { AnahtarDefteri } from './anahtarlar';
 import { kimlikYaz, type Kimlik } from './depo';
 import { DUZENLEME_UST, GecmisPaketSema, type DepoKayit, type Gecmis, type GecmisPaketi } from './gecmis';
 import { yutVeKaydet } from './gunluk';
+import type { HatirlaticiDegisimi } from './hatirlatici';
 import type { KisiDeposu } from './kisiDeposu';
 import { dosyaCoz, dosyaCozBellege, dosyaSifrele, guvenlikNumarasi, paketCoz, paketSifrele, ZarfHatasi } from './kripto';
 import { MesajHatti, TOPLU_UST } from './mesajHatti';
@@ -85,6 +87,31 @@ const SAAT_PAYI_MS = 5 * 60 * 1000;
  * ileri tarihli mesajlar sohbetin sonuna yapışıp gerçek mesajları görünen pencerenin dışına iter, geri tarihli mesaj eski
  * yazışmanın arasına girer, düzenleme ve silme süreleri de gönderenin saatine kalırdı.
  */
+/** Hatırlatıcı eşitleme mesajının içerik boyu (bayt): şifrelenip zarf sınırına (64 000 karakter) rahatça sığar. */
+const HATIRLATICI_PARCA_BAYT = 24_000;
+
+/** Hatırlatıcı değişikliğini zarfa sığan parçalara böler: önce silinenlerin izleri, sonra kayıtlar. */
+export function hatirlaticiParcalari(d: HatirlaticiDegisimi): HatirlaticiDegisimi[] {
+  const parcalar: HatirlaticiDegisimi[] = [];
+  let p: HatirlaticiDegisimi = { kayitlar: [], silinenler: [] };
+  let boy = 0;
+  const ekle = (oge: unknown, koy: () => void) => {
+    const bayt = Buffer.byteLength(JSON.stringify(oge));
+    const sayi = p.kayitlar.length + p.silinenler.length;
+    if (sayi > 0 && (boy + bayt > HATIRLATICI_PARCA_BAYT || sayi >= HATIRLATICI_PARCA_UST)) {
+      parcalar.push(p);
+      p = { kayitlar: [], silinenler: [] };
+      boy = 0;
+    }
+    koy();
+    boy += bayt;
+  };
+  for (const s of d.silinenler) ekle(s, () => p.silinenler.push(s));
+  for (const k of d.kayitlar) ekle(k, () => p.kayitlar.push(k));
+  if (p.kayitlar.length + p.silinenler.length > 0) parcalar.push(p);
+  return parcalar;
+}
+
 function sunucuZamani(z: Zarf): string {
   const t = Date.parse(z.zaman);
   return new Date(Number.isNaN(t) ? Date.now() : t).toISOString();
@@ -109,10 +136,12 @@ export interface MesajBaglami {
   gruplariGetir: () => Promise<void>;
   /** Geçmiş içe alındıktan sonra sohbet listesini yeniden kurar. */
   listeyiYenile: () => Promise<void>;
-  /** Bu bilgisayarın hatırlatıcıları: taşınmada geçmiş paketine girer. */
-  hatirlaticilar: () => Promise<unknown[]>;
-  /** Taşınılan bilgisayardan gelen hatırlatıcıları ekler; eklenen sayısını döndürür. */
-  hatirlaticilariIceAl: (liste: unknown[]) => Promise<number>;
+  /** Bütün hatırlatıcılar ve silinenlerin izleri: her geçmiş paketine girer. */
+  hatirlaticilar: () => Promise<HatirlaticiDegisimi>;
+  /** Kendi öteki bilgisayarımdan gelen hatırlatıcıları birleştirir; yeni eklenen sayısını döndürür. */
+  hatirlaticilariBirlestir: (d: { kayitlar?: unknown; silinenler?: unknown }) => Promise<number>;
+  /** Gönderilen hatırlatıcı değişikliğini sunucu aldı. */
+  hatirlaticiGonderildi: (d: HatirlaticiDegisimi) => void;
 }
 
 /**
@@ -134,6 +163,8 @@ export class Mesajlasma {
   private readonly yenidenGiden = new Set<string>();
   /** İşlenen partide gelen mesajların bildirimleri: sohbet → son bildirim ve sohbetin okunmamış sayısı. Parti bitince çıkarılır. */
   private readonly partiBildirimleri = new Map<number, { sohbetId: number; baslik: string; metin: string; sayi: number }>();
+  /** Gönderilen hatırlatıcı değişiklikleri: mesaj kimliği → parça. Sunucu alınca hatırlatıcı servisine bildirilir. */
+  private readonly hatirlaticiOnaylari = new Map<string, HatirlaticiDegisimi>();
 
   constructor(private readonly b: MesajBaglami) {
     this.anahtarlar = new AnahtarDefteri({
@@ -233,6 +264,11 @@ export class Mesajlasma {
 
   /** Sunucu zarfı aldı. */
   gonderildi(mesajId: string) {
+    const parca = this.hatirlaticiOnaylari.get(mesajId);
+    if (parca) {
+      this.hatirlaticiOnaylari.delete(mesajId);
+      this.b.hatirlaticiGonderildi(parca);
+    }
     return this.hat.gonderildi(mesajId);
   }
 
@@ -443,17 +479,11 @@ export class Mesajlasma {
         if (i.grup !== undefined) {
           if (!kendi) return this.uyeDurumu(i.grup, gonderen, i.mesaj_idler, 'okundu');
           // Grubu kendi diğer cihazımda okudum.
-          const s = grupSohbeti(i.grup);
-          await this.yondekileriIlerlet(s, i.mesaj_idler, 'gelen', 'okundu');
-          this.kisiler.okundu(s);
-          return this.b.kisileriYay();
+          return this.otekiBilgisayardaOkundu(grupSohbeti(i.grup), i.mesaj_idler);
         }
         // Karşı taraf okudu → giden mesajlarım; kendi diğer cihazımda okudum → gelen mesajlar.
-        await this.yondekileriIlerlet(sohbetId, i.mesaj_idler, kendi ? 'gelen' : 'giden', 'okundu');
-        if (kendi) {
-          this.kisiler.okundu(sohbetId);
-          this.b.kisileriYay();
-        }
+        if (kendi) return this.otekiBilgisayardaOkundu(sohbetId, i.mesaj_idler);
+        await this.yondekileriIlerlet(sohbetId, i.mesaj_idler, 'giden', 'okundu');
       },
       // Karşı cihaz mesajımı çözemedi: mesajı şifreleyen cihaz bensem, sunucuya ulaşmış kaydı bir kez yeniden gönderirim.
       // Grup mesajı gruba yeniden gider; mesajı almış olanlar ikinci kopyayı kaydetmez.
@@ -483,6 +513,12 @@ export class Mesajlasma {
       },
       // Uzun süre kapalı kalan öteki bilgisayarım kaçırdığı mesajları istiyor. Bu bilgisayarda henüz "Tanıyorum" denmemiş
       // bilgisayara geçmiş gönderilmez. Paketin hazırlanması sunucu mesajları kuyruğunu bekletmesin diye ayrı yürür.
+      // Kendi öteki bilgisayarımda hatırlatıcılar değişti. Dosya o an okunamazsa zarf geçici hatayla ertelenir.
+      hatirlatici: async (i) => {
+        const ben = this.kimlik;
+        if (!kendi || sohbetId !== ben.kullanici_id || gonderenCihaz === ben.cihaz_id) return;
+        await this.b.hatirlaticilariBirlestir(i);
+      },
       gecmis_iste: async (i) => {
         const ben = this.kimlik;
         if (!kendi || sohbetId !== ben.kullanici_id || gonderenCihaz === ben.cihaz_id) return;
@@ -524,6 +560,17 @@ export class Mesajlasma {
   }
 
   /** Sohbetteki verilen mesajlardan `yon` yönünde olanların durumunu ilerletir. */
+  /**
+   * Kendi öteki bilgisayarımda okudum: mesajlar burada da okundu olur, okunmamış sayısı geçmişte okunmamış kalanlara
+   * iner (o arada gelip orada henüz okunmamış olanlar sayılmaya devam eder). Sayı sıfırlanınca bildirim kapanır, simge
+   * söner (ana süreç, kişi listesi olayıyla).
+   */
+  private async otekiBilgisayardaOkundu(sohbetId: number, mesajIdler: string[]) {
+    await this.yondekileriIlerlet(sohbetId, mesajIdler, 'gelen', 'okundu');
+    this.kisiler.okunmamisSinirla(sohbetId, (await this.g.okunmamislar(sohbetId)).length);
+    this.b.kisileriYay();
+  }
+
   private async yondekileriIlerlet(sohbetId: number, mesajIdler: string[], yon: 'gelen' | 'giden', durum: 'teslim' | 'okundu') {
     for (const id of mesajIdler) if ((await this.g.bul(sohbetId, id))?.yon === yon) await this.durumGuncelle(sohbetId, id, durum);
   }
@@ -652,10 +699,12 @@ export class Mesajlasma {
       if (kayitlar.length > 0) paket.sohbetler.push({ id, kayitlar });
     }
     const sayi = paket.sohbetler.reduce((t, s) => t + s.kayitlar.length, 0);
-    if (sayi === 0 && !s.tasinma) return 0;
-    // Taşınmada hatırlatıcılar da gider: bu bilgisayardaki oturum kapanınca onlar da silinir. Okunamazlarsa aktarım
-    // yapılmaz (eski oturum da kapanmaz); kullanıcı "Geçmişi yeniden gönder" ile yeniden dener.
-    if (s.tasinma) paket.hatirlaticilar = await this.b.hatirlaticilar();
+    // Hatırlatıcılar her pakette gider (alan, kendisindekilerle birleştirir). Okunamazlarsa aktarım yapılmaz (taşınmada
+    // eski oturum da kapanmaz); kullanıcı "Geçmişi yeniden gönder" ile yeniden dener.
+    const h = await this.b.hatirlaticilar();
+    if (sayi === 0 && !s.tasinma && h.kayitlar.length === 0 && h.silinenler.length === 0) return 0;
+    paket.hatirlaticilar = h.kayitlar;
+    paket.hatirlatici_silinenler = h.silinenler;
     const { anahtar, sifreli } = paketSifrele(gzipSync(Buffer.from(JSON.stringify(paket))));
     if (sifreli.length > DOSYA_UST_SINIR) throw new Error('Geçmiş tek seferde aktarılamayacak kadar büyük');
     const { dosya_id } = await this.ag.ikiliGonder<{ dosya_id: string }>('/api/dosya', 'POST', sifreli, 'application/octet-stream');
@@ -698,18 +747,38 @@ export class Mesajlasma {
       }
     if (sayi > 0) await this.b.listeyiYenile();
     if (kuyruga > 0) this.hat.hepsiniDene();
+    // Hatırlatıcılar da (taşınmada eski oturum kapanmadan önce) bu bilgisayardakilerle birleştirilir.
+    const hatirlatici =
+      paket.hatirlaticilar || paket.hatirlatici_silinenler
+        ? await this.b.hatirlaticilariBirlestir({ kayitlar: paket.hatirlaticilar, silinenler: paket.hatirlatici_silinenler })
+        : 0;
+    const alinan = [sayi > 0 && `${sayi} mesaj`, hatirlatici > 0 && `${hatirlatici} hatırlatıcı`].filter(Boolean).join(' ve ');
     if (tasinan !== null) {
-      // Hatırlatıcılar da eski oturum kapanmadan önce alınır; yalnızca taşınmada kabul edilir.
-      const hatirlatici = paket.hatirlaticilar ? await this.b.hatirlaticilariIceAl(paket.hatirlaticilar) : 0;
       await this.ag.istek(`/api/cihaz/${tasinan}`, 'DELETE');
-      const alinan = [sayi > 0 && `${sayi} mesaj`, hatirlatici > 0 && `${hatirlatici} hatırlatıcı`].filter(Boolean).join(' ve ');
       this.b.bildirim({
         sohbetId: SOHBETSIZ,
         baslik: 'Hesabınız bu bilgisayara taşındı',
         metin: `Eski bilgisayarınızdaki oturum kapatıldı.${alinan ? ` ${alinan} bu bilgisayara alındı.` : ''}`,
       });
-    } else if (sayi > 0)
-      this.b.bildirim({ sohbetId: SOHBETSIZ, baslik: 'Mesaj geçmişiniz aktarıldı', metin: `Diğer bilgisayarınızdan ${sayi} mesaj bu bilgisayara alındı.` });
+    } else if (alinan)
+      this.b.bildirim({ sohbetId: SOHBETSIZ, baslik: 'Mesaj geçmişiniz aktarıldı', metin: `Diğer bilgisayarınızdan ${alinan} bu bilgisayara alındı.` });
+  }
+
+  /**
+   * Hatırlatıcı değişikliklerini hesabın öteki bilgisayarlarına uçtan uca şifreli gönderir; zarf sınırına sığsın diye
+   * parçalara bölünür. Sunucu bir parçayı alınca `hatirlaticiGonderildi` çağrılır. Öteki bilgisayar yoksa gönderilecek
+   * kimse yoktur, değişiklik gitmiş sayılır (sonradan eklenen bilgisayar hepsini geçmiş paketiyle alır). Gönderilemeyen
+   * (bağlantı yok, program kapandı) değişiklik hatırlatıcı dosyasında bekler, bir sonraki gönderimde yeniden gider.
+   */
+  async hatirlaticiGonder(d: HatirlaticiDegisimi) {
+    const ben = this.kimlik;
+    const cihazlar = await this.anahtarlar.getir(ben.kullanici_id);
+    if (!cihazlar.some((c) => c.cihaz_id !== ben.cihaz_id)) return this.b.hatirlaticiGonderildi(d);
+    for (const parca of hatirlaticiParcalari(d)) {
+      const icerik = this.icerikOlustur(ben.kullanici_id, { tur: 'hatirlatici', ...parca });
+      this.hatirlaticiOnaylari.set(icerik.mesaj_id, parca);
+      void this.hat.gonder(ben.kullanici_id, icerik);
+    }
   }
 
   /* ---------- Gönderme ---------- */

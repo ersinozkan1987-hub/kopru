@@ -15,6 +15,7 @@ import {
   kayitOl,
   kendiDurumu,
   kilidiAc,
+  kilitEkrani,
   kisiDurumu,
   kisiSatiri,
   mesajYaz,
@@ -483,14 +484,14 @@ describe('durum ve kilit', () => {
   it('kilitliyken gelen mesajın bildirimi içeriği göstermez; PIN girilince mesaj okunur', async () => {
     const once = (await ayse.bildirimler()).length;
     await ayse.ekraniKilitle();
-    await ayse.ana.getByRole('heading', { name: 'Tekrar hoş geldiniz' }).waitFor();
+    await kilitEkrani(ayse).waitFor();
     await mesajYaz(burakinSohbeti, 'Gizli kalmalı');
     await expect.poll(async () => (await ayse.bildirimler()).length).toBeGreaterThan(once);
     expect(JSON.stringify((await ayse.bildirimler()).slice(once))).not.toContain('Gizli kalmalı');
     // Kilit ekranı kaç mesajın beklediğini yazar; kimden geldiğini ve metnini yazmaz. Sayı başlıkta da durur.
-    const bekleyen = ayse.ana.locator('.bekleyen-mesaj');
+    const bekleyen = kilitEkrani(ayse).getByRole('list', { name: 'Bekleyenler' }).getByRole('listitem').filter({ hasText: 'yeni mesaj' });
     await bekleyen.waitFor();
-    expect(await bekleyen.textContent()).toBe('1 yeni mesaj bekliyor');
+    expect(await bekleyen.innerText()).toMatch(/^1\s+yeni mesaj$/);
     expect(await ayse.ana.locator('body').innerText()).not.toMatch(/Burak|Gizli/);
     expect(await ayse.anaBaslik()).toBe('(1) Köprü');
     await kilidiAc(ayse);
@@ -505,7 +506,7 @@ describe('durum ve kilit', () => {
     await expect.poll(() => burak.bildirimler()).toContainEqual(acik);
     expect(await burak.kapananBildirimler()).not.toContainEqual(acik);
     await burak.ekraniKilitle();
-    await burak.ana.getByRole('heading', { name: 'Tekrar hoş geldiniz' }).waitFor();
+    await kilitEkrani(burak).waitFor();
     expect(await burak.kapananBildirimler()).toContainEqual(acik);
     await kilidiAc(burak);
     burakinSohbeti = await sohbetAc(burak, 'Ayşe DENEME');
@@ -515,7 +516,7 @@ describe('durum ve kilit', () => {
 
   it('kilitliyken sayfadan gelen giriş isteği geri çevrilir: kilit PIN girilmeden açılmaz, yazışma okunamaz', async () => {
     await ayse.ekraniKilitle();
-    await ayse.ana.getByRole('heading', { name: 'Tekrar hoş geldiniz' }).waitFor();
+    await kilitEkrani(ayse).waitFor();
     // Giriş kanalı kilit denetiminden geçmez (giriş ekranı kilitsiz çalışır); hesabı olan programda çekirdek geri çevirir.
     // Eski sürümde bu istek kimliği yenisiyle değiştirip açık duran oturumu PIN'siz kullanılır kılıyordu.
     const giris = await ayse.ana.evaluate(
@@ -661,7 +662,7 @@ describe('hatırlatıcılar', () => {
     const once = (await burak.bildirimler()).length;
     await kur(burak.ana, 'Gizli iş', 3000);
     await burak.ekraniKilitle();
-    await burak.ana.getByRole('heading', { name: 'Tekrar hoş geldiniz' }).waitFor();
+    await kilitEkrani(burak).waitFor();
     await listeKapandi;
     await expect.poll(async () => (await burak.bildirimler()).slice(once), { timeout: 15_000 }).toEqual([{ baslik: 'Hatırlatıcı', metin: 'Zamanı gelen hatırlatıcınız var' }]);
     expect(hatirlatmaAcik(burak)).toBe(false);
@@ -918,30 +919,33 @@ describe('ikinci bilgisayar', () => {
     ayse2 = await programAc(sunucu);
     const kod = await ikinciBilgisayariEkle(ayse2, ayse, AYSE);
     expect((await ayse.bildirimler()).slice(once)).toContainEqual({ baslik: 'Yeni giriş isteği', metin: expect.stringContaining('adlı bilgisayardan hesabınıza giriş') });
-    await durumSec(ayse, 'cevrimici');
     expect(kod.yenideki).toMatch(/^\d{6}$/);
     expect(kod.eskideki).toBe(kod.yenideki);
     // Onay penceresi iki bilgisayarın da kullanılacağını varsayar; taşınma ayrıca seçilir.
     expect(kod.varsayilan).toBe('ikisi');
     await ayse2.ana.locator('.profil-ad', { hasText: 'Ayşe DENEME' }).waitFor();
+    // Köprü artık yeni bilgisayarda kullanılıyor: ilki kilitlenir, kilit ekranı nerede kullanıldığını yazar.
+    const nerede = (p: Program) => kilitEkrani(p).getByRole('heading', { name: 'Köprü başka bilgisayarda açık' });
+    await nerede(ayse).waitFor();
+    // İlk bilgisayarda PIN girilince Köprü orada kullanılır, ikincisi kilitlenir.
+    await kilidiAc(ayse);
+    await nerede(ayse2).waitFor();
+    await durumSec(ayse, 'cevrimici');
     await kendiDurumu(ayse, 'cevrimici');
-    await kendiDurumu(ayse2, 'cevrimici');
   });
 
   it('başka bilgisayarımdan eklenen bilgisayarın uyarısı ana pencerede durur: kilit açılınca da görünür, "Tanıyorum" ile kalkar', async () => {
     const serit = (p: Program) => p.ana.getByRole('button', { name: /Hesabınıza yeni bir bilgisayar eklendi/ });
-    // Üçüncü bilgisayarı ilk bilgisayar PIN ile onaylar: o uyarılmaz, hesabın öteki bilgisayarı uyarılır.
+    // Üçüncü bilgisayarı ilk bilgisayar PIN ile onaylar: o uyarılmaz, hesabın öteki bilgisayarı uyarılır. Köprü
+    // ikincide kullanılmıyor (kilitli), güvenlik bildirimi yine de çıkar.
     const ayse3 = await programAc(sunucu);
     try {
       await ikinciBilgisayariEkle(ayse3, ayse, AYSE);
-      await serit(ayse2).waitFor();
-      expect(await ayse2.bildirimler()).toContainEqual({ baslik: 'Yeni bilgisayar', metin: expect.stringContaining('oturumunu kapatın') });
+      await expect.poll(() => ayse2.bildirimler()).toContainEqual({ baslik: 'Yeni bilgisayar', metin: expect.stringContaining('oturumunu kapatın') });
       await ayse3.ana.locator('.profil-ad', { hasText: 'Ayşe DENEME' }).waitFor();
-      expect(await serit(ayse).count()).toBe(0);
       expect((await ayse.bildirimler()).map((b) => b.baslik)).not.toContain('Yeni bilgisayar');
 
-      // Bildirim gözden kaçmış olabilir (bilgisayar kilitliydi): uyarı kilit açılınca da yerindedir.
-      await ayse2.ekraniKilitle();
+      // Bildirim gözden kaçmış olabilir: uyarı kilit açılınca da yerindedir.
       await kilidiAc(ayse2);
       await serit(ayse2).click();
       const pencere = ayse2.ana.getByRole('dialog', { name: 'Bilgisayarlarım' });
@@ -952,6 +956,9 @@ describe('ikinci bilgisayar', () => {
       expect(await pencere.locator('.etiket.uyari').count()).toBe(0);
       await pencere.locator('.dugmeler').getByRole('button', { name: 'Kapat' }).click();
       await kendiDurumu(ayse2, 'cevrimici');
+      // Sonraki testler ilk bilgisayarı kullanır; onu onaylayan bilgisayar uyarılmamıştır.
+      await kilidiAc(ayse);
+      expect(await serit(ayse).count()).toBe(0);
       await kendiDurumu(ayse, 'cevrimici');
     } finally {
       await ayse3.kapat();

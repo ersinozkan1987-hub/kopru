@@ -176,7 +176,7 @@ export function HatirlaticiPenceresi() {
         })}
         <p className="hp-gizlilik">
           <Ikon ad="kilit" boyut={14} />
-          <span>Bu bilgisayarda şifreli durur, sunucuda tutulmaz; yeni bilgisayara taşınırken onunla gider. Köprü kapalıyken hatırlatma gelmez.</span>
+          <span>Bilgisayarlarınız arasında şifreli eşitlenir, sunucuda tutulmaz. Hatırlatma, Köprü’yü kullandığınız bilgisayarda gelir; Köprü kapalıyken gelmez.</span>
         </p>
       </nav>
 

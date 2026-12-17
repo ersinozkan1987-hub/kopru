@@ -397,6 +397,18 @@ function CihazIstegiOnayi({ istek, kapat }: { istek: CihazIstegi; kapat: () => v
     return (
       <PinPenceresi
         baslik="Girişi onaylamak için PIN"
+        ozet={
+          <div className="pin-ozet">
+            <div>
+              <small>Bilgisayar</small>
+              <b>{istek.ad}</b>
+            </div>
+            <div>
+              <small>Onay kodu</small>
+              <b className="kod">{`${istek.kod.slice(0, 3)} ${istek.kod.slice(3)}`}</b>
+            </div>
+          </div>
+        }
         kapat={pinKapat}
         islem={async (p) => {
           const r = await api.cihazOnayla(istek.id, tasin, p);
@@ -433,7 +445,7 @@ function CihazIstegiOnayi({ istek, kapat }: { istek: CihazIstegi; kapat: () => v
           <input type="radio" name="tasinma" checked={!tasin} onChange={() => setTasin(false)} />
           <span>
             <b>İki bilgisayarı da kullanacağım</b>
-            <small>İkisinde de oturum açık kalır.</small>
+            <small>İkisi de hesabınızda kalır. Köprü hangisinde PIN girerseniz orada kullanılır, öteki kilitlenir.</small>
           </span>
         </label>
         <label className="secim">

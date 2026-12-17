@@ -171,6 +171,48 @@ export interface SecilenDosya {
 
 export type PinSonucu = { ok: true } | { ok: false; kalan: number; kaldirildi: boolean };
 
+/** Yanlış PIN hakkı: dolunca bu bilgisayardaki kullanıcı kaldırılır. */
+export const PIN_HAK = 5;
+
+/** Tahmin edilmesi kolay PIN'leri reddeder; uygunsa null. PIN belirleme ekranı da aynı kuralla anında uyarır. */
+export function pinUygunsuz(pin: string): string | null {
+  if (!/^\d{4}$/.test(pin)) return 'PIN 4 rakamdan oluşmalı';
+  if (/^(\d)\1{3}$/.test(pin)) return 'PIN dört aynı rakam olamaz';
+  const r = [...pin].map(Number);
+  const artan = r.every((x, i) => i === 0 || x === (r[i - 1]! + 1) % 10);
+  const azalan = r.every((x, i) => i === 0 || x === (r[i - 1]! + 9) % 10);
+  if (artan || azalan) return 'PIN ardışık rakamlar olamaz (ör. 1234)';
+  return null;
+}
+
+/**
+ * Köprü neden kilitlendi: açılış, boşta kalma, Windows'un kilitlenmesi ya da uyku, kilit düğmesi, başka bilgisayarda
+ * PIN girilmesi. Kilit ekranı nedeni yazar.
+ */
+export type KilitNedeni = 'acilis' | 'bosta' | 'ekran' | 'elle' | 'baska';
+
+/**
+ * Kilit ekranının gösterdikleri. Kimin Köprü'sü olduğu (ad, vakıf, fotoğraf) ve bekleyenlerin yalnızca sayısı: kimden
+ * geldiği, metni ve hatırlatıcının başlığı PIN'den sonra görünür.
+ */
+export interface KilitBilgisi {
+  /** Oturum yoksa (kimlik okunamadı) null. */
+  ben: { ad: string; soyad: string; vakif: string; foto: string | null } | null;
+  neden: KilitNedeni;
+  /** Boşta kalınca kaç dakikada kilitlenir. */
+  bostaDk: number;
+  /** Okunmamış mesaj toplamı (bkz. okunmamisToplami), okunmamış duyuru, zamanı gelmiş hatırlatıcı. */
+  mesaj: number;
+  duyuru: number;
+  hatirlatici: number;
+  /** Kalan yanlış PIN hakkı (PIN_HAK'tan geriye; programı kapatıp açmak sıfırlamaz). */
+  kalanHak: number;
+  /** Köprü'nün şu an kullanıldığı başka bilgisayarın adı; bu bilgisayar etkinse null. */
+  baska: string | null;
+  /** Hesabın açık olduğu öteki bilgisayarlardan biri (PIN unutulunca geçmiş oradan gelir); bilinmiyorsa null. */
+  diger: string | null;
+}
+
 export interface SohbetOzeti {
   metin: string;
   zaman: string;
@@ -276,7 +318,11 @@ export type Olay =
   | ({ t: 'duyuru' } & DuyuruDegisimi)
   /** Hatırlatıcılar değişti ya da birinin zamanı geldi; liste yeniden alınır. */
   | { t: 'hatirlaticilar' }
-  | { t: 'baglanti'; bagli: boolean };
+  | { t: 'baglanti'; bagli: boolean }
+  /** Köprü hesabın bu adlı başka bilgisayarında kullanılıyor (`null`: bu bilgisayarda). Kilit ekranına da gider. */
+  | { t: 'etkin'; baska: string | null }
+  /** Kilit ekranının gösterdiği sayılardan biri değişti (yeni duyuru, hatırlatıcının zamanı geldi): yeniden sorulur. */
+  | { t: 'kilit' };
 
 export interface Api {
   asama(): Promise<Asama>;
@@ -449,6 +495,8 @@ export interface Api {
   okundu(id: number): Promise<void>;
   /** Okunmamış mesaj toplamı (bkz. okunmamisToplami); kilit ekranı da sorar. */
   okunmamisSayisi(): Promise<number>;
+  /** Kilit ekranının gösterdikleri (kim, neden kilitlendi, bekleyenlerin sayısı, kalan hak). */
+  kilitBilgisi(): Promise<KilitBilgisi>;
   /** Profil fotoğrafı (data URL) ya da null. */
   foto(id: number, surum: number): Promise<string | null>;
   /** Dosya seçtirir, küçültür ve yükler. */
@@ -483,7 +531,7 @@ export const KANALLAR = [
   'asama', 'surum', 'cikis', 'yeniSurum', 'simdiGuncelle', 'bildirimSesi', 'guncellemeDurumu', 'guncellemeTekrar',
   'pinOlustur', 'pinGir', 'pinDegistir', 'kilitle', 'bagli', 'kaldir', 'kosulKabul', 'hesapSil', 'ben', 'kisiler', 'kisi', 'ara', 'vakifPersonel', 'favoriEkle',
   'favoriCikar', 'engelle', 'engelKaldir', 'engellenenler', 'durumAyarla', 'sohbetAc', 'gecmis', 'mesajGonder',
-  'yenidenGonder', 'dosyalariGonder', 'yuklemeler', 'yuklemeIptal', 'dosyaKaydet', 'dosyaAc', 'fotografAc', 'fotografOku', 'okundu', 'okunmamisSayisi', 'foto', 'fotoDegistir', 'fotoKaldir', 'sohbetSil',
+  'yenidenGonder', 'dosyalariGonder', 'yuklemeler', 'yuklemeIptal', 'dosyaKaydet', 'dosyaAc', 'fotografAc', 'fotografOku', 'okundu', 'okunmamisSayisi', 'kilitBilgisi', 'foto', 'fotoDegistir', 'fotoKaldir', 'sohbetSil',
   'guvenlikNumarasi', 'bekleme', 'cihazIstekleri', 'cihazOnayla', 'cihazReddet', 'cihazlarim', 'yeniCihazlar', 'cihazlariTanidim', 'cihazKapat', 'gecmisAktar', 'ifadeBirak',
   'mesajDuzenle', 'mesajSil', 'herkestenSil', 'mesajIlet', 'sessizeAl', 'vakifAra', 'kodKullan', 'vakifDegistir', 'basvurum', 'basvurudanVazgec', 'yonetim',
   'basvuruOnayla', 'basvuruReddet', 'davetUret', 'davetIptal', 'uyeDuzelt', 'uyeCikar',
@@ -515,10 +563,13 @@ export const SOHBET_KANALLARI = [
 
 /**
  * Köprü kilitliyken (PIN beklenirken) çağrılabilen kanallar: kilit ekranı, güncelleme ve çıkış. `okunmamisSayisi`
- * yalnızca bir sayı verir (kaç mesaj bekliyor); kimden geldiği ve metni kilit açılmadan okunamaz.
+ * yalnızca bir sayı verir (kaç mesaj bekliyor); kimden geldiği ve metni kilit açılmadan okunamaz. `kilitBilgisi`
+ * kimin Köprü'sü olduğunu (ad, vakıf, fotoğraf), bekleyenlerin yalnızca sayısını ve hesabın öteki bilgisayarlarının adını
+ * verir (bkz. KilitBilgisi).
  */
 export const KILIT_KANALLARI = [
   'asama', 'surum', 'cikis', 'yeniSurum', 'simdiGuncelle', 'guncellemeDurumu', 'guncellemeTekrar', 'pinGir', 'kaldir', 'okunmamisSayisi',
+  'kilitBilgisi',
 ] as const satisfies readonly (typeof KANALLAR)[number][];
 
 /** Hatırlatıcıların penceresinin çağırabildiği kanallar: yalnızca hatırlatıcılar (kurar, düzenler, tamamlar, erteler, siler). */

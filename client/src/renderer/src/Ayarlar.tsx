@@ -353,7 +353,8 @@ export function Bilgisayarlarim({ kapat }: { kapat: () => void }) {
   return (
     <Pencerecik baslik="Bilgisayarlarım" kapat={kapat}>
       <p className="not">
-        Hesabınızın oturum açık olduğu bilgisayarlar (en çok {CIHAZ_UST}). Oturumunu kapattığınız bilgisayardan Köprü hesabınızı kaldırır, oradaki mesaj
+        Hesabınızın oturum açık olduğu bilgisayarlar (en çok {CIHAZ_UST}). Köprü aynı anda birinde kullanılır: PIN girdiğiniz bilgisayar
+        kullanılır, ötekiler kilitlenir ve bildirim göstermez. Oturumunu kapattığınız bilgisayardan Köprü hesabınızı kaldırır, oradaki mesaj
         geçmişini ve hatırlatıcıları siler; o bilgisayarda yeniden giriş yapmanız gerekir.
       </p>
       {hata && <HataKutusu metin={hata} />}
@@ -372,9 +373,10 @@ export function Bilgisayarlarim({ kapat }: { kapat: () => void }) {
           <div className="satir-orta">
             <div className="satir-ad">{c.ad}</div>
             <div className="alt-yazi">{c.bu ? 'Bu bilgisayar' : durum[c.id] || gorulme(c)}</div>
-            {yeni.includes(c.id) && (
-              <div style={{ marginTop: 4 }}>
-                <span className="etiket uyari">Yeni eklendi</span>
+            {(c.etkin || yeni.includes(c.id)) && (
+              <div style={{ marginTop: 4, display: 'flex', gap: 6 }}>
+                {c.etkin && <span className="etiket etkin">Şu an kullanılıyor</span>}
+                {yeni.includes(c.id) && <span className="etiket uyari">Yeni eklendi</span>}
               </div>
             )}
           </div>
@@ -382,7 +384,7 @@ export function Bilgisayarlarim({ kapat }: { kapat: () => void }) {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 'none' }}>
               <button
                 className="dugme ikincil kucuk"
-                title="Yazışmalar onayda kendiliğinden gider; eksik kaldıysa bu bilgisayardakileri şifreli tek paket olarak yeniden gönderir"
+                title="Yazışmalar ve hatırlatıcılar onayda kendiliğinden gider; eksik kaldıysa bu bilgisayardakileri şifreli tek paket olarak yeniden gönderir"
                 disabled={!!durum[c.id]}
                 onClick={() => aktar(c)}
               >

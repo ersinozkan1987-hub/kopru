@@ -43,6 +43,8 @@ export interface Hatirlatici extends HatirlaticiGirdi {
   /** Tek seferlik tamamlandı ya da tekrarın serisi bitti. */
   tamamlandi?: number;
   olusturma: number;
+  /** Son değişiklik anı: bilgisayarlar arasında eşitlenirken son değişiklik geçerli olur. Yoksa `olusturma`. */
+  degisti?: number;
 }
 
 export const ONEM_ADLARI: Record<Onem, string> = { normal: 'Normal', onemli: 'Önemli', acil: 'Acil' };

@@ -32,6 +32,12 @@ export interface Kimlik {
   tasinma?: number;
   /** Sunucuyla bağlantının en son kurulduğu ya da koptuğu an: uzun aradan sonra eksik mesajlar öteki bilgisayardan istenir. */
   son_baglanti?: string;
+  /**
+   * Köprü şu an hesabın bu adlı başka bilgisayarında kullanılıyor (orada PIN girildi): bu bilgisayar kilitlidir, bildirim
+   * ve hatırlatıcı uyarısı göstermez. Yoksa bu bilgisayar etkindir. Saklanır ki açılışta, sunucuya bağlanmadan önce de
+   * bilinsin.
+   */
+  etkin_baska?: string;
 }
 
 export interface Ayarlar {
@@ -52,7 +58,7 @@ export const gecmisDizini = () => join(kok(), 'gecmis');
 export const signalYolu = () => join(kok(), 'signal.bin');
 /** Son bilinen profil ve kişi listesi (yerel anahtarla şifreli): sunucuya ulaşılamadan açılışta liste boş kalmasın. */
 export const listeYolu = () => join(kok(), 'liste.bin');
-/** Bu bilgisayarın hatırlatıcıları (yerel anahtarla şifreli); sunucuya gitmez. */
+/** Bu bilgisayarın hatırlatıcıları (yerel anahtarla şifreli); hesabın öteki bilgisayarlarıyla uçtan uca şifreli eşitlenir. */
 export const hatirlaticiYolu = () => join(kok(), 'hatirlaticilar.bin');
 
 /** Windows'ta DPAPI: dosya başka kullanıcı ya da başka bilgisayarda çözülemez. */

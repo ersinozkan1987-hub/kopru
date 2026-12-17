@@ -1,7 +1,9 @@
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 
-/** Yanlış PIN hakkı: dolunca bu bilgisayardaki kullanıcı kaldırılır. */
-export const PIN_HAK = 5;
+import { PIN_HAK } from '../ortak';
+
+// Kural ve hak sayısı kilit ekranıyla ortaktır.
+export { PIN_HAK, pinUygunsuz } from '../ortak';
 
 export interface PinOzeti {
   tuz: string;
@@ -19,17 +21,6 @@ export function pinOzeti(pin: string): PinOzeti {
 export function pinDogru(pin: string, o: PinOzeti): boolean {
   if (!/^\d{4}$/.test(pin)) return false;
   return timingSafeEqual(turet(pin, Buffer.from(o.tuz, 'base64')), Buffer.from(o.ozet, 'base64'));
-}
-
-/** Tahmin edilmesi kolay PIN'leri reddeder; uygunsa null. */
-export function pinUygunsuz(pin: string): string | null {
-  if (!/^\d{4}$/.test(pin)) return 'PIN 4 rakamdan oluşmalı';
-  if (/^(\d)\1{3}$/.test(pin)) return 'PIN dört aynı rakam olamaz';
-  const r = [...pin].map(Number);
-  const artan = r.every((x, i) => i === 0 || x === (r[i - 1]! + 1) % 10);
-  const azalan = r.every((x, i) => i === 0 || x === (r[i - 1]! + 9) % 10);
-  if (artan || azalan) return 'PIN ardışık rakamlar olamaz (ör. 1234)';
-  return null;
 }
 
 /** Kimlikte PIN'le ilgili alanlar (depo.ts → Kimlik). */

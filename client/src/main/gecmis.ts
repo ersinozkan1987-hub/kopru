@@ -52,9 +52,10 @@ const zamanSirasi = (a: { zaman: string }, b: { zaman: string }) => (a.zaman < b
 
 /**
  * Başka cihazıma aktarılan geçmiş paketi. Kendi cihazımdan gelir (Signal göndereni doğrular); yine de biçimi denetlenir.
- * Kayıtların bilinmeyen alanları korunur: daha yeni sürümün eklediği alan kaybolmasın. `hatirlaticilar` yalnızca
- * taşınmada gelir; her kaydı içe alırken hatırlatıcı servisi denetler. Alan sürümü değiştirmeden eklendi: eski sürüm
- * onu yok sayar, paketin geri kalanını yine içe alır.
+ * Kayıtların bilinmeyen alanları korunur: daha yeni sürümün eklediği alan kaybolmasın. `hatirlaticilar` ve
+ * `hatirlatici_silinenler` (0.1.88'den beri her pakette; 0.1.87 yalnızca taşınmada kayıtları gönderir) alanın
+ * hatırlatıcılarıyla birleştirilir, her kaydı hatırlatıcı servisi denetler. Alanlar sürümü değiştirmeden eklendi: eski
+ * sürüm onları yok sayar, paketin geri kalanını yine içe alır.
  */
 export const GecmisPaketSema = z.object({
   surum: z.literal(1),
@@ -72,8 +73,14 @@ export const GecmisPaketSema = z.object({
     }),
   ),
   hatirlaticilar: z.array(z.unknown()).optional(),
+  hatirlatici_silinenler: z.array(z.unknown()).optional(),
 });
-export type GecmisPaketi = { surum: 1; sohbetler: { id: number; kayitlar: DepoKayit[] }[]; hatirlaticilar?: unknown[] };
+export type GecmisPaketi = {
+  surum: 1;
+  sohbetler: { id: number; kayitlar: DepoKayit[] }[];
+  hatirlaticilar?: unknown[];
+  hatirlatici_silinenler?: unknown[];
+};
 
 const SIRA: Record<MesajDurumu, number> = { gonderiliyor: 0, bekliyor: 0, hata: 0, gonderildi: 1, teslim: 2, okundu: 3 };
 

@@ -256,8 +256,11 @@ export async function ikinciBilgisayariEkle(
 }
 
 /** Kilit ekranında PIN girer, ana ekranı bekler. */
+/** Kilit ekranı (karşılama günün saatine göre değişir; ekranın adı değişmez). */
+export const kilitEkrani = (p: Pick<Program, 'ana'>) => p.ana.getByRole('main', { name: 'Köprü kilitli' });
+
 export async function kilidiAc(p: Program) {
-  await p.ana.getByRole('heading', { name: 'Tekrar hoş geldiniz' }).waitFor();
+  await kilitEkrani(p).waitFor();
   await pinYaz(p.ana, PIN);
   await anaEkran(p.ana);
 }

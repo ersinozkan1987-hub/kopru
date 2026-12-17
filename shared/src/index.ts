@@ -477,6 +477,8 @@ export interface Cihazim {
   bu: boolean;
   /** Şu an sunucuya bağlı (program açık). */
   bagli: boolean;
+  /** Köprü en son bu bilgisayarda kullanıldı (PIN girildi): bildirimler ve hatırlatıcı uyarıları yalnızca orada çıkar. */
+  etkin: boolean;
 }
 
 /* ---------- Duyurular ---------- */
@@ -661,6 +663,11 @@ export const IstemciMesajSema = z.discriminatedUnion('t', [
    * Çevrimiçi seçili hesabı ancak bağlı bütün bilgisayarları boştaysa "Dışarıda" gösterir. Yeni bağlantı boşta değildir.
    */
   z.object({ t: z.literal('bosta'), bosta: z.boolean() }),
+  /**
+   * Köprü bu bilgisayarda kullanılmaya başlandı (PIN girildi): hesabın etkin bilgisayarı bu olur, öteki bilgisayarlar
+   * kilitlenir ve bildirim göstermez (bkz. `etkin_cihaz`).
+   */
+  z.object({ t: z.literal('etkin') }),
   z.object({ t: z.literal('yaziyor'), kullanici_id: z.number().int().positive() }),
   z.object({ t: z.literal('grup_yaziyor'), grup_id: z.number().int().positive() }),
   /** Durumu izlenecek kişiler (favoriler ve sohbet edilenler); öncekinin yerine geçer. */
@@ -725,6 +732,12 @@ export type SunucuMesaj =
   | { t: 'yonetim'; olay: 'basvuru' | 'katildi'; ad: string; vakif?: string }
   /** Yayındaki program sürümü: bağlanınca ve yeni sürüm yayınlanınca gönderilir. */
   | { t: 'surum'; surum: string }
+  /**
+   * Hesabın etkin bilgisayarı (en son PIN girilen): bağlanınca, bekleyen zarflardan önce, ve değişince hesabın bağlı
+   * bütün bilgisayarlarına gider. `null`: etkin bilgisayar yok (hiç seçilmedi ya da oturumu kapandı); o zaman hepsi etkin
+   * davranır.
+   */
+  | { t: 'etkin_cihaz'; cihaz_id: number | null; ad: string | null }
   | { t: 'profil_degisti'; kisi: Kisi };
 
 /* ---------- Uçtan uca şifreli içerik (sunucu görmez) ---------- */
@@ -800,7 +813,12 @@ export type IcerikTuru =
    * Kendi cihazımdan kendi öteki cihazlarıma: uzun süre kapalı kaldım, `sonra` anından beri kaçırdığım mesajları
    * gönderin. Tanınan bir cihazdan gelen isteği alan cihaz geçmiş paketiyle (gecmis) yanıt verir.
    */
-  | { tur: 'gecmis_iste'; sonra: string };
+  | { tur: 'gecmis_iste'; sonra: string }
+  /**
+   * Kendi cihazımdan kendi öteki cihazlarıma: hatırlatıcılarda değişiklik (eklenen ya da değişen kayıtlar, silinenlerin
+   * izi). Kayıtların biçimini alan program denetler; yalnızca aynı kullanıcının cihazından gelirse işlenir.
+   */
+  | { tur: 'hatirlatici'; kayitlar: unknown[]; silinenler: { id: string; zaman: number }[] };
 
 export type Icerik = IcerikTuru & {
   mesaj_id: string;
@@ -817,6 +835,9 @@ export const DOSYA_UST_SINIR = 95 * 1024 * 1024;
 
 /** Bir teslim / okundu bildiriminde en çok bu kadar mesaj kimliği bulunur. */
 export const TOPLU_UST = 500;
+
+/** Bir hatırlatıcı eşitleme mesajında en çok bu kadar kayıt ve iz bulunur (gönderen, zarf boyuna göre de böler). */
+export const HATIRLATICI_PARCA_UST = 500;
 
 /**
  * Şifresi çözülen içeriğin biçimi. Yazışılan kişi (ya da bozuk bir istemci) her şeyi gönderebilir:
@@ -877,6 +898,11 @@ export const IcerikSema = z
       tasinma: z.boolean().optional(),
     }),
     z.object({ tur: z.literal('gecmis_iste'), sonra: z.string().datetime() }),
+    z.object({
+      tur: z.literal('hatirlatici'),
+      kayitlar: z.array(z.unknown()).max(HATIRLATICI_PARCA_UST),
+      silinenler: z.array(z.object({ id: z.string().min(1).max(64), zaman: z.number().int().nonnegative() })).max(HATIRLATICI_PARCA_UST),
+    }),
   ])
   .and(
     z.object({

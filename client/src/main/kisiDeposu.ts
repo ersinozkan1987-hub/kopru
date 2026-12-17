@@ -136,6 +136,16 @@ export class KisiDeposu {
     this.okunmamis.delete(id);
   }
 
+  /**
+   * Sohbetin okunmamış sayısı en çok `kalan` olur: öteki bilgisayarımda okunan mesajlar düşer, o arada gelip orada
+   * henüz okunmamış olanlar kalır. Yalnızca azaltır (geçmişten gelen eski kayıtlar sayıyı artırmaz).
+   */
+  okunmamisSinirla(id: number, kalan: number) {
+    const n = Math.min(this.okunmamisSayisi(id), kalan);
+    if (n > 0) this.okunmamis.set(id, n);
+    else this.okunmamis.delete(id);
+  }
+
   temizle() {
     this.kisiler.clear();
     this.gruplar.clear();

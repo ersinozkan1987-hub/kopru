@@ -207,7 +207,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* ---------- Giriş, PIN, güncelleme ekranları ---------- */
 /* Kısa pencerede içerik sığmazsa kaydırma yine mümkün; normal boyutta kaydırma çubuğu çıkmaz. */
-html:has(.karsilama), body:has(.karsilama), html:has(.giris-adim), body:has(.giris-adim), html:has(.ortali-ekran), body:has(.ortali-ekran) { overflow-y: auto; }
+html:has(.karsilama), body:has(.karsilama), html:has(.giris-adim), body:has(.giris-adim), html:has(.ortali-ekran), body:has(.ortali-ekran), html:has(.kilit-ekrani), body:has(.kilit-ekrani) { overflow-y: auto; }
 .logo { flex: none; filter: drop-shadow(0 8px 16px rgba(15, 118, 110, 0.25)); }
 .marka-logo {
   width: 64px; height: 64px; border-radius: 20px; background: var(--vurgu); color: #fff;
@@ -226,27 +226,106 @@ html:has(.karsilama), body:has(.karsilama), html:has(.giris-adim), body:has(.gir
 }
 .ortali-ekran .not { max-width: 300px; }
 .ortali-ekran .alt-bosluk { margin-top: auto; }
-/* Kilit ekranı: Köprü kilitliyken gelen mesajların sayısı (kimden geldiği ve metni yazmaz). */
-.bekleyen-mesaj {
-  display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 14px; border-radius: 999px;
-  background: var(--vurgu-acik); color: var(--vurgu-koyu); font-size: 13px; font-weight: 600;
+/* Kilit ekranı ve PIN belirleme (Pin.tsx): kimin Köprü'sü, neden kilitlendi, bekleyenlerin yalnızca sayısı, PIN. */
+.kilit-ekrani {
+  min-height: 100%; box-sizing: border-box; padding: 24px 24px 12px; display: flex; flex-direction: column; align-items: center;
+  gap: 12px; text-align: center;
 }
+.kilit-avatar { position: relative; width: 68px; height: 68px; flex: none; }
+.kilit-yuz {
+  width: 68px; height: 68px; border-radius: 50%; overflow: hidden; background: var(--vurgu); color: #fff; display: flex;
+  align-items: center; justify-content: center; font-size: 24px; font-weight: 600;
+  box-shadow: 0 0 0 4px var(--kart), 0 6px 18px rgba(15, 23, 42, 0.12);
+}
+.kilit-yuz img { width: 100%; height: 100%; object-fit: cover; }
+.kilit-rozet {
+  position: absolute; right: -4px; bottom: -4px; width: 28px; height: 28px; border-radius: 50%; background: var(--kart);
+  color: var(--vurgu); display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16);
+}
+.kilit-baslik { margin: 0; font-size: 22px; line-height: 28px; font-weight: 700; letter-spacing: -0.01em; }
+.kilit-alt { margin: 4px auto 0; max-width: 320px; font-size: 13px; line-height: 18px; color: var(--soluk); overflow-wrap: anywhere; }
+.kilit-neden {
+  margin: 0; display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; background: var(--kart);
+  border: 1px solid var(--cizgi); font-size: 12.5px; line-height: 16px; color: var(--soluk);
+}
+.kilit-sayilar {
+  margin: 0; padding: 10px; list-style: none; width: 100%; max-width: 342px; box-sizing: border-box; display: grid; gap: 6px;
+  background: var(--kart); border: 1px solid var(--cizgi); border-radius: 16px;
+}
+.kilit-sayilar li {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 7px 4px; border-radius: 12px;
+  background: var(--vurgu-acik); color: var(--vurgu-koyu); font-size: 11.5px; line-height: 14px; font-weight: 500;
+}
+.kilit-sayilar li b { display: flex; align-items: center; gap: 5px; font-size: 18px; line-height: 22px; font-weight: 700; }
+.kilit-sayilar li.sari { background: #fef3c7; color: #92400e; }
+.kilit-not, .kilit-uyari {
+  margin: 0; width: 100%; max-width: 342px; box-sizing: border-box; display: flex; gap: 10px; align-items: flex-start;
+  padding: 10px 12px; border-radius: 14px; background: var(--kart); border: 1px solid var(--cizgi); font-size: 12.5px;
+  line-height: 17px; color: var(--yazi-2); text-align: left; overflow-wrap: anywhere;
+}
+.kilit-not > svg { flex: none; margin-top: 1px; color: var(--vurgu); }
+.kilit-not b { color: var(--yazi); }
+.kilit-uyari { padding: 12px 14px; border-radius: 16px; background: #fef2f2; border-color: #fecaca; }
+.kilit-uyari > svg { flex: none; margin-top: 1px; color: var(--kirmizi-koyu); }
+.kilit-uyari h2 { margin: 0; font-size: 14.5px; line-height: 20px; color: #991b1b; }
+.kilit-uyari p { margin: 4px 0 0; color: #7f1d1d; }
+.kilit-unuttum { margin-top: auto; }
+/* Köprü'nün kullanıldığı öteki bilgisayardan buraya geçiş. */
+.gecis { display: flex; align-items: center; gap: 10px; color: var(--pasif); }
+.gecis-kart {
+  width: 120px; box-sizing: border-box; padding: 10px 8px; border-radius: 14px; border: 1.5px dashed var(--pasif);
+  display: flex; flex-direction: column; align-items: center; gap: 3px; color: var(--soluk);
+}
+.gecis-kart b { max-width: 100%; font-size: 13px; line-height: 16px; color: var(--yazi); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gecis-kart span { display: flex; align-items: center; gap: 4px; font-size: 11.5px; line-height: 14px; }
+.gecis-kart.etkin { border: 1px solid var(--cizgi); background: var(--kart); color: var(--vurgu); box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06); }
+.gecis-kart.etkin span { color: #15803d; }
+.yesil-nokta { width: 7px; height: 7px; border-radius: 50%; background: var(--yesil); }
+/* PIN belirleme: adım, kurallar, dipnot. */
+.adim-gostergesi { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 14px; font-weight: 600; color: var(--soluk); }
+.adim-gostergesi > span { display: flex; gap: 4px; }
+.adim-gostergesi i { width: 28px; height: 4px; border-radius: 2px; background: #cbd5e1; }
+.adim-gostergesi i.dolu { background: var(--vurgu); }
+.pin-kurallari {
+  margin: 0; width: 100%; max-width: 342px; box-sizing: border-box; list-style: none; padding: 10px 14px; display: flex;
+  flex-direction: column; gap: 4px; background: var(--kart); border: 1px solid var(--cizgi); border-radius: 16px;
+  font-size: 12.5px; line-height: 20px; color: var(--yazi-2); text-align: left;
+}
+.pin-kurallari li { display: flex; align-items: center; gap: 8px; }
+.pin-kurallari li > svg { flex: none; color: var(--vurgu); }
+.pin-kurallari li.cignendi { color: var(--kirmizi-koyu); font-weight: 600; }
+.pin-kurallari li.cignendi > svg { color: var(--kirmizi-koyu); }
+.kilit-kucuk { margin: 0; max-width: 320px; font-size: 12px; line-height: 16px; color: var(--soluk); }
+.kilit-dipnot {
+  margin: auto 0 0; padding-bottom: 6px; max-width: 330px; display: flex; gap: 8px; align-items: flex-start; font-size: 12px;
+  line-height: 16px; color: var(--soluk); text-align: left;
+}
+.kilit-dipnot > svg { flex: none; margin-top: 1px; }
 
-.pin-kutular { position: relative; display: flex; gap: 12px; margin-top: 4px; cursor: text; }
+/* PIN alanı (kilit ekranı, PIN belirleme ve PIN pencereleri): dört nokta, sıradaki nokta vurgulu, rakam tuşları. */
+.pin-alani { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 4px; }
+.pin-etiket { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 16px; color: var(--soluk); }
+.pin-etiket.hata { color: var(--kirmizi-koyu); font-weight: 600; }
+.pin-noktalar { position: relative; display: flex; align-items: center; gap: 18px; height: 22px; padding: 0 8px; cursor: text; }
 .pin-gizli { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: text; }
-.pin-kutu {
-  width: 54px; height: 62px; border-radius: 16px; background: var(--kart); border: 1.5px solid var(--cizgi-koyu);
-  display: flex; align-items: center; justify-content: center; transition: border-color 0.15s, box-shadow 0.15s;
+.pin-nokta {
+  width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--pasif);
+  transition: background 0.12s, border-color 0.12s;
 }
-.pin-kutu.dolu::after { content: ''; width: 13px; height: 13px; border-radius: 50%; background: var(--yazi); }
-.pin-kutular:focus-within .pin-kutu.imlec { border: 2px solid var(--vurgu); box-shadow: 0 0 0 4px var(--vurgu-golge); }
-.pin-kutular.hatali { animation: salla 0.35s; }
-.pin-kutular.hatali .pin-kutu { border-color: #fca5a5; }
+.pin-nokta.dolu { background: var(--vurgu); border-color: var(--vurgu); }
+.pin-noktalar:focus-within :is(.pin-gizli, .pin-nokta.dolu) + .pin-nokta:not(.dolu) { border-color: var(--vurgu); }
+.pin-noktalar.hatali { animation: salla 0.35s; }
+.pin-noktalar.hatali .pin-nokta { border-color: var(--kirmizi); }
 @keyframes salla { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
-.tus-takimi { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; width: 100%; max-width: 264px; margin-top: 8px; }
+@media (prefers-reduced-motion: reduce) { .pin-noktalar.hatali { animation: none; } }
+.hak-cubugu { display: flex; align-items: center; gap: 8px; font-size: 11.5px; line-height: 14px; color: var(--soluk); }
+.hak-cubugu > span { display: flex; gap: 3px; }
+.hak-cubugu i { width: 16px; height: 4px; border-radius: 2px; background: #cbd5e1; }
+.hak-cubugu i.dolu { background: var(--kirmizi); }
+.tus-takimi { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; width: 100%; max-width: 252px; margin-top: 4px; }
 .tus {
-  height: 52px; border-radius: 16px; border: 0; background: var(--kart); font-size: 21px; font-weight: 500;
-  color: var(--yazi); box-shadow: var(--golge-1); cursor: pointer; transition: background 0.12s, transform 0.05s;
+  height: 44px; border-radius: 14px; border: 0; background: var(--kart); font-size: 20px; font-weight: 500;
+  color: var(--yazi); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08); cursor: pointer; transition: background 0.12s, transform 0.05s;
   display: flex; align-items: center; justify-content: center;
 }
 .tus:hover:not(:disabled) { background: #eef2f8; }
@@ -397,6 +476,28 @@ html:has(.karsilama), body:has(.karsilama), html:has(.giris-adim), body:has(.gir
 }
 .pencerecik h3 { margin: 0; font-size: 17px; }
 .pencerecik .ortala { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+/* Bir işlem için PIN penceresi: başlık, neyin onaylandığı, PIN. */
+.pin-penceresi { max-width: 360px; }
+.pin-penceresi-ust { align-self: stretch; display: flex; align-items: center; gap: 12px; text-align: left; }
+.pin-penceresi-ust .onay-ikon { width: 40px; height: 40px; border-radius: 12px; flex: none; }
+.pin-penceresi-ust h3 { font-size: 16px; line-height: 1.3; }
+.pin-penceresi-ust p { margin: 2px 0 0; font-size: 12.5px; color: var(--soluk); }
+.pin-ozet {
+  align-self: stretch; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px;
+  border-radius: 12px; background: var(--zemin); text-align: left;
+}
+.pin-ozet > div { display: flex; flex-direction: column; min-width: 0; }
+.pin-ozet > div:last-child { text-align: right; flex: none; }
+.pin-ozet small { font-size: 11.5px; color: var(--soluk); }
+.pin-ozet b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pin-ozet b.kod { font-size: 16px; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
+.pin-vazgec { align-self: stretch; height: 42px; }
+/* "PIN'imi unuttum" onayı: ne kalır, ne geri gelir, ne gerekir. */
+.unuttum-liste { margin: 0; padding: 0; width: 100%; list-style: none; display: flex; flex-direction: column; gap: 9px; font-size: 13px; line-height: 1.45; color: var(--yazi-2); text-align: left; }
+.unuttum-liste li { display: flex; gap: 10px; align-items: flex-start; }
+.unuttum-liste li > svg { flex: none; margin-top: 1px; color: var(--vurgu); }
+.unuttum-liste li.gri > svg { color: var(--soluk); }
+.unuttum-liste b { color: var(--yazi); }
 .dugmeler { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 
 /* Profil fotoğrafı kadrajı: kare tuvalin üstünde yuvarlak çerçeve; dışı soluk görünür. */
@@ -768,6 +869,8 @@ select.girdi:invalid { color: var(--pasif); }
 .vakif-satir { border: 0; width: 100%; text-align: left; cursor: pointer; color: var(--yazi); font: inherit; gap: 8px; }
 .vakif-satir:hover, .vakif-satir:focus-visible { background: var(--vurgu-acik); outline: none; }
 .etiket.uyari { background: #fff4de; color: #8a5a00; }
+/* Bilgisayarlarım: Köprü'nün şu an kullanıldığı (en son PIN girilen) bilgisayar. */
+.etiket.etkin { background: var(--vurgu-acik); color: var(--vurgu-koyu); }
 .panel.yonetim > .arama-alani { margin: 0 4px 8px; }
 
 /* ---------- Gruplar ---------- */

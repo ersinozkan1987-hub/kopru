@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Hatirlatici, HatirlaticiGirdi } from '../src/hatirlatma';
-import { HATIRLATICI_UST, Hatirlaticilar, ISRAR_MS, YOKLAMA_UST_MS } from '../src/main/hatirlatici';
+import { HATIRLATICI_UST, Hatirlaticilar, ISRAR_MS, SILINEN_OMUR_MS, YOKLAMA_UST_MS } from '../src/main/hatirlatici';
 import { hazir, yerelAnahtarUret, yerelCoz, yerelSifrele } from '../src/main/kripto';
 
 const DK = 60_000;
@@ -19,11 +19,12 @@ async function kur(o: { dizin?: string; anahtar?: string; simdi?: number } = {})
   const yol = join(dizin, 'hatirlaticilar.bin');
   const saat = { t: o.simdi ?? T0 };
   const uyarilar: { kim: string[]; israr: boolean; an: number }[] = [];
-  const durum = { degisim: 0 };
+  const durum = { degisim: 0, esitle: 0 };
   let bekleyen: { f: () => void; ms: number } | null = null;
   const h = new Hatirlaticilar(yol, anahtar, {
     uyar: (liste, israr) => uyarilar.push({ kim: liste.map((x) => x.baslik), israr, an: saat.t - T0 }),
     degisti: () => durum.degisim++,
+    esitle: () => durum.esitle++,
     simdi: () => saat.t,
     zamanla: (f, ms) => {
       const b = { f, ms };
@@ -51,7 +52,9 @@ async function kur(o: { dizin?: string; anahtar?: string; simdi?: number } = {})
 }
 
 const girdi = (baslik: string, baslangic: number, ek: Partial<HatirlaticiGirdi> = {}): HatirlaticiGirdi => ({ baslik, onem: 'normal', baslangic, ...ek });
-const diskte = async (yol: string, anahtar: string) => JSON.parse(yerelCoz((await readFile(yol, 'utf8')).trim(), anahtar)) as Hatirlatici[];
+const dosya = async (yol: string, anahtar: string) =>
+  JSON.parse(yerelCoz((await readFile(yol, 'utf8')).trim(), anahtar)) as { kayitlar: Hatirlatici[]; silinenler: { id: string; zaman: number }[]; gonderilecek: string[] };
+const diskte = async (yol: string, anahtar: string) => (await dosya(yol, anahtar)).kayitlar;
 
 describe('hatırlatıcı servisi: uyarı', () => {
   it('zamanı gelince bir kez uyarır; zamanlayıcı en çok 30 saniye bekler', async () => {
@@ -188,7 +191,7 @@ describe('hatırlatıcı servisi: tekrar', () => {
   });
 });
 
-describe('hatırlatıcı servisi: taşınmada içe alma', () => {
+describe('hatırlatıcı servisi: öteki bilgisayardan gelenlerin birleştirilmesi', () => {
   it('geçerli kayıtları ekler, olanı ve bozuğu atlar; uyarı durumu taşınmaz', async () => {
     const s = await kur();
     const olan = await s.h.kaydet(girdi('Bu bilgisayarda', T0 + DK));
@@ -199,24 +202,151 @@ describe('hatırlatıcı servisi: taşınmada içe alma', () => {
       { ...kayit('t3', 'Bozuk'), onem: 'cok' },
       kayit(olan, 'Aynı kimlik'),
     ];
-    expect(await s.h.iceAl(gelen)).toBe(2);
+    expect(await s.h.birlestir({ kayitlar: gelen })).toBe(2);
     expect((await s.h.hepsi()).map((h) => h.baslik)).toEqual(['Bu bilgisayarda', 'Zamanı geçmiş', 'Bitmiş']);
     expect(await diskte(s.yol, s.anahtar)).toEqual(await s.h.hepsi());
     // Zamanı geçmiş olan bu bilgisayarda da uyarır.
     s.ilerle(0);
     expect(s.uyarilar.at(-1)?.kim).toEqual(['Zamanı geçmiş']);
-    // Paket yeniden gelirse iki kez eklenmez.
-    expect(await s.h.iceAl(gelen)).toBe(0);
-    expect(() => s.h.iceAl('metin')).toThrow();
+    // Paket yeniden gelirse iki kez eklenmez; gelen değişiklik geri gönderilmez.
+    expect(await s.h.birlestir({ kayitlar: gelen })).toBe(0);
+    expect(s.h.bekleyenDegisim()?.kayitlar.map((h) => h.baslik)).toEqual(['Bu bilgisayarda']);
+    expect(() => s.h.birlestir({ kayitlar: 'metin' })).toThrow();
   });
 
   it('üst sınıra sığmayanlardan önce tamamlananlar bırakılır', async () => {
     const s = await kur();
     const kayit = (i: number, ek: Partial<Hatirlatici> = {}): Hatirlatici => ({ ...girdi(`İş ${i}`, T0 + DK), id: `k${i}`, zaman: T0 + DK, olusturma: 0, ...ek });
-    expect(await s.h.iceAl(Array.from({ length: HATIRLATICI_UST - 2 }, (_, i) => kayit(i)))).toBe(HATIRLATICI_UST - 2);
-    expect(await s.h.iceAl([kayit(5000, { tamamlandi: T0 }), kayit(5001), kayit(5002), kayit(5003)])).toBe(2);
+    expect(await s.h.birlestir({ kayitlar: Array.from({ length: HATIRLATICI_UST - 2 }, (_, i) => kayit(i)) })).toBe(HATIRLATICI_UST - 2);
+    expect(await s.h.birlestir({ kayitlar: [kayit(5000, { tamamlandi: T0 }), kayit(5001), kayit(5002), kayit(5003)] })).toBe(2);
     const son = (await s.h.hepsi()).slice(-2).map((h) => h.id);
     expect(son).toEqual(['k5001', 'k5002']);
+  });
+});
+
+describe('hatırlatıcı servisi: bilgisayarlar arasında eşitleme', () => {
+  /** Bir bilgisayardaki her şeyi ötekine geçirir (geçmiş paketi ya da eşitleme mesajı gibi). */
+  const aktar = async (a: Awaited<ReturnType<typeof kur>>, b: Awaited<ReturnType<typeof kur>>) => b.h.birlestir(await a.h.hepsiniVer());
+
+  it('değişiklik son değişiklik anıyla işaretlenir, gönderilene kadar (program yeniden açılsa da) bekler', async () => {
+    const s = await kur();
+    const id = await s.h.kaydet(girdi('Rapor', T0 + 10 * DK));
+    expect(s.durum.esitle).toBe(1);
+    expect((await s.tek('Rapor')).degisti).toBe(T0);
+    const giden = s.h.bekleyenDegisim()!;
+    expect(giden.kayitlar.map((h) => h.id)).toEqual([id]);
+    expect((await dosya(s.yol, s.anahtar)).gonderilecek).toEqual([id]);
+    // Program kapanıp açılınca bekleyen değişiklik kaybolmaz.
+    await s.h.kapat();
+    const s2 = await kur({ dizin: s.dizin, anahtar: s.anahtar, simdi: T0 + DK });
+    await s2.h.hazirla();
+    expect(s2.h.bekleyenDegisim()).toEqual(giden);
+    // Gönderilirken yeniden değişen kayıt, sunucu ilk gönderimi alınca da bekler.
+    await s2.h.kaydet(girdi('Rapor (son)', T0 + 10 * DK), id);
+    await s2.h.gonderildi(giden);
+    expect(s2.h.bekleyenDegisim()?.kayitlar.map((h) => h.baslik)).toEqual(['Rapor (son)']);
+    await s2.h.gonderildi(s2.h.bekleyenDegisim()!);
+    expect(s2.h.bekleyenDegisim()).toBeNull();
+    expect((await dosya(s2.yol, s2.anahtar)).gonderilecek).toEqual([]);
+  });
+
+  it('silinenin izi gider; iz, silineni öteki bilgisayarda da siler', async () => {
+    const a = await kur();
+    const b = await kur();
+    const id = await a.h.kaydet(girdi('Toplantı', T0 + 10 * DK));
+    expect(await aktar(a, b)).toBe(1);
+    // Gelen değişiklik geri gönderilmez.
+    expect(b.h.bekleyenDegisim()).toBeNull();
+    expect(b.durum.esitle).toBe(0);
+    a.saat.t += DK;
+    await a.h.sil([id]);
+    expect(a.h.bekleyenDegisim()).toEqual({ kayitlar: [], silinenler: [{ id, zaman: T0 + DK }] });
+    await b.h.birlestir(a.h.bekleyenDegisim()!);
+    expect(await b.h.hepsi()).toEqual([]);
+    // Silinmiş kaydın eski hâli yeniden gelirse geri gelmez.
+    expect(await b.h.birlestir({ kayitlar: [{ ...(await a.h.hepsiniVer()).kayitlar[0], id, baslik: 'Toplantı', onem: 'normal', baslangic: T0 + 10 * DK, zaman: T0 + 10 * DK, olusturma: T0, degisti: T0 }] })).toBe(0);
+    expect(await b.h.hepsi()).toEqual([]);
+  });
+
+  it('iki bilgisayarda değişen kayıtta son değişiklik geçerli olur; eşitlikte iki bilgisayar da aynısını seçer', async () => {
+    const a = await kur();
+    const b = await kur();
+    const id = await a.h.kaydet(girdi('İlk', T0 + 60 * DK));
+    await aktar(a, b);
+    a.saat.t = T0 + DK;
+    b.saat.t = T0 + 2 * DK;
+    await a.h.kaydet(girdi('A’daki', T0 + 60 * DK), id);
+    await b.h.kaydet(girdi('B’deki', T0 + 60 * DK), id);
+    await b.h.birlestir(a.h.bekleyenDegisim()!);
+    await a.h.birlestir(b.h.bekleyenDegisim()!);
+    expect((await a.h.hepsi()).map((h) => h.baslik)).toEqual(['B’deki']);
+    expect((await b.h.hepsi()).map((h) => h.baslik)).toEqual(['B’deki']);
+    // Eski değişiklik yenisini ezmez; A'nın gönderilecek listesinden de düşer (B'deki daha yeni).
+    expect(a.h.bekleyenDegisim()).toBeNull();
+    // Aynı anda değişmiş iki farklı kayıttan iki bilgisayar da aynısını seçer.
+    a.saat.t = b.saat.t = T0 + 5 * DK;
+    await a.h.kaydet(girdi('Eşit A', T0 + 60 * DK), id);
+    await b.h.kaydet(girdi('Eşit B', T0 + 60 * DK), id);
+    const [da, db] = [a.h.bekleyenDegisim()!, b.h.bekleyenDegisim()!];
+    await a.h.birlestir(db);
+    await b.h.birlestir(da);
+    expect((await a.h.hepsi())[0]!.baslik).toBe((await b.h.hepsi())[0]!.baslik);
+  });
+
+  it('silinmeden sonra değişen kayıt kalır, önce değişen düşer', async () => {
+    const a = await kur();
+    const b = await kur();
+    const id = await a.h.kaydet(girdi('İş', T0 + 60 * DK));
+    await aktar(a, b);
+    // A siler (T0+5), B daha sonra düzenler (T0+10): B'deki kalır, A'ya da geri gelir.
+    a.saat.t = T0 + 5 * DK;
+    await a.h.sil([id]);
+    b.saat.t = T0 + 10 * DK;
+    await b.h.kaydet(girdi('İş (düzenlendi)', T0 + 60 * DK), id);
+    await b.h.birlestir(a.h.bekleyenDegisim()!);
+    expect((await b.h.hepsi()).map((h) => h.baslik)).toEqual(['İş (düzenlendi)']);
+    expect(await a.h.birlestir(b.h.bekleyenDegisim()!)).toBe(1);
+    expect((await a.h.hepsi()).map((h) => h.baslik)).toEqual(['İş (düzenlendi)']);
+    // B önce düzenler (T0+20), A sonra siler (T0+30): ikisinde de silinir.
+    b.saat.t = T0 + 20 * DK;
+    await b.h.kaydet(girdi('İş (yine)', T0 + 60 * DK), id);
+    a.saat.t = T0 + 30 * DK;
+    await a.h.sil([id]);
+    await a.h.birlestir(b.h.bekleyenDegisim()!);
+    await b.h.birlestir(a.h.bekleyenDegisim()!);
+    expect(await a.h.hepsi()).toEqual([]);
+    expect(await b.h.hepsi()).toEqual([]);
+  });
+
+  it('silinme izleri 60 gün tutulur', async () => {
+    const s = await kur();
+    const id = await s.h.kaydet(girdi('Eski', T0 + DK));
+    await s.h.sil([id]);
+    await s.h.gonderildi(s.h.bekleyenDegisim()!);
+    expect((await s.h.hepsiniVer()).silinenler).toEqual([{ id, zaman: T0 }]);
+    s.saat.t = T0 + SILINEN_OMUR_MS;
+    await s.h.kaydet(girdi('Yeni', T0 + SILINEN_OMUR_MS + DK));
+    expect((await s.h.hepsiniVer()).silinenler).toEqual([]);
+  });
+
+  it('zamanı öteki bilgisayarda değişen kayıt yeniden uyarır; uyarılar yenilenince zamanı gelmiş olan bir kez daha uyarır', async () => {
+    const a = await kur();
+    const b = await kur();
+    const id = await a.h.kaydet(girdi('Arama', T0 + DK));
+    await aktar(a, b);
+    b.ilerle(DK);
+    expect(b.uyarilar.map((u) => u.kim)).toEqual([['Arama']]);
+    // Öteki bilgisayarda ertelendi: zamanı gelince burada yeniden uyarır.
+    a.saat.t = T0 + DK;
+    await a.h.ertele(id, T0 + 11 * DK);
+    await b.h.birlestir(a.h.bekleyenDegisim()!);
+    b.ilerle(10 * DK);
+    expect(b.uyarilar.map((u) => u.kim)).toEqual([['Arama'], ['Arama']]);
+    // Bu bilgisayar yeniden kullanılmaya başlandı: zamanı gelmiş olan bir kez daha uyarır.
+    b.h.uyarilariYenile();
+    expect(b.uyarilar).toHaveLength(3);
+    b.ilerle(10 * DK);
+    expect(b.uyarilar).toHaveLength(3);
   });
 });
 
@@ -236,7 +366,7 @@ describe('hatırlatıcı servisi: düzenleme', () => {
     const { id } = await s.tek('Eski');
     await s.h.ertele(id, T0 + 30 * DK);
     await s.h.kaydet(girdi('Yeni', T0 + DK, { onem: 'onemli' }), id);
-    expect(await s.tek('Yeni')).toEqual({ id, baslik: 'Yeni', onem: 'onemli', baslangic: T0 + DK, zaman: T0 + DK, ertelendi: T0 + 30 * DK, olusturma: T0 });
+    expect(await s.tek('Yeni')).toEqual({ id, baslik: 'Yeni', onem: 'onemli', baslangic: T0 + DK, zaman: T0 + DK, ertelendi: T0 + 30 * DK, olusturma: T0, degisti: T0 + DK });
   });
 
   it('zaman değişirse erteleme ve tamamlanma kalkar, uyarı yeni zamanda gelir', async () => {
@@ -256,7 +386,7 @@ describe('hatırlatıcı servisi: düzenleme', () => {
     const s = await kur();
     await s.h.kaydet({ ...girdi('  Boşluklu  ', T0 + DK), not: '  ', bitis: { kez: 3 } });
     await s.h.kaydet(girdi('Haftalık', T0 + DK, { tekrar: { t: 'hafta', her: 1, gunler: [5, 1, 5] } }));
-    expect(await s.tek('Boşluklu')).toEqual({ id: expect.any(String), baslik: 'Boşluklu', onem: 'normal', baslangic: T0 + DK, zaman: T0 + DK, olusturma: T0 });
+    expect(await s.tek('Boşluklu')).toEqual({ id: expect.any(String), baslik: 'Boşluklu', onem: 'normal', baslangic: T0 + DK, zaman: T0 + DK, olusturma: T0, degisti: T0 });
     expect((await s.tek('Haftalık')).tekrar).toEqual({ t: 'hafta', her: 1, gunler: [1, 5] });
   });
 

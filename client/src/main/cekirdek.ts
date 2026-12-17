@@ -18,7 +18,7 @@ import {
   type YoneticiSablonu,
 } from '@sydv/shared';
 import type { Hatirlatici } from '../hatirlatma';
-import type { Asama, Bekleme, Ben, GirisIstegi, KisiListesi, Olay, PinSonucu } from '../ortak';
+import { okunmamisToplami, PIN_HAK, type Asama, type Bekleme, type Ben, type GirisIstegi, type KilitBilgisi, type KilitNedeni, type KisiListesi, type Olay, type PinSonucu } from '../ortak';
 import { Ag, AgHatasi, onbellegiTemizle } from './ag';
 import { atomikYaz } from './atomik';
 import { anahtariHazirla, gecmisDizini, hatirlaticiYolu, kimlikOku, kimlikSil, kimlikYaz, listeYolu, signalYolu, type Kimlik } from './depo';
@@ -120,6 +120,8 @@ export class Cekirdek extends EventEmitter<{
    */
   private hatirlat(liste: Hatirlatici[], israr: boolean) {
     this.yay({ t: 'hatirlaticilar' });
+    // Köprü başka bilgisayarda kullanılıyor: uyarı orada çıkar (bkz. etkinAyarla).
+    if (this.etkinBaska !== null) return;
     if (!this.kilitAcik) {
       if (!israr) this.emit('hatirlatma', { baslik: 'Hatırlatıcı', metin: 'Zamanı gelen hatırlatıcınız var' });
       return;
@@ -144,9 +146,84 @@ export class Cekirdek extends EventEmitter<{
     this.yay({ t: 'ben', ben });
   }
 
-  /** Köprü kilitliyken bildirim mesaj içeriği göstermez (bkz. Bildirim.kilitliyken). */
+  /**
+   * Köprü kilitliyken bildirim mesaj içeriği göstermez (bkz. Bildirim.kilitliyken). Köprü başka bilgisayarda
+   * kullanılıyorsa bildirim, ses ve yanıp sönme orada olur; burada yalnızca hesabın güvenliğiyle ilgili olanlar çıkar.
+   */
   private bildir(b: Bildirim) {
+    if (this.etkinBaska !== null && !b.onemli) return;
     this.emit('bildirim', !this.kilitAcik && b.kilitliyken ? { ...b, metin: b.kilitliyken } : b);
+  }
+
+  /* ---------- Hatırlatıcı eşitleme ---------- */
+
+  private esitlemeZamani: NodeJS.Timeout | null = null;
+
+  /**
+   * Hatırlatıcılarda bu bilgisayarda yapılan değişiklikler öteki bilgisayarlara gider. Kısa bir beklemeyle toplanır:
+   * başlık yazılırken her duraklamadaki kayıt ayrı mesaj olmaz. `hemen`: bağlantı kuruldu ya da dosya okundu.
+   * Bağlantı yoksa beklenir; değişiklik dosyada işaretli kalır, bağlanınca gider.
+   */
+  private hatirlaticiEsitle(hemen: boolean) {
+    if (this.esitlemeZamani) clearTimeout(this.esitlemeZamani);
+    this.esitlemeZamani = setTimeout(
+      () => {
+        this.esitlemeZamani = null;
+        const o = this.oturum;
+        const d = o?.hatirlatici.bekleyenDegisim();
+        if (!o || !d || !o.ag.bagli) return;
+        o.mesaj.hatirlaticiGonder(d).catch(yutVeKaydet('hatırlatıcı eşitleme'));
+      },
+      hemen ? 0 : HATIRLATICI_ESITLEME_MS,
+    );
+  }
+
+  /* ---------- Etkin bilgisayar ---------- */
+
+  /**
+   * Hesabın etkin bilgisayarı en son PIN girilendir. Öteki bilgisayarlar kilitlenir ve bildirim göstermez; mesajları
+   * almayı sürdürür. Bu alan, Köprü'nün şu an kullanıldığı başka bilgisayarın adıdır; bu bilgisayar etkinse null.
+   */
+  get etkinBaska(): string | null {
+    return this.kimlik?.etkin_baska ?? null;
+  }
+
+  /** PIN girildi ama sunucu bu bilgisayarı henüz etkin bildirmedi: bağlanınca (yeniden) bildirilir. */
+  private etkinIstegi = false;
+
+  /** Köprü bu bilgisayarda kullanılmaya başlandı (PIN girildi): bağlantı yoksa da hemen etkin sayılır. */
+  private async buradaKullan() {
+    this.etkinIstegi = true;
+    this.etkinBildir();
+    await this.etkinAyarla(null);
+  }
+
+  private etkinBildir() {
+    if (this.etkinIstegi) this.oturum?.ag.gonder({ t: 'etkin' });
+  }
+
+  /** Sunucu etkin bilgisayarı bildirdi. `null`: hiçbiri seçilmemiş (ya da oturumu kapanmış); o zaman bu da etkin davranır. */
+  private async etkinCihaz(cihazId: number | null, ad: string | null) {
+    const bu = cihazId === null || cihazId === this.kimlik?.cihaz_id;
+    // PIN'den sonra gönderilen istek sunucuda işlenmeden önceki bilgi (bağlanırken gelir) bu bilgisayarı kilitlemez.
+    if (this.etkinIstegi) {
+      if (cihazId === this.kimlik?.cihaz_id) this.etkinIstegi = false;
+      return;
+    }
+    await this.etkinAyarla(bu ? null : ad || 'başka bir bilgisayar');
+  }
+
+  private async etkinAyarla(baska: string | null) {
+    const kimlik = this.kimlik;
+    if (!kimlik || (kimlik.etkin_baska ?? null) === baska) return;
+    const etkinOldu = baska === null;
+    if (baska === null) delete kimlik.etkin_baska;
+    else kimlik.etkin_baska = baska;
+    await kimlikYaz(kimlik);
+    if (baska !== null) this.kilitle('baska');
+    this.yay({ t: 'etkin', baska });
+    // Bu bilgisayar pasifken uyarmayan hatırlatıcılar şimdi uyarır.
+    if (etkinOldu) this.oturum?.hatirlatici.uyarilariYenile();
   }
 
   /** Bir sohbete bağlı olmayan bildirim: tıklanınca ana pencere açılır. */
@@ -159,6 +236,48 @@ export class Cekirdek extends EventEmitter<{
    * geçmişe yazılır ve içeriksiz bildirimle haber verilir.
    */
   private kilitAcik = false;
+  /** Kilit ekranı yazar; program PIN'le açılırken 'acilis'. */
+  private kilitNedeni: KilitNedeni = 'acilis';
+  /** Son bilinen okunmamış duyuru sayısı: kilitliyken sunucuya ulaşılamazsa kilit ekranı bunu gösterir. */
+  private okunmamisDuyuru = 0;
+
+  /**
+   * Kilit ekranının gösterdikleri. Okunmamış duyuru sayısı ve hesabın öteki bilgisayarları sunucudan sorulur (bağlantı
+   * yoksa son bilinen sayı, bilgisayar bilinmiyor); ad, vakıf ve fotoğraf son bilinen profilden. Yalnızca sayılar
+   * gider: kimden geldiği, metni, hatırlatıcının başlığı PIN'den sonra görünür.
+   */
+  async kilitBilgisi(bostaDk: number): Promise<KilitBilgisi> {
+    const ben = this.ben;
+    const bagli = this.oturum?.ag.bagli ?? false;
+    const dene = async <T>(f: () => Promise<T>): Promise<T | null> => {
+      try {
+        return await f();
+      } catch {
+        return null;
+      }
+    };
+    const [duyurular, cihazlar, foto] = await Promise.all([
+      bagli ? dene(() => this.sunucu.duyurular()) : null,
+      bagli ? dene(() => this.sunucu.cihazlarim()) : null,
+      ben ? this.foto(ben.id, ben.foto) : null,
+    ]);
+    if (duyurular) this.okunmamisDuyuru = duyurular.filter((d) => !d.okundu).length;
+    // Geçmiş, en son kullanılan öteki bilgisayardan gelir.
+    const digerleri = (cihazlar ?? [])
+      .filter((c) => !c.bu)
+      .sort((a, b) => Number(b.etkin) - Number(a.etkin) || (b.son_gorulme ?? '').localeCompare(a.son_gorulme ?? ''));
+    return {
+      ben: ben ? { ad: ben.ad, soyad: ben.soyad, vakif: ben.vakif.ad, foto } : null,
+      neden: this.kilitNedeni,
+      bostaDk,
+      mesaj: okunmamisToplami(this.kisiListesi()),
+      duyuru: this.okunmamisDuyuru,
+      hatirlatici: this.bekleyenHatirlatici,
+      kalanHak: Math.max(0, PIN_HAK - (this.kimlik?.pin_hata ?? 0)),
+      baska: this.etkinBaska,
+      diger: digerleri[0]?.ad ?? null,
+    };
+  }
 
   get asama(): Asama {
     if (!this.kimlik) return 'giris';
@@ -214,8 +333,9 @@ export class Cekirdek extends EventEmitter<{
   }
 
   /** Köprü'yü kilitler (boşta kalınca, Windows kilitlenince ya da elle): oturum açık kalır, pencereler PIN ister. */
-  kilitle() {
+  kilitle(neden: KilitNedeni = 'elle') {
     if (this.asama !== 'hazir') return;
+    this.kilitNedeni = neden;
     this.kilitAcik = false;
     this.ondekiSohbet = null;
     this.yay({ t: 'asama', asama: this.asama });
@@ -229,6 +349,7 @@ export class Cekirdek extends EventEmitter<{
       this.kilitAcik = false;
       throw e;
     }
+    await this.buradaKullan();
     this.yay({ t: 'asama', asama: this.asama });
   }
 
@@ -470,6 +591,9 @@ export class Cekirdek extends EventEmitter<{
     this.zarfPartisi = null;
     this.kimlik = null;
     this.kilitAcik = false;
+    this.etkinIstegi = false;
+    if (this.esitlemeZamani) clearTimeout(this.esitlemeZamani);
+    this.esitlemeZamani = null;
     this.ben = null;
     this.kisiler.temizle();
     if (this.tumuZamanlayici) clearInterval(this.tumuZamanlayici);
@@ -514,19 +638,22 @@ export class Cekirdek extends EventEmitter<{
       kisileriYay: () => this.kisileriYay(),
       gruplariGetir: () => this.gruplariGetir(),
       listeyiYenile: () => this.yenile(),
-      // Hatırlatıcı servisi mesajlaşmadan sonra kurulur; aktarım oturum açıkken yürür.
-      hatirlaticilar: () => this.hatirlatici.hepsi(),
-      hatirlaticilariIceAl: (liste) => this.hatirlatici.iceAl(liste),
+      // Hatırlatıcı servisi mesajlaşmadan sonra kurulur; aktarım ve eşitleme oturum açıkken yürür.
+      hatirlaticilar: () => this.hatirlatici.hepsiniVer(),
+      hatirlaticilariBirlestir: (d) => this.hatirlatici.birlestir(d),
+      hatirlaticiGonderildi: (d) => void this.oturum?.hatirlatici.gonderildi(d).catch(yutVeKaydet('hatırlatıcı eşitleme')),
     });
     // Program kapanmadan önce sunucuya ulaşmamış mesajlar bağlanınca gönderilir.
     await mesaj.bekleyenleriYukle();
     const hatirlatici = new Hatirlaticilar(hatirlaticiYolu(), kimlik.yerel_anahtar, {
       uyar: (liste, israr) => this.hatirlat(liste, israr),
       degisti: () => this.yay({ t: 'hatirlaticilar' }),
+      esitle: () => this.hatirlaticiEsitle(false),
     });
     this.oturum = { ag, gecmis, mesaj, hatirlatici };
-    // Oturumu bekletmez: dosya şu an okunamıyorsa hatırlatıcı ekranı açılınca yeniden denenir.
-    hatirlatici.hazirla().catch(yutVeKaydet('hatırlatıcılar'));
+    // Oturumu bekletmez: dosya şu an okunamıyorsa hatırlatıcı ekranı açılınca yeniden denenir. Program kapanmadan önce
+    // öteki bilgisayarlara gidemeyen değişiklikler okununca gönderilir.
+    hatirlatici.hazirla().then(() => this.hatirlaticiEsitle(true), yutVeKaydet('hatırlatıcılar'));
     // Sunucuya ulaşılamasa da sohbetler ve son bilinen kişiler görünür; bağlanınca liste sunucudan yenilenir.
     await this.sakliListeyiYukle().catch(yutVeKaydet('saklı liste'));
     ag.on('mesaj', (m) => this.sunucudanGeldi(mesaj, m));
@@ -534,6 +661,8 @@ export class Cekirdek extends EventEmitter<{
       this.yay({ t: 'baglanti', bagli: true });
       this.yenile().catch(yutVeKaydet('liste yenileme'));
       mesaj.baglandi();
+      this.etkinBildir();
+      this.hatirlaticiEsitle(true);
       // Yeni bağlantı sunucuda "kullanılıyor" sayılır; bu bilgisayar boştaysa yeniden bildirilir.
       if (this.bosta) ag.gonder({ t: 'bosta', bosta: true });
       this.baglantiAni(kimlik, mesaj).catch(yutVeKaydet('eksik geçmiş isteği'));
@@ -546,7 +675,7 @@ export class Cekirdek extends EventEmitter<{
       // Cihaz başka yerden kaldırıldı ya da kişi vakıftan çıkarıldı: yeniden giriş gerekir.
       if (this.ag !== ag) return;
       // Bu bilgisayardan "taşınıyorum" denmişti: oturumu, geçmişi içe alan yeni bilgisayar kapattı.
-      if (kimlik.tasinma !== undefined) this.genelBildirim('Hesabınız taşındı', 'Hesabınız yeni bilgisayarınıza taşındı; bu bilgisayardaki oturum kapatıldı.');
+      if (kimlik.tasinma !== undefined) this.genelBildirim('Hesabınız taşındı', 'Hesabınız yeni bilgisayarınıza taşındı; bu bilgisayardaki oturum kapatıldı.', undefined, true);
       this.yerelTemizle().catch(yutVeKaydet('yerel temizlik'));
     });
     ag.baglan();
@@ -743,6 +872,8 @@ export class Cekirdek extends EventEmitter<{
         return this.yay(m.grup_id ? { t: 'yaziyor', kisi_id: grupSohbeti(m.grup_id), yazan: m.kullanici_id } : { t: 'yaziyor', kisi_id: m.kullanici_id });
       case 'surum':
         return void this.emit('surum', m.surum);
+      case 'etkin_cihaz':
+        return this.etkinCihaz(m.cihaz_id, m.ad);
       case 'cihaz_onay_istegi':
         return this.istekleriYay();
       case 'yonetim':
@@ -897,6 +1028,8 @@ interface SakliListe {
 const TUM_KULLANICILAR = true;
 
 const GUN_MS = 24 * 60 * 60 * 1000;
+/** Hatırlatıcı değişiklikleri bu kadar beklenip toplu gönderilir (bkz. hatirlaticiEsitle). */
+const HATIRLATICI_ESITLEME_MS = 2000;
 /**
  * Sunucu, bilgisayara ulaşmayan mesajları 30 gün bekletip siler. Bundan uzun süre (pay bırakılarak 29 gün) bağlanmayan
  * bilgisayar aradaki mesajları kaçırmış olabilir; eksikleri hesabın öteki bilgisayarlarından ister.

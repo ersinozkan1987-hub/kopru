@@ -866,6 +866,37 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     expect(yeni.c.asama).toBe('giris');
   });
 
+  it('kilit ekranı kimin Köprü’sü olduğunu, neden kilitlendiğini, bekleyenlerin yalnızca sayısını ve kalan PIN hakkını bilir', async () => {
+    const aId = a.c.ben!.id;
+    b.c.kilitle('bosta');
+    expect(await b.c.kilitBilgisi(15)).toMatchObject({
+      ben: { ad: 'Burak', soyad: 'DENEME', vakif: 'DENEME' },
+      neden: 'bosta',
+      bostaDk: 15,
+      kalanHak: 5,
+      baska: null,
+      diger: null,
+    });
+    // Kilitliyken gelen mesaj sayıya eklenir; kimden geldiği ve metni kilit bilgisinde yoktur.
+    const once = (await b.c.kilitBilgisi(15)).mesaj;
+    await a.c.mesaj.mesajGonder(b.c.ben!.id, 'kilitliyken gelen');
+    await b.olay('mesaj', (o) => o.kayit.metin === 'kilitliyken gelen');
+    const k = await b.c.kilitBilgisi(15);
+    expect(k.mesaj).toBe(once + 1);
+    expect(JSON.stringify(k)).not.toContain('kilitliyken gelen');
+    expect(JSON.stringify(k)).not.toContain('Ayşe');
+    // Yanlış PIN hakkı kilit ekranı yeniden açılsa da bilinir; doğru PIN sıfırlar.
+    expect(await b.c.pinGir('9999')).toEqual({ ok: false, kalan: 4, kaldirildi: false });
+    expect((await b.c.kilitBilgisi(15)).kalanHak).toBe(4);
+    expect(await b.c.pinGir(PIN)).toEqual({ ok: true });
+    expect((await b.c.kilitBilgisi(15)).kalanHak).toBe(5);
+    await b.c.mesaj.okundu(aId);
+    // Kilit düğmesiyle kilitlenince neden o olur.
+    b.c.kilitle();
+    expect((await b.c.kilitBilgisi(15)).neden).toBe('elle');
+    expect(await b.c.pinGir(PIN)).toEqual({ ok: true });
+  });
+
   it('hatırlatıcı kilit açıkken başlığıyla, kilitliyken içeriksiz uyarır; kilit açılınca bekleyenler durur', async () => {
     const uyarilar: { baslik: string; metin: string }[] = [];
     b.c.on('hatirlatma', (u) => uyarilar.push(u));
@@ -1163,15 +1194,19 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
         if (m.t === 'zarf_gonder') gidenler.push(m.kopyalar!.map((k) => k.cihaz_id));
         asil(m);
       };
-      // Birlikte kullanılan bilgisayarlar hatırlatıcıları paylaşmaz (ikisi birden uyarmasın): yalnızca taşınmada giderler.
-      await a2.c.hatirlatici.kaydet({ baslik: 'Yalnız ikinci bilgisayarda', onem: 'normal', baslangic: Date.now() + 3_600_000 });
+      // Hatırlatıcılar bilgisayarlar arasında eşitlenir: hesabın öteki bilgisayarına hemen, yeni bilgisayara geçmişle gider.
+      await a2.c.hatirlatici.kaydet({ baslik: 'İkinci bilgisayarda yazıldı', onem: 'normal', baslangic: Date.now() + 3_600_000 });
+      await bekle(async () => (await a.c.hatirlatici.hepsi()).some((h) => h.baslik === 'İkinci bilgisayarda yazıldı'), 'öteki bilgisayara eşitlendi');
       expect(await a2.c.cihazOnayla(istek.id, false, PIN)).toEqual({ ok: true });
       await bekle(() => a4.c.asama === 'pin_olustur', 'giriş onaylandı');
       await a4.c.pinOlustur(PIN);
       await hazir(a4);
       await bekle(() => a4.bildirimler.includes('Mesaj geçmişiniz aktarıldı'), 'onaylayan bilgisayardan geçmiş');
-      expect(await a4.c.hatirlatici.hepsi()).toEqual([]);
-      expect(a2.c.asama).toBe('hazir');
+      expect(await a4.c.hatirlatici.hepsi()).toEqual(await a2.c.hatirlatici.hepsi());
+      expect((await a4.c.hatirlatici.hepsi()).map((h) => h.baslik)).toContain('İkinci bilgisayarda yazıldı');
+      // Onaylayan bilgisayarın oturumu açık kalır; Köprü artık yeni bilgisayarda kullanıldığı için kilitlenir.
+      await bekle(() => a2.c.asama === 'kilitli', 'onaylayan bilgisayar kilitlendi');
+      expect(a2.c.ben).not.toBeNull();
       await a.olay('yeni_cihazlar', (o) => o.liste.includes(istek.id));
       expect(gidenler.filter((k) => k.length === 1 && k[0] === istek.id)).toEqual([]);
       // "Tanıyorum": uyarı kalkar, ilk bilgisayardaki geçmiş de yalnızca o bilgisayara gider.
@@ -1192,6 +1227,76 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
       kimlik(a2)!.son_baglanti = new Date(Date.now() - 40 * 24 * 3600 * 1000).toISOString();
       ic(a2).oturum.ag.emit('bagli');
       await bekle(async () => (await a2.c.mesaj.gecmis(gId)).some((m) => m.mesaj_id === eksik.mesaj_id), 'eksik mesaj öteki bilgisayardan geldi');
+    },
+  );
+  it(
+    'Köprü tek bilgisayarda kullanılır: PIN girilen etkin olur, öteki kilitlenir ve bildirim göstermez; okunan mesaj ötekinde de okunur; hatırlatıcılar eşitlenir, yalnızca kullanılan bilgisayar uyarır',
+    { timeout: 60_000 },
+    async () => {
+      const e = await uye(13, 'Emel');
+      const [eId, bId] = [e.c.ben!.id, b.c.ben!.id];
+      const e2 = await istemci();
+      await e2.c.bilgisayarEkle(tc(13));
+      const istek = await bekle(async () => (await e.c.sunucu.cihazIstekleri())[0], 'cihaz isteği');
+      expect(await e.c.cihazOnayla(istek.id, false, PIN)).toEqual({ ok: true });
+      await bekle(() => e2.c.asama === 'pin_olustur', 'giriş onaylandı');
+      await e2.c.pinOlustur(PIN);
+      await hazir(e2);
+
+      // İkinci bilgisayarda PIN girildi: ilki kilitlenir; kilit ekranı Köprü'nün nerede kullanıldığını söyler.
+      const ikinciAd = (await e2.c.sunucu.cihazlarim()).find((c) => c.bu)!.ad;
+      await e.olay('etkin', (o) => o.baska === ikinciAd);
+      expect(e.c.asama).toBe('kilitli');
+      expect(e.c.etkinBaska).toBe(ikinciAd);
+      expect(e2.c.etkinBaska).toBeNull();
+      expect((await e2.c.sunucu.cihazlarim()).map((c) => [c.bu, c.etkin])).toEqual([
+        [false, false],
+        [true, true],
+      ]);
+
+      // İkisi de mesajı alır, öteki bilgisayarda okunmamış sayısı artar; bildirim yalnızca kullanılan bilgisayarda çıkar.
+      const ilkBildirimler = e.bildirimler.length;
+      await b.c.mesaj.mesajGonder(eId, 'iki bilgisayara');
+      await e2.olay('mesaj', (o) => o.kayit.metin === 'iki bilgisayara');
+      await e.olay('mesaj', (o) => o.kayit.metin === 'iki bilgisayara');
+      expect(e2.bildirimler).toContain('Burak DENEME');
+      expect(e.bildirimler).toHaveLength(ilkBildirimler);
+      expect(e.c.kisiListesi().okunmamis).toEqual({ [bId]: 1 });
+      // Kullanılan bilgisayarda okununca ötekinde de okunmamıştan düşer.
+      await e2.c.mesaj.okundu(bId);
+      await bekle(() => e.c.kisiListesi().okunmamis[bId] === undefined, 'öteki bilgisayarda da okundu');
+
+      // Hatırlatıcılar eşitlenir: eklenen, değişen, silinen öteki bilgisayara geçer.
+      const ilkUyarilar: string[] = [];
+      const ikinciUyarilar: string[] = [];
+      e.c.on('hatirlatma', (u) => ilkUyarilar.push(u.metin));
+      e2.c.on('hatirlatma', (u) => ikinciUyarilar.push(u.metin));
+      const ilktekiler = async () => (await e.c.hatirlatici.hepsi()).map((h) => h.baslik);
+      const id = await e2.c.hatirlatici.kaydet({ baslik: 'Rapor', onem: 'normal', baslangic: Date.now() + 3_600_000 });
+      await bekle(async () => (await ilktekiler()).includes('Rapor'), 'eklenen hatırlatıcı');
+      await e2.c.hatirlatici.kaydet({ baslik: 'Rapor (düzeltildi)', onem: 'onemli', baslangic: Date.now() + 3_600_000 }, id);
+      await bekle(async () => (await ilktekiler()).includes('Rapor (düzeltildi)'), 'değişen hatırlatıcı');
+      await e2.c.hatirlatici.sil([id]);
+      await bekle(async () => (await ilktekiler()).length === 0, 'silinen hatırlatıcı');
+
+      // Zamanı gelen hatırlatıcı yalnızca kullanılan bilgisayarda uyarır.
+      await e2.c.hatirlatici.kaydet({ baslik: 'Şimdi', onem: 'normal', baslangic: Date.now() - 1000 });
+      expect(ikinciUyarilar).toEqual(['Şimdi']);
+      await bekle(async () => (await ilktekiler()).includes('Şimdi'), 'zamanı gelmiş hatırlatıcı eşitlendi');
+      expect(ilkUyarilar).toEqual([]);
+
+      // İlk bilgisayarda PIN girilince Köprü orada kullanılır: zamanı gelmiş hatırlatıcı orada bir kez uyarır, ikincisi kilitlenir.
+      expect(await e.c.pinGir(PIN)).toEqual({ ok: true });
+      expect(e.c.etkinBaska).toBeNull();
+      expect(ilkUyarilar).toEqual(['Şimdi']);
+      await e2.olay('etkin', (o) => o.baska !== null);
+      expect(e2.c.asama).toBe('kilitli');
+      const ikinciBildirimler = e2.bildirimler.length;
+      await b.c.mesaj.mesajGonder(eId, 'şimdi ilkinde');
+      await e2.olay('mesaj', (o) => o.kayit.metin === 'şimdi ilkinde');
+      await e.olay('mesaj', (o) => o.kayit.metin === 'şimdi ilkinde');
+      expect(e.bildirimler.at(-1)).toBe('Burak DENEME');
+      expect(e2.bildirimler).toHaveLength(ikinciBildirimler);
     },
   );
 });
