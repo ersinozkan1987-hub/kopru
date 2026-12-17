@@ -28,6 +28,10 @@ export interface Kimlik {
   yeni_cihazlar?: number[];
   /** Bu bilgisayarda sessize alınan sohbetler; kullanıcıyla birlikte silinir (başka kullanıcıya geçmez). */
   sessiz?: number[];
+  /** "Yeni bilgisayara taşınıyorum" denerek onaylanan cihaz: geçmişi içe alınca bu bilgisayardaki oturumu o kapatır. */
+  tasinma?: number;
+  /** Sunucuyla bağlantının en son kurulduğu ya da koptuğu an: uzun aradan sonra eksik mesajlar öteki bilgisayardan istenir. */
+  son_baglanti?: string;
 }
 
 export interface Ayarlar {
@@ -35,6 +39,8 @@ export interface Ayarlar {
   ses_kapali?: boolean;
   /** Son açılan sürüm: güncellemeden sonra bir kez bildirim gösterilir. */
   son_surum?: string;
+  /** Eski sürümlerin hesaba kendiliğinden yazdığı "Dışarıda" bir kez Çevrimiçi'ne çevrildi (bkz. index.ts → durumGocu). */
+  durum_gocu?: boolean;
 }
 
 const kok = () => app.getPath('userData');

@@ -302,17 +302,37 @@ export class Cekirdek extends EventEmitter<{
   }
 
   /**
-   * Yeni cihazımı onaylar; `gecmis` verilirse bu cihazdaki mesaj geçmişi de ona aktarılır. Önce PIN doğrulanır:
-   * onaylanan bilgisayar hesabın bütün mesajlarını alır, açık bırakılmış bilgisayardan başkası onaylayamasın.
+   * Yeni cihazımı onaylar ve bu cihazdaki mesaj geçmişini ona aktarır. Önce PIN doğrulanır: onaylanan bilgisayar hesabın
+   * bütün mesajlarını alır, açık bırakılmış bilgisayardan başkası onaylayamasın. `tasin`: bu bilgisayar artık
+   * kullanılmayacak; yeni bilgisayar geçmişi içe alınca buradaki oturumu kapatır (bkz. Mesajlasma.gecmisIceAl).
    */
-  async cihazOnayla(id: number, gecmis: boolean, pin: string): Promise<PinSonucu> {
+  async cihazOnayla(id: number, tasin: boolean, pin: string): Promise<PinSonucu> {
     const r = await this.pinDenetle(pin);
     if (!r.ok) return r;
     // Bu bilgisayardan PIN ile onaylanan cihaz için "yeni bilgisayar eklendi" uyarısı gösterilmez.
     await this.mesaj.anahtarlar.onaylarken(id, () => this.bagliAg.istek(`/api/cihaz/${id}/onay`, 'POST'));
     await this.istekleriYay();
-    if (gecmis) await this.mesaj.gecmisAktar(id);
+    if (tasin) {
+      this.acikKimlik.tasinma = id;
+      await kimlikYaz(this.acikKimlik);
+    }
+    await this.gecmisAktar(id);
     return { ok: true };
+  }
+
+  /** Bu bilgisayardaki mesaj geçmişini öteki bilgisayarıma gönderir; taşındığım bilgisayara taşınma işaretiyle. */
+  gecmisAktar(cihazId: number): Promise<number> {
+    return this.mesaj.gecmisAktar(cihazId, { tasinma: this.kimlik?.tasinma === cihazId });
+  }
+
+  /**
+   * Hesabıma başka yerden eklenen bilgisayarları tanıdığımı bildirir: uyarı kalkar, bu bilgisayardaki geçmiş onlara da
+   * gider. Tanınmamış bilgisayara geçmiş kendiliğinden gönderilmez: hesabı ele geçirmiş biri olabilir.
+   */
+  async cihazlariTanidim() {
+    const yeniler = this.mesaj.anahtarlar.yeniCihazlar();
+    await this.mesaj.anahtarlar.tanindi();
+    for (const id of yeniler) await this.gecmisAktar(id).catch(yutVeKaydet('geçmiş aktarımı'));
   }
 
   async cihazReddet(id: number) {
@@ -324,7 +344,21 @@ export class Cekirdek extends EventEmitter<{
    * İlk giriş: T.C., ad, soyad, ünvan ve davet kodu (ya da başvurulan vakıf). Sunucu kişiyi hemen üye yapar ya da
    * girişi onaya bırakır (hesabın çalışan cihazı varsa o cihaz, yoksa vakıf müdürü).
    */
-  async katil(istek: GirisIstegi) {
+  katil(istek: GirisIstegi) {
+    // Giriş ekranı metinler kabul edilmeden bu isteği göndermez (Giris.tsx).
+    return this.girisYap('/api/katil', { ...istek, kosul: KOSUL_SURUM });
+  }
+
+  /**
+   * Hesabım var, bu bilgisayarı ekle: yalnızca T.C. sorulur. Giriş, hesabın açık olduğu öteki bilgisayardan onay bekler;
+   * öyle bir bilgisayar yoksa sunucu geri çevirir ve kişi üyelik formuyla devam eder.
+   */
+  bilgisayarEkle(tc: string) {
+    return this.girisYap('/api/cihaz/ekle', { tc });
+  }
+
+  /** Bu bilgisayarda Signal kimliği üretir, isteği gönderir ve dönen hesabı (onay bekliyor olabilir) kaydeder. */
+  private async girisYap(yol: string, istek: object) {
     // Giriş yalnızca bu bilgisayarda hesap yokken yapılır. Hesap varken (Köprü kilitliyken de) gelen giriş isteği
     // kimliği PIN'siz yenisiyle değiştirir, açık duran oturumu da ("onay bekliyor" aşamasında kilit denetimi
     // olmadığından) PIN sorulmadan kullanılır kılardı. Süren bir giriş varken ikincisi de başlamaz.
@@ -337,8 +371,7 @@ export class Cekirdek extends EventEmitter<{
       const yerel_anahtar = yerelAnahtarUret();
       // Signal kimliği bu cihazda üretilir; sunucuya yalnızca açık anahtarlar gider.
       const { paket } = await SignalDepo.yeni(signalYolu(), yerel_anahtar);
-      // Giriş ekranı metinler kabul edilmeden bu isteği göndermez (Giris.tsx).
-      const y = await Ag.acik<KayitYanit>(this.adres, '/api/katil', { ...istek, cihaz_adi: hostname().slice(0, 100), paket, kosul: KOSUL_SURUM });
+      const y = await Ag.acik<KayitYanit>(this.adres, yol, { ...istek, cihaz_adi: hostname().slice(0, 100), paket });
       this.kimlik = {
         sunucu: this.adres,
         token: y.token,
@@ -498,11 +531,20 @@ export class Cekirdek extends EventEmitter<{
       this.yay({ t: 'baglanti', bagli: true });
       this.yenile().catch(yutVeKaydet('liste yenileme'));
       mesaj.baglandi();
+      // Yeni bağlantı sunucuda "kullanılıyor" sayılır; bu bilgisayar boştaysa yeniden bildirilir.
+      if (this.bosta) ag.gonder({ t: 'bosta', bosta: true });
+      this.baglantiAni(kimlik, mesaj).catch(yutVeKaydet('eksik geçmiş isteği'));
     });
-    ag.on('koptu', () => this.yay({ t: 'baglanti', bagli: false }));
+    ag.on('koptu', () => {
+      this.yay({ t: 'baglanti', bagli: false });
+      this.baglantiAni(kimlik, null).catch(yutVeKaydet('bağlantı anı'));
+    });
     ag.on('oturum_gecersiz', () => {
       // Cihaz başka yerden kaldırıldı ya da kişi vakıftan çıkarıldı: yeniden giriş gerekir.
-      if (this.ag === ag) this.yerelTemizle().catch(yutVeKaydet('yerel temizlik'));
+      if (this.ag !== ag) return;
+      // Bu bilgisayardan "taşınıyorum" denmişti: oturumu, geçmişi içe alan yeni bilgisayar kapattı.
+      if (kimlik.tasinma !== undefined) this.genelBildirim('Hesabınız taşındı', 'Hesabınız yeni bilgisayarınıza taşındı; bu bilgisayardaki oturum kapatıldı.');
+      this.yerelTemizle().catch(yutVeKaydet('yerel temizlik'));
     });
     ag.baglan();
     if (TUM_KULLANICILAR && !this.tumuZamanlayici)
@@ -511,6 +553,30 @@ export class Cekirdek extends EventEmitter<{
           .then(() => this.gruplariGetir().catch(() => {}))
           .then(() => (this.kisileriYay(), this.izle()));
       }, 5 * 60 * 1000);
+  }
+
+  private bosta = false;
+
+  /**
+   * Bu bilgisayar bir süredir kullanılmıyor (ya da yeniden kullanılıyor). Hesabın seçili durumu değişmez: sunucu, hesabı
+   * ancak bağlı bütün bilgisayarları boştaysa "Dışarıda" gösterir.
+   */
+  bostaBildir(bosta: boolean) {
+    this.bosta = bosta;
+    this.ag?.gonder({ t: 'bosta', bosta });
+  }
+
+  /**
+   * Bağlantının kurulduğu ya da koptuğu anı kaydeder. Bağlantı kurulurken (`mesaj` verilir) önceki an EKSIK_ESIK_MS'ten
+   * eskiyse sunucu o aradaki bekleyen mesajları silmiş olabilir: eksikler hesabın öteki bilgisayarlarından istenir.
+   */
+  private async baglantiAni(kimlik: Kimlik, mesaj: Mesajlasma | null) {
+    if (this.kimlik !== kimlik) return;
+    const onceki = kimlik.son_baglanti;
+    kimlik.son_baglanti = new Date().toISOString();
+    await kimlikYaz(kimlik);
+    // Saatler bilgisayarlar arasında tam uyuşmayabilir: bir gün öncesinden istenir, olan mesaj yeniden yazılmaz.
+    if (mesaj && onceki && Date.now() - Date.parse(onceki) > EKSIK_ESIK_MS) await mesaj.gecmisIste(new Date(Date.parse(onceki) - GUN_MS).toISOString());
   }
 
   /** Kişileri verilen listeyle, sohbetleri ve son mesaj özetlerini yerel geçmişle kurar. */
@@ -664,6 +730,9 @@ export class Cekirdek extends EventEmitter<{
       case 'durumlar': {
         for (const d of m.liste) this.kisiler.durumDegisti(d.kullanici_id, d.durum, d.mesaj, d.son_gorulme);
         this.kisileriYay();
+        // Bu liste izleme isteğinin yanıtıdır: sunucu cihaz değişikliklerini ancak bundan sonra haber verir. Daha önce
+        // giriş yapmış alıcının haberi kaçmış olabilir; onu bekleyen mesajlar bir kez daha denenir.
+        this.mesaj.alicilariDene();
         return;
       }
       case 'yaziyor':
@@ -677,8 +746,7 @@ export class Cekirdek extends EventEmitter<{
         this.genelBildirim(...yonetimBildirimi(m));
         return this.yay({ t: 'yonetim' });
       case 'cihazlar_degisti':
-        this.mesaj.anahtarlar.grupUnut();
-        return void (await this.mesaj.anahtarlar.getir(m.kullanici_id));
+        return this.mesaj.cihazlarDegisti(m.kullanici_id);
       case 'duyuru': {
         const { yeni, ...degisim } = m;
         if (yeni) this.genelBildirim(`Duyuru: ${yeni.yazan}`, yeni.metin, 'Yeni duyuru');
@@ -821,3 +889,10 @@ interface SakliListe {
 
 /** Geçici "Tüm kullanıcılar" bölümü; kullanıcı sayısı artınca false yapılır. */
 const TUM_KULLANICILAR = true;
+
+const GUN_MS = 24 * 60 * 60 * 1000;
+/**
+ * Sunucu, bilgisayara ulaşmayan mesajları 30 gün bekletip siler. Bundan uzun süre (pay bırakılarak 29 gün) bağlanmayan
+ * bilgisayar aradaki mesajları kaçırmış olabilir; eksikleri hesabın öteki bilgisayarlarından ister.
+ */
+const EKSIK_ESIK_MS = 29 * GUN_MS;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DURUM_ADI, DURUMLAR, KOSUL_SURUM, type Durum } from '@sydv/shared';
+import { CIHAZ_UST, DURUM_ADI, DURUMLAR, KOSUL_SURUM, type Durum } from '@sydv/shared';
 import type { CihazIstegi, Duyuru, YonetimOzeti } from '@sydv/shared';
 import type { Ben, KisiListesi as Liste } from '../../ortak';
 import { vadesiGelenler, type Hatirlatici } from '../../hatirlatma';
@@ -384,13 +384,14 @@ function YeniSurumSeridi() {
 /* ---------- Ayarlar paneli ---------- */
 
 /**
- * Hesaba yeni bir bilgisayardan giriş isteği. Onaylanırsa o bilgisayar bundan sonraki mesajları da alır;
- * bu yüzden kişi kodu o bilgisayardaki ekranla karşılaştırmalı ve onay PIN ister (açık bırakılmış bilgisayardan
- * başkası onaylayamasın). Pencere kapatılırsa istek bekler.
+ * Hesaba yeni bir bilgisayardan giriş isteği. Onaylanırsa o bilgisayar bu bilgisayardaki yazışmaları (şifreli paketle;
+ * sunucu açamaz) ve bundan sonraki mesajları alır; bu yüzden kişi kodu o bilgisayardaki ekranla karşılaştırmalı ve onay
+ * PIN ister (açık bırakılmış bilgisayardan başkası onaylayamasın). Kişi iki bilgisayarı birlikte mi kullanacağını,
+ * yenisine mi taşındığını seçer; taşınmada bu bilgisayardaki oturum, yeni bilgisayar yazışmaları alınca kapanır.
+ * Pencere kapatılırsa istek bekler.
  */
 function CihazIstegiOnayi({ istek, kapat }: { istek: CihazIstegi; kapat: () => void }) {
-  // Geçmiş aktarımı: bu bilgisayardaki yazışmalar şifreli paketle yeni bilgisayara gider (sunucu açamaz).
-  const [gecmis, setGecmis] = useState(true);
+  const [tasin, setTasin] = useState(false);
   const [pin, setPin] = useState(false);
   const pinKapat = useCallback(() => setPin(false), []);
   if (pin)
@@ -399,7 +400,7 @@ function CihazIstegiOnayi({ istek, kapat }: { istek: CihazIstegi; kapat: () => v
         baslik="Girişi onaylamak için PIN"
         kapat={pinKapat}
         islem={async (p) => {
-          const r = await api.cihazOnayla(istek.id, gecmis, p);
+          const r = await api.cihazOnayla(istek.id, tasin, p);
           if (r.ok) kapat();
           return r;
         }}
@@ -427,10 +428,29 @@ function CihazIstegiOnayi({ istek, kapat }: { istek: CihazIstegi; kapat: () => v
         {istek.kod.slice(0, 3)}
         <span>{istek.kod.slice(3)}</span>
       </span>
-      <label className="secim" style={{ marginTop: 12, justifyContent: 'center' }}>
-        <input type="checkbox" checked={gecmis} onChange={(e) => setGecmis(e.target.checked)} />
-        Mesaj geçmişimi de o bilgisayara aktar
-      </label>
+      <fieldset className="onay-secim">
+        <legend>Yazışmalarınız yeni bilgisayara aktarılır. Bu bilgisayarı da kullanacak mısınız?</legend>
+        <label className="secim">
+          <input type="radio" name="tasinma" checked={!tasin} onChange={() => setTasin(false)} />
+          <span>
+            <b>İki bilgisayarı da kullanacağım</b>
+            <small>İkisinde de oturum açık kalır.</small>
+          </span>
+        </label>
+        <label className="secim">
+          <input type="radio" name="tasinma" checked={tasin} onChange={() => setTasin(true)} />
+          <span>
+            <b>Yeni bilgisayara taşınıyorum</b>
+            <small>Yeni bilgisayar yazışmaları alınca buradaki oturum kapanır. Hatırlatıcılar taşınmaz.</small>
+          </span>
+        </label>
+      </fieldset>
+      {istek.kapanacak !== undefined && !tasin && (
+        <p className="not" style={{ marginTop: 8 }}>
+          Hesabınız en çok {CIHAZ_UST} bilgisayarda açık kalabilir. Onaylarsanız en uzun süredir açılmayan <b>{istek.kapanacak}</b> bilgisayarındaki
+          oturum kapanır.
+        </p>
+      )}
     </Onay>
   );
 }

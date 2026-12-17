@@ -29,8 +29,18 @@ import type { Hatirlatici, HatirlaticiGirdi } from './hatirlatma';
 
 /** Ana süreç ile pencereler arasındaki tipler. */
 
-/** gonderildi: sunucuya ulaştı; teslim: alıcının cihazına ulaştı; okundu: alıcı sohbeti açtı. */
-export type MesajDurumu = 'gonderiliyor' | 'gonderildi' | 'teslim' | 'okundu' | 'hata';
+/**
+ * gonderildi: sunucuya ulaştı; teslim: alıcının cihazına ulaştı; okundu: alıcı sohbeti açtı.
+ * bekliyor: alıcının (grupta diğer üyelerin) Köprü'ye girmiş hiçbir bilgisayarı yok; mesaj bu bilgisayarda bekler,
+ * alıcı giriş yapınca kendiliğinden gönderilir (bkz. MesajHatti).
+ */
+export type MesajDurumu = 'gonderiliyor' | 'bekliyor' | 'gonderildi' | 'teslim' | 'okundu' | 'hata';
+
+/** "bekliyor" durumundaki mesaj yazıldıktan sonra en çok bu kadar gün bekler; sonra "gönderilemedi" olur (kişi dönmeyebilir). */
+export const ALICI_BEKLEME_GUN = 7;
+
+/** Giden mesaj henüz sunucuya ulaşmadı: bu bilgisayardan başka hiçbir yerde yok. */
+export const ulasmadi = (d: MesajDurumu) => d === 'gonderiliyor' || d === 'bekliyor' || d === 'hata';
 
 export interface GecmisKayit {
   mesaj_id: string;
@@ -67,7 +77,7 @@ export const DOSYA_ADET_UST = 10;
 /** Panodan yapıştırılan içerik (ekran görüntüsü) bu boyutu aşamaz; baytları pencereden ana sürece taşınır. */
 export const YAPISTIRMA_UST = 25 * 1024 * 1024;
 
-/** Sohbet penceresinde açılabilen fotoğraf türleri (uzantı → içerik türü). Diğer dosyalar yalnızca kaydedilir. */
+/** Balonda önizlemesiyle görünen ve tıklanınca Windows'un görüntüleyicisinde açılan fotoğraf türleri (uzantı → içerik türü). Diğer dosyalar yalnızca kaydedilir. */
 export const GORUNTU_TURLERI: Record<string, string> = {
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
@@ -76,7 +86,7 @@ export const GORUNTU_TURLERI: Record<string, string> = {
   webp: 'image/webp',
   bmp: 'image/bmp',
 };
-/** Sohbet penceresinde açılan fotoğrafın en büyük boyutu; daha büyüğü kaydedilip başka programla açılır. */
+/** Önizlemesi çıkarılan fotoğrafın en büyük boyutu; daha büyüğü dosya kartı olarak gider. */
 export const GORUNTU_UST = 30 * 1024 * 1024;
 /** Dosya adına göre içerik türü; fotoğraf değilse undefined. */
 export const goruntuTuru = (ad: string): string | undefined => GORUNTU_TURLERI[ad.slice(ad.lastIndexOf('.') + 1).toLowerCase()];
@@ -285,6 +295,8 @@ export interface Api {
   /** Sunucuya şu an bağlı mı. */
   bagli(): Promise<boolean>;
   giris(istek: GirisIstegi): Promise<{ ok: true } | { ok: false; hata: string }>;
+  /** Hesabım var, bu bilgisayarı ekle: yalnızca T.C. ile; giriş öteki bilgisayarımdan onay bekler. */
+  bilgisayarEkle(tc: string): Promise<{ ok: true } | { ok: false; hata: string }>;
   /** Giriş ekranında başvurulacak vakfı aramak için (oturumsuz). */
   vakifAra(q: string): Promise<VakifSecenegi[]>;
   kaldir(): Promise<void>;
@@ -354,13 +366,16 @@ export interface Api {
   duyuruOkundu(): Promise<void>;
   duyuruSil(id: number): Promise<void>;
   cihazIstekleri(): Promise<CihazIstegi[]>;
-  /** PIN ister. `gecmis`: bu bilgisayardaki mesaj geçmişi de yeni bilgisayara aktarılır. */
-  cihazOnayla(id: number, gecmis: boolean, pin: string): Promise<PinSonucu>;
+  /**
+   * PIN ister; bu bilgisayardaki mesaj geçmişi yeni bilgisayara aktarılır. `tasin`: bu bilgisayar artık kullanılmayacak,
+   * yeni bilgisayar geçmişi alınca buradaki oturum kapanır.
+   */
+  cihazOnayla(id: number, tasin: boolean, pin: string): Promise<PinSonucu>;
   /** Hesabımın onaylı cihazları. */
   cihazlarim(): Promise<Cihazim[]>;
   /** Hesabıma başka yerden eklenen, bu bilgisayarda henüz "tanıyorum" demediğim cihazlar. */
   yeniCihazlar(): Promise<number[]>;
-  /** Eklenen cihazları tanıyorum: uyarı kalkar. */
+  /** Eklenen cihazları tanıyorum: uyarı kalkar, bu bilgisayardaki mesaj geçmişi onlara da gönderilir. */
   cihazlariTanidim(): Promise<void>;
   /** Başka bir bilgisayarımdaki oturumu kapatır; PIN ister. */
   cihazKapat(id: number, pin: string): Promise<PinSonucu>;
@@ -406,8 +421,11 @@ export interface Api {
   /** Sıradaki dosyayı kuyruktan çıkarır, yüklenmekte olanı durdurur, hata vereni listeden kaldırır. */
   yuklemeIptal(id: number, yuklemeId: string): Promise<void>;
   dosyaKaydet(id: number, mesajId: string): Promise<void>;
-  /** Fotoğrafı pencerede göstermek için indirip çözer (bkz. GORUNTU_TURLERI, GORUNTU_UST); diske yazılmaz. */
-  dosyaAc(id: number, mesajId: string): Promise<{ veri: Uint8Array; tur: string }>;
+  /**
+   * Fotoğrafı (bkz. GORUNTU_TURLERI) Windows'un görüntüleyicisinde açar: çözülmüş kopyası geçici klasöre yazılır, Köprü
+   * kilitlenince ve kapanırken silinir.
+   */
+  dosyaAc(id: number, mesajId: string): Promise<void>;
   yaziyor(id: number): void;
   /** Arayüz hatasını hata.log'a yazdırır. */
   hataBildir(metin: string): void;
@@ -454,7 +472,7 @@ export const KANALLAR = [
 ] as const satisfies readonly (keyof Api)[];
 
 /** Kanal olmayan, preload'da özel kurulan üyeler. */
-type OzelUyeler = 'giris' | 'yaziyor' | 'hataBildir' | 'olay';
+type OzelUyeler = 'giris' | 'bilgisayarEkle' | 'yaziyor' | 'hataBildir' | 'olay';
 type Eksik = Exclude<keyof Api, (typeof KANALLAR)[number] | OzelUyeler>;
 export const KANALLAR_TAM: [Eksik] extends [never] ? true : Eksik = true;
 

@@ -15,6 +15,7 @@ const istekler = Object.fromEntries(KANALLAR.map((k) => [k, cagir(k)])) as unkno
 const api: Api = {
   ...istekler,
   giris: (istek) => ipcRenderer.invoke('giris', istek),
+  bilgisayarEkle: (tc) => ipcRenderer.invoke('bilgisayarEkle', tc),
   // Dosyanın yolu burada, gerçek bir File nesnesinden çözülür: sayfa ana sürece dilediği yolu okutamaz. Yolu olmayan
   // içerik (panodan yapıştırılan ekran görüntüsü) baytlarıyla gider.
   dosyalariGonder: async (id, dosyalar, metin, yanitId) => {

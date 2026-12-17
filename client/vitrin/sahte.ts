@@ -291,6 +291,7 @@ export function sahteApi(q: URLSearchParams): Api {
     pinDegistir: async () => ({ ok: true }),
     bagli: async () => true,
     giris: async () => ({ ok: true }),
+    bilgisayarEkle: async () => ({ ok: true }),
     olay: (f) => (dinleyenler.add(f), () => void dinleyenler.delete(f)),
     yaziyor: () => {},
     hataBildir: (m) => console.error('[arayüz hatası]', m),

@@ -144,6 +144,16 @@ export const KatilIstekSema = z
   })
   .refine((g) => (g.kod === undefined) !== (g.vakif_id === undefined), 'Davet kodu ya da vakıf verilmeli');
 
+/**
+ * Hesabı olan kişinin yeni bilgisayarı: yalnızca T.C. sorulur, giriş hesabın açık olduğu öteki bilgisayardan onaylanır.
+ * Hesabın onay verebilecek bilgisayarı yoksa istek geri çevrilir; kişi üyelik formuyla (KatilIstekSema) devam eder.
+ */
+export const CihazEkleSema = z.object({
+  tc: z.string().refine(tcGecerli, 'Geçersiz TC kimlik numarası'),
+  cihaz_adi: z.string().min(1).max(100).transform(cihazAdiTemizle),
+  paket: AnahtarPaketiSema,
+});
+
 export const KodIstekSema = z.object({ kod: KodSema });
 /** Vakıf ya da ünvan değişikliği başvurusu: aynı vakıf verilirse yalnızca ünvan değişir. */
 export const VakifDegistirSema = z.object({ vakif_id: z.number().int().positive(), unvan: z.enum(UNVANLAR) });
@@ -231,12 +241,20 @@ export interface Basvurum {
   olusturma: string;
 }
 
+/**
+ * Bir hesabın aynı anda oturum açık tutabildiği bilgisayar sayısı. Yeni bilgisayar onaylanınca fazlalık varsa en uzun
+ * süredir bağlanmayan oturum kapanır (onaylayan ve yeni bilgisayar kapanmaz).
+ */
+export const CIHAZ_UST = 3;
+
 /** Onaylı cihazda gösterilen giriş isteği. */
 export interface CihazIstegi {
   id: number;
   ad: string;
   olusturma: string;
   kod: string;
+  /** Hesap sınırda (CIHAZ_UST): istek bu bilgisayardan onaylanırsa oturumu kapanacak bilgisayarın adı. */
+  kapanacak?: string;
 }
 
 /* ---------- Kişiler ---------- */
@@ -575,6 +593,11 @@ export const IstemciMesajSema = z.discriminatedUnion('t', [
   }),
   z.object({ t: z.literal('ack'), zarf_idler: z.array(z.number().int().positive()).min(1).max(ACK_UST) }),
   z.object({ t: z.literal('durum'), durum: z.enum(DURUMLAR), mesaj: z.string().max(140).default('') }),
+  /**
+   * Bu bilgisayar bir süredir kullanılmıyor (ya da yeniden kullanılıyor). Hesabın seçili durumunu değiştirmez: sunucu,
+   * Çevrimiçi seçili hesabı ancak bağlı bütün bilgisayarları boştaysa "Dışarıda" gösterir. Yeni bağlantı boşta değildir.
+   */
+  z.object({ t: z.literal('bosta'), bosta: z.boolean() }),
   z.object({ t: z.literal('yaziyor'), kullanici_id: z.number().int().positive() }),
   z.object({ t: z.literal('grup_yaziyor'), grup_id: z.number().int().positive() }),
   /** Durumu izlenecek kişiler (favoriler ve sohbet edilenler); öncekinin yerine geçer. */
@@ -704,8 +727,14 @@ export type IcerikTuru =
   /**
    * Kendi cihazımdan kendi yeni cihazıma: mesaj geçmişinin şifreli paketi sunucudadır (dosya olarak), anahtarı buradadır.
    * Yalnızca aynı kullanıcının cihazından gelirse ve hedef bu cihazsa işlenir.
+   * tasinma: gönderen bilgisayar artık kullanılmayacak; hedef, paketi içe aldıktan sonra onun oturumunu kapatır.
    */
-  | { tur: 'gecmis'; hedef_cihaz_id: number; dosya: { dosya_id: string; anahtar: string } };
+  | { tur: 'gecmis'; hedef_cihaz_id: number; dosya: { dosya_id: string; anahtar: string }; tasinma?: boolean }
+  /**
+   * Kendi cihazımdan kendi öteki cihazlarıma: uzun süre kapalı kaldım, `sonra` anından beri kaçırdığım mesajları
+   * gönderin. Tanınan bir cihazdan gelen isteği alan cihaz geçmiş paketiyle (gecmis) yanıt verir.
+   */
+  | { tur: 'gecmis_iste'; sonra: string };
 
 export type Icerik = IcerikTuru & {
   mesaj_id: string;
@@ -779,7 +808,9 @@ export const IcerikSema = z
       tur: z.literal('gecmis'),
       hedef_cihaz_id: z.number().int().positive(),
       dosya: z.object({ dosya_id: z.string().uuid(), anahtar: z.string().min(1).max(200) }),
+      tasinma: z.boolean().optional(),
     }),
+    z.object({ tur: z.literal('gecmis_iste'), sonra: z.string().datetime() }),
   ])
   .and(
     z.object({

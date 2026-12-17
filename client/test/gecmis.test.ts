@@ -18,6 +18,15 @@ describe('mesaj durumu sırası', () => {
     expect(ilerlerMi('hata', 'gonderiliyor')).toBe(true);
     expect(ilerlerMi('gonderildi', 'hata')).toBe(false);
   });
+
+  it('alıcısını bekleyen mesaj gönderime, hataya ve sunucuya ulaşmışa geçer; ulaşmış mesaj beklemeye dönmez', () => {
+    expect(ilerlerMi('gonderiliyor', 'bekliyor')).toBe(true);
+    expect(ilerlerMi('bekliyor', 'gonderiliyor')).toBe(true);
+    expect(ilerlerMi('bekliyor', 'hata')).toBe(true);
+    expect(ilerlerMi('bekliyor', 'gonderildi')).toBe(true);
+    expect(ilerlerMi('bekliyor', 'bekliyor')).toBe(false);
+    expect(ilerlerMi('gonderildi', 'bekliyor')).toBe(false);
+  });
 });
 
 describe('geçmiş dosyası', async () => {
@@ -39,6 +48,28 @@ describe('geçmiş dosyası', async () => {
     // Yeni bir nesne diskten okuyunca da aynı sonuç.
     const g2 = new Gecmis(dizin, (g as unknown as { anahtar: string }).anahtar);
     expect((await g2.liste(9))[0]).toMatchObject({ mesaj_id: 'x', durum: 'gonderildi' });
+    await rm(dizin, { recursive: true, force: true });
+  });
+
+  it('program yeniden açılınca gönderilmeyi ve alıcısını bekleyenler kuyruğa döner; gönderilemeyen ve ulaşmış olan dönmez, hiçbiri başka cihaza aktarılmaz', async () => {
+    await hazir;
+    const dizin = await mkdtemp(join(tmpdir(), 'sydv-gecmis-'));
+    const k = yerelAnahtarUret();
+    const g = new Gecmis(dizin, k);
+    const z = (dk: number) => new Date(Date.UTC(2026, 0, 1, 10, dk)).toISOString();
+    await g.kaydet(3, { mesaj_id: 'yolda', yon: 'giden', zaman: z(0), durum: 'gonderiliyor', metin: 'a' });
+    await g.kaydet(3, { mesaj_id: 'bekleyen', yon: 'giden', zaman: z(1), durum: 'gonderiliyor', metin: 'b' });
+    await g.kaydet(3, { mesaj_id: 'hatali', yon: 'giden', zaman: z(2), durum: 'gonderiliyor', metin: 'c' });
+    await g.kaydet(3, { mesaj_id: 'ulasan', yon: 'giden', zaman: z(3), durum: 'gonderiliyor', metin: 'd' });
+    expect(await g.durum(3, 'bekleyen', 'bekliyor')).toBe(true);
+    expect(await g.durum(3, 'hatali', 'hata')).toBe(true);
+    expect(await g.durum(3, 'ulasan', 'gonderildi')).toBe(true);
+    const yeni = new Gecmis(dizin, k);
+    expect((await yeni.gonderilmeyenler()).map((x) => [x.sohbetId, x.kayit.mesaj_id, x.kayit.durum])).toEqual([
+      [3, 'yolda', 'gonderiliyor'],
+      [3, 'bekleyen', 'bekliyor'],
+    ]);
+    expect((await yeni.aktarilacak(3)).map((m) => m.mesaj_id)).toEqual(['ulasan']);
     await rm(dizin, { recursive: true, force: true });
   });
 

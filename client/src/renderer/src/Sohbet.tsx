@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { DOSYA_UST_SINIR, DUZENLEME_SURESI_MS, grupMu, SILME_SURESI_MS, sohbetGrubu, type GrupAyrinti, type ListeKisi } from '@sydv/shared';
-import { DOSYA_ADET_UST, ilkOkunmamis, type GecmisKayit, type KisiListesi, type Yukleme } from '../../ortak';
+import { ALICI_BEKLEME_GUN, DOSYA_ADET_UST, ilkOkunmamis, type GecmisKayit, type KisiListesi, type Yukleme } from '../../ortak';
 import { sohbetApi as api, hataMetni } from './api';
 import { gunAnahtari, gunEtiketi, katla, saatYaz } from './bicim';
 import { Ikon } from './Ikon';
@@ -14,7 +14,6 @@ import {
   DosyaKarti,
   EMOJILER,
   ESKI_UYE,
-  FotografGorunumu,
   IfadeRozet,
   IfadeSecici,
   Isaret,
@@ -108,11 +107,9 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
   /** Gönderime verilen fotoğrafların küçük önizlemeleri (yükleme kimliği → base64): yüklenirken balonda görünür. */
   const kucukler = useRef(new Map<string, string>());
   /** Büyük görünümde açık olan fotoğraf mesajı. */
-  const [acikFoto, setAcikFoto] = useState<GecmisKayit | null>(null);
   /** Grup mesajında adına tıklanan üyenin kartı. */
   const [kart, setKart] = useState<{ id: number; x: number; y: number } | null>(null);
   const kartKapat = useCallback(() => setKart(null), []);
-  const fotoKapat = useCallback(() => setAcikFoto(null), []);
   /** Kendi vakfım: grupta başka vakıftan yazanın vakfı da gösterilir. */
   const [benVakif, setBenVakif] = useState(0);
   const dosyaSecici = useRef<HTMLInputElement>(null);
@@ -298,10 +295,18 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
   const engelli = !!kisi?.engelli;
   /** Yazılamayan sohbet (engellediğim kişi ya da üyesi olmadığım grup): yanıt, düzenleme, ifade ve dosya kapalıdır. */
   const kapali = engelli || uyeDegil;
+  /** Alıcısının giriş yapmasını bekleyen mesaj var: saat işaretinin nedeni yazma alanının üstünde yazar. */
+  const aliciBekleniyor = mesajlar.some((m) => m.yon === 'giden' && m.durum === 'bekliyor' && !m.silindi);
   const sessiz = !!liste?.sessiz.includes(sohbetId);
   const calistir = (p: Promise<unknown>) => {
     setHata('');
     p.catch((e) => setHata(hataMetni(e)));
+  };
+  /** Fotoğrafı Windows'un görüntüleyicisinde açar; açılamazsa nedeni şeritte yazar. Biten işi döndürür (düğme bekler). */
+  const fotografAc = (m: GecmisKayit) => {
+    const is = api.dosyaAc(sohbetId, m.mesaj_id);
+    calistir(is);
+    return is.catch(() => {});
   };
 
   // Açık ifade seçicisi / emoji paneli dışarı tıklanınca ya da Esc ile kapanır.
@@ -556,7 +561,7 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
                         </button>
                       )}
                       {m.dosya && (
-                        <DosyaKarti dosya={m.dosya} aranan={aranan} kaydet={() => calistir(api.dosyaKaydet(sohbetId, m.mesaj_id))} ac={() => setAcikFoto(m)} />
+                        <DosyaKarti dosya={m.dosya} aranan={aranan} kaydet={() => calistir(api.dosyaKaydet(sohbetId, m.mesaj_id))} ac={() => fotografAc(m)} />
                       )}
                       {m.metin !== undefined && (
                         <div className="metin">
@@ -768,6 +773,16 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
           {hata}
         </div>
       )}
+      {aliciBekleniyor && (
+        <div className="serit uyari" role="status">
+          <Ikon ad="saat" boyut={15} />
+          <span className="serit-metin">
+            {grupta
+              ? `Bu sohbette Köprü’ye girmiş bilgisayarı olan başka üye yok. Saat işaretli mesajlarınız bu bilgisayarda bekliyor; biri giriş yapınca kendiliğinden gönderilir. ${ALICI_BEKLEME_GUN} gün içinde giren olmazsa gönderilmez.`
+              : `Bu kişinin Köprü’ye girmiş bilgisayarı yok. Saat işaretli mesajlarınız bu bilgisayarda bekliyor; kişi giriş yapınca kendiliğinden gönderilir. ${ALICI_BEKLEME_GUN} gün içinde giriş yapmazsa gönderilmez.`}
+          </span>
+        </div>
+      )}
       {iletilen.length > 0 && (
         <div className="serit basari" role="status">
           <Ikon ad="ilet" boyut={15} />
@@ -854,6 +869,12 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
               Mesaj bilgisi
             </button>
           )}
+          {menu.m.dosya && !menu.m.silindi && (
+            <button role="menuitem" className="menu-oge" onClick={() => calistir(api.dosyaKaydet(sohbetId, menu.m.mesaj_id))}>
+              <Ikon ad="indir" boyut={17} />
+              Kaydet
+            </button>
+          )}
           {!menu.m.silindi && (
             <button role="menuitem" className="menu-oge" onClick={() => setIletilecek(menu.m)}>
               <Ikon ad="ilet" boyut={17} />
@@ -895,15 +916,6 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
           kapat={kartKapat}
           mesajYaz={() => void api.sohbetAc(kartKisi.id)}
           favoriDegistir={() => calistir(kartKisi.favori ? api.favoriCikar(kartKisi.id) : api.favoriEkle(kartKisi.id))}
-        />
-      )}
-      {acikFoto?.dosya && (
-        <FotografGorunumu
-          ad={acikFoto.dosya.ad}
-          bilgi={`${yazanAdi(acikFoto.yon === 'giden', acikFoto.gonderen)} · ${gunEtiketi(new Date(acikFoto.zaman), new Date())} ${saat(acikFoto.zaman)} · ${boyutYaz(acikFoto.dosya.boyut)}`}
-          yukle={() => api.dosyaAc(sohbetId, acikFoto.mesaj_id)}
-          kaydet={() => calistir(api.dosyaKaydet(sohbetId, acikFoto.mesaj_id))}
-          kapat={fotoKapat}
         />
       )}
 

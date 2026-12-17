@@ -136,16 +136,18 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .dipnot { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--soluk); text-align: center; }
 
 .karsilama { height: 100%; display: flex; flex-direction: column; }
-.karsilama-ust { background: var(--vurgu-acik); padding: 30px 26px 24px; display: flex; flex-direction: column; gap: 16px; border-radius: 0 0 28px 28px; }
+.karsilama-ust { background: var(--vurgu-acik); padding: 24px 26px 20px; display: flex; flex-direction: column; gap: 14px; border-radius: 0 0 28px 28px; }
 .ust-etiket { font-size: 12.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--vurgu-koyu); }
 .karsilama-ust h1 { margin: 6px 0 0; font-size: 27px; line-height: 1.15; font-weight: 800; letter-spacing: -0.02em; }
 .karsilama-ust p { margin: 10px 0 0; font-size: 14.5px; line-height: 1.5; color: var(--yazi-2); }
-.faydalar { padding: 20px 24px 0; display: flex; flex-direction: column; gap: 14px; }
+.faydalar { padding: 16px 24px 0; display: flex; flex-direction: column; gap: 12px; }
 .fayda { display: flex; gap: 14px; align-items: flex-start; }
 .fayda b { display: block; font-size: 15px; }
 .fayda span:not(.fayda-ikon) { display: block; font-size: 13.5px; color: var(--soluk); line-height: 1.45; margin-top: 2px; }
 .fayda-ikon { width: 40px; height: 40px; border-radius: 12px; background: var(--kart); color: var(--vurgu); display: flex; align-items: center; justify-content: center; flex: none; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08); }
-.karsilama-alt { margin-top: auto; padding: 16px 24px 18px; display: flex; flex-direction: column; gap: 12px; }
+.karsilama-alt { margin-top: auto; padding: 12px 24px 16px; display: flex; flex-direction: column; gap: 10px; }
+/* İkinci yol (hesabı başka bilgisayarında açık olan): ana düğmenin altında, ekranı uzatmayan kısa bir bağlantı. */
+.karsilama-alt .baglanti-dugme { padding: 4px 12px; margin: -2px 0; font-weight: 600; }
 
 .giris-adim { height: 100%; padding: 16px 24px 18px; display: flex; flex-direction: column; gap: 14px; }
 .giris-ust { display: flex; align-items: center; justify-content: space-between; }
@@ -655,7 +657,7 @@ button.ifade-kisi:hover { background: var(--zemin); }
 .isaret { display: inline-flex; }
 /* Okundu: logodaki güneş sarısı, yeşil balonda belirgin */
 .isaret.okundu { color: var(--gunes); }
-.isaret.gonderildi, .isaret.teslim, .isaret.gonderiliyor { opacity: 0.75; }
+.isaret.gonderildi, .isaret.teslim, .isaret.gonderiliyor, .isaret.bekliyor { opacity: 0.75; }
 .isaret.hata { color: #fecaca; }
 .yeniden { background: rgba(255, 255, 255, 0.2); border: 0; color: #fff; font-size: 11px; padding: 2px 8px; border-radius: 999px; cursor: pointer; margin-left: 4px; }
 .yeniden:hover { background: rgba(255, 255, 255, 0.32); }
@@ -789,7 +791,11 @@ select.girdi:invalid { color: var(--pasif); }
 /* Fotoğraf mesajı: balonda küçük önizleme; tıklayınca pencerede büyür. */
 .balon.fotolu { padding: 5px 5px 4px; }
 .balon.fotolu .balon-alt { padding: 0 7px; }
-.foto { display: block; position: relative; border: 0; padding: 0; background: transparent; border-radius: 14px; overflow: hidden; cursor: zoom-in; }
+.foto { display: block; position: relative; border: 0; padding: 0; background: transparent; border-radius: 14px; overflow: hidden; cursor: pointer; }
+/* Fotoğraf indirilip Windows'un görüntüleyicisinde açılırken */
+.foto.aciliyor { cursor: progress; }
+.foto.aciliyor img { opacity: 0.55; }
+.foto .donen { position: absolute; inset: 0; margin: auto; }
 .foto img { display: block; max-width: 240px; max-height: 240px; min-width: 120px; min-height: 72px; object-fit: cover; }
 .foto:focus-visible { outline: 3px solid var(--vurgu-golge); outline-offset: 2px; }
 .foto.yukleniyor { cursor: default; }
@@ -834,23 +840,6 @@ select.girdi:invalid { color: var(--pasif); }
 .bekleyen-ekle:hover { background: var(--zemin); }
 .bekleyen-ekle:focus-visible { outline: 3px solid var(--vurgu-golge); outline-offset: 2px; }
 
-/* Fotoğrafın büyük görünümü: sohbet penceresini kaplar. */
-.foto-gorunum { position: absolute; inset: 0; z-index: 30; display: flex; flex-direction: column; background: #0f172a; color: #fff; animation: belir 0.15s ease-out; }
-.foto-ust { flex: none; height: 56px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; }
-.foto-bilgi { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.foto-bilgi b { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.foto-bilgi span { font-size: 12px; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.foto-dugme {
-  height: 40px; flex: none; padding: 0 14px; border: 0; border-radius: 12px; background: rgba(255, 255, 255, 0.14); color: #fff;
-  font-size: 13.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
-}
-.foto-dugme.kare { width: 40px; padding: 0; justify-content: center; }
-.foto-dugme:hover { background: rgba(255, 255, 255, 0.24); }
-.foto-dugme:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-.foto-alan { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 24px; }
-.foto-alan img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 10px; user-select: none; }
-.foto-hata { max-width: 320px; text-align: center; font-size: 13.5px; line-height: 1.5; color: #fecaca; }
-.foto-alt { flex: none; height: 44px; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #cbd5e1; }
 .yaziyor-ad { align-self: flex-start; font-size: 12.5px; color: var(--soluk); font-style: italic; padding: 2px 6px; }
 .mesaj-bilgi-baslik { font-size: 12px; font-weight: 700; color: var(--soluk); text-transform: uppercase; letter-spacing: 0.4px; padding: 8px 8px 2px; }
 
@@ -906,6 +895,14 @@ button.duyuru-dosya:hover { border-color: var(--vurgu); }
 .anket-yaz { display: flex; flex-direction: column; gap: 6px; }
 .anket-yaz input.girdi { height: 36px; font-size: 13.5px; border-radius: 10px; }
 .secim { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+/* Yeni giriş isteği: iki bilgisayarı da kullanma / taşınma seçimi */
+.onay-secim { border: 0; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; text-align: left; }
+.onay-secim legend { padding: 0; margin-bottom: 6px; font-size: 13px; line-height: 1.45; color: var(--soluk); }
+.onay-secim .secim { align-items: flex-start; gap: 10px; padding: 8px 12px; border: 1.5px solid var(--cizgi-koyu); border-radius: 12px; }
+.onay-secim .secim:has(input:checked) { border-color: var(--vurgu); background: var(--vurgu-acik); }
+.onay-secim .secim input { margin-top: 3px; accent-color: var(--vurgu); }
+.onay-secim .secim span { display: flex; flex-direction: column; gap: 2px; }
+.onay-secim .secim small { color: var(--soluk); font-size: 12px; line-height: 1.45; }
 .anket { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
 .anket-secenek { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 6px 12px; border: 1.5px solid var(--cizgi-koyu); border-radius: 10px; background: var(--kart); color: var(--yazi); font: inherit; font-size: 13.5px; text-align: left; overflow: hidden; cursor: pointer; }
 .anket-secenek:disabled { cursor: default; color: var(--yazi); }

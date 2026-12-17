@@ -12,6 +12,7 @@ import { AdresBaglantisi, Avatar, BaglamMenusu, boyutYaz, sonGorulmeYaz, sydv, v
 
 const ISARET_ADI: Record<MesajDurumu, string> = {
   gonderiliyor: 'Gönderiliyor (bağlantı gelince gönderilecek)',
+  bekliyor: 'Bekliyor: kişinin Köprü’ye girmiş bilgisayarı yok, giriş yapınca gönderilecek',
   gonderildi: 'Sunucuya ulaştı, kişinin bilgisayarı kapalı',
   teslim: 'Kişiye ulaştı',
   okundu: 'Okundu',
@@ -20,6 +21,7 @@ const ISARET_ADI: Record<MesajDurumu, string> = {
 
 /** Grupta tik bütün üyelere göre ilerler; kimin aldığı ve okuduğu "Mesaj bilgisi"nde görünür. */
 const GRUP_ISARET_ADI: Partial<Record<MesajDurumu, string>> = {
+  bekliyor: 'Bekliyor: Köprü’ye girmiş bilgisayarı olan başka üye yok, biri giriş yapınca gönderilecek',
   gonderildi: 'Gönderildi; henüz herkese ulaşmadı',
   teslim: 'Herkese ulaştı',
   okundu: 'Herkes okudu',
@@ -95,7 +97,7 @@ export function Isaret({ durum, grupta }: { durum: MesajDurumu; grupta: boolean 
   const baslik = (grupta && GRUP_ISARET_ADI[durum]) || ISARET_ADI[durum];
   return (
     <span className={`isaret ${durum}`} title={baslik}>
-      {durum === 'gonderiliyor' ? (
+      {durum === 'gonderiliyor' || durum === 'bekliyor' ? (
         <Ikon ad="saat" boyut={12} />
       ) : durum === 'hata' ? (
         <Ikon ad="uyari" boyut={12} />
@@ -243,7 +245,10 @@ export function MesajMetni({ metin, aranan }: { metin: string; aranan: string })
   );
 }
 
-/** `ac`: önizlemesi olan fotoğrafı pencerede büyütür; verilmezse fotoğraf da kart olarak görünür. */
+/**
+ * `ac`: önizlemesi olan fotoğrafı Windows'un görüntüleyicisinde açar (indirilip çözülmesi sürerken düğme bekler);
+ * verilmezse fotoğraf da kart olarak görünür. Fotoğraf mesajın menüsündeki "Kaydet" ile kaydedilir.
+ */
 export function DosyaKarti({
   dosya,
   kaydet,
@@ -252,14 +257,23 @@ export function DosyaKarti({
 }: {
   dosya: NonNullable<GecmisKayit['dosya']>;
   kaydet: () => void;
-  ac?: (() => void) | undefined;
+  ac?: (() => Promise<unknown>) | undefined;
   aranan?: string;
 }) {
+  const [aciliyor, setAciliyor] = useState(false);
   // Önizleme gönderenin küçülttüğü resimdir (JPEG): burada, korumalı pencere sürecinde çözülür.
   if (dosya.onizleme && ac)
     return (
-      <button className="foto" aria-label={`${dosya.ad} fotoğrafını büyüt`} title={`${dosya.ad} · ${boyutYaz(dosya.boyut)}\nBüyütmek için tıklayın`} onClick={ac}>
+      <button
+        className={`foto ${aciliyor ? 'aciliyor' : ''}`}
+        aria-label={`${dosya.ad} fotoğrafını aç`}
+        aria-busy={aciliyor}
+        title={`${dosya.ad} · ${boyutYaz(dosya.boyut)}\nAçmak için tıklayın`}
+        disabled={aciliyor}
+        onClick={() => (setAciliyor(true), void ac().finally(() => setAciliyor(false)))}
+      >
         <img src={`data:image/jpeg;base64,${dosya.onizleme}`} alt="" draggable={false} />
+        {aciliyor && <span className="donen" role="status" aria-label="Fotoğraf açılıyor" />}
       </button>
     );
   return (
@@ -554,78 +568,6 @@ export function YuklemeBalonu({ y, kucuk, iptal }: { y: Yukleme; kucuk?: string 
   );
 }
 
-/**
- * Fotoğrafın pencereyi kaplayan büyük görünümü. Resim açılırken indirilip bellekte çözülür (diske yazılmaz);
- * kapatınca bırakılır. Esc, Kapat düğmesi ve resmin dışına tıklamak kapatır.
- */
-export function FotografGorunumu({
-  ad,
-  bilgi,
-  yukle,
-  kaydet,
-  kapat,
-}: {
-  ad: string;
-  /** Başlığın altındaki satır: kimden, ne zaman, boyut. */
-  bilgi: string;
-  yukle: () => Promise<{ veri: Uint8Array; tur: string }>;
-  kaydet: () => void;
-  kapat: () => void;
-}) {
-  const [adres, setAdres] = useState<string | null>(null);
-  const [hata, setHata] = useState('');
-  const ilkYukle = useRef(yukle);
-  useEffect(() => {
-    let birakildi = false;
-    let acilan: string | null = null;
-    ilkYukle.current().then(
-      (d) => {
-        if (birakildi) return;
-        acilan = URL.createObjectURL(new Blob([d.veri as BlobPart], { type: d.tur }));
-        setAdres(acilan);
-      },
-      (e) => !birakildi && setHata(hataMetni(e)),
-    );
-    return () => {
-      birakildi = true;
-      if (acilan) URL.revokeObjectURL(acilan);
-    };
-  }, []);
-  useEffect(() => {
-    const tus = (e: globalThis.KeyboardEvent) => e.key === 'Escape' && kapat();
-    window.addEventListener('keydown', tus);
-    return () => window.removeEventListener('keydown', tus);
-  }, [kapat]);
-  return (
-    <div className="foto-gorunum" role="dialog" aria-modal="true" aria-label={ad}>
-      <div className="foto-ust">
-        <div className="foto-bilgi">
-          <b title={ad}>{ad}</b>
-          <span>{bilgi}</span>
-        </div>
-        <button className="foto-dugme" onClick={kaydet}>
-          <Ikon ad="indir" boyut={18} />
-          Kaydet
-        </button>
-        <button className="foto-dugme kare" aria-label="Kapat" title="Kapat (Esc)" autoFocus onClick={kapat}>
-          <Ikon ad="kapat" boyut={20} />
-        </button>
-      </div>
-      <div className="foto-alan" onClick={(e) => e.target === e.currentTarget && kapat()}>
-        {adres ? (
-          <img src={adres} alt={ad} draggable={false} />
-        ) : hata ? (
-          <div className="foto-hata" role="alert">
-            {hata}
-          </div>
-        ) : (
-          <div className="donen" role="status" aria-label="Fotoğraf açılıyor" />
-        )}
-      </div>
-      <div className="foto-alt">Esc ile kapanır</div>
-    </div>
-  );
-}
 
 /** Grupta her üyenin adı kendi renginde yazılır (kimliğe göre sabit); renkler açık zeminde okunacak kadar koyudur. */
 const YAZAN_RENKLERI = ['#3730a3', '#155e75', '#9d174d', '#92400e', '#166534', '#6b21a8'];

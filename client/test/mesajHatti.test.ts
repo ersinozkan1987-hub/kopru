@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CihazAnahtari, Icerik, IstemciMesaj } from '@sydv/shared';
-import { CIHAZ_DENEME, MesajHatti, TOPLU_UST, type HatBaglami } from '../src/main/mesajHatti';
+import { ALICI_BEKLEME_MS, CIHAZ_DENEME, MesajHatti, TOPLU_UST, type HatBaglami } from '../src/main/mesajHatti';
 
 const BEN = { kullanici_id: 1, cihaz_id: 10 };
 const KARSI = 2;
@@ -192,18 +192,104 @@ describe('MesajHatti (giden kuyruk)', () => {
     expect(d.giden).toHaveLength(2);
   });
 
-  it('alıcının hiç cihazı yoksa beklemez: "gönderilemedi" olur, kendi cihazıma da gitmez; yeniden denemede liste yeniden sorulur', async () => {
-    const { d, hat } = sahte();
+  it('alıcının hiç cihazı yoksa mesaj "bekliyor" olur, kendi cihazıma da gitmez; alıcı giriş yapınca kendiliğinden gider', async () => {
+    const { d, hat, bekle } = sahte();
     d.cihazlar[KARSI] = [];
     const i = metin();
     await hat.gonder(KARSI, i);
     expect(d.giden).toHaveLength(0);
-    expect(hat.bekliyorMu(i.mesaj_id)).toBe(false);
-    expect(d.durumlar).toEqual([[KARSI, i.mesaj_id, 'hata']]);
-    // Kişi bu arada giriş yaptı: kullanıcı "yeniden gönder" deyince mesaj gider.
+    expect(hat.bekliyorMu(i.mesaj_id)).toBe(true);
+    expect(d.durumlar).toEqual([[KARSI, i.mesaj_id, 'bekliyor']]);
+    // Zamanlayıcıyla yoklanmaz: haberi sunucu verir.
+    expect(d.zamanlayicilar).toHaveLength(0);
+    // Kişi giriş yaptı (sunucu "cihazlar değişti" dedi): liste yeniden sorulur, mesaj gider.
     d.cihazlar[KARSI] = [{ kullanici_id: 2, cihaz_id: 21, kimlik_pub: 'd' }];
+    hat.alicilariDene();
+    await bekle();
+    expect(d.giden.map((z) => z.kopyalar.map((k) => k.cihaz_id).sort())).toEqual([[11, 21]]);
+    expect(d.durumlar.at(-1)).toEqual([KARSI, i.mesaj_id, 'gonderiliyor']);
+    await hat.gonderildi(i.mesaj_id);
+    expect(d.durumlar.at(-1)).toEqual([KARSI, i.mesaj_id, 'gonderildi']);
+  });
+
+  it('alıcısını bekleyen mesaj bağlantı yeniden kurulunca da denenir; alıcı hâlâ yoksa beklemeyi sürdürür', async () => {
+    const { d, hat, bekle } = sahte();
+    d.cihazlar[KARSI] = [];
+    const i = metin();
     await hat.gonder(KARSI, i);
+    hat.hepsiniDene();
+    await bekle();
+    expect(d.giden).toHaveLength(0);
+    expect(hat.bekliyorMu(i.mesaj_id)).toBe(true);
+    d.cihazlar[KARSI] = [{ kullanici_id: 2, cihaz_id: 21, kimlik_pub: 'd' }];
+    hat.hepsiniDene();
+    await bekle();
     expect(d.giden).toHaveLength(1);
+  });
+
+  it('aynı alıcıyı bekleyen mesajlar için cihaz listesi her toplu denemede bir kez sorulur', async () => {
+    const { d, hat, bekle } = sahte();
+    d.cihazlar[KARSI] = [];
+    for (let n = 0; n < 3; n++) await hat.gonder(KARSI, metin());
+    const once = d.anahtarIstek;
+    hat.alicilariDene();
+    await bekle();
+    hat.hepsiniDene();
+    await bekle();
+    expect(d.anahtarIstek - once).toBe(2);
+    expect(d.giden).toHaveLength(0);
+    // Alıcı girince üçü de sırasıyla gider.
+    d.cihazlar[KARSI] = [{ kullanici_id: 2, cihaz_id: 21, kimlik_pub: 'd' }];
+    hat.alicilariDene();
+    await bekle();
+    expect(d.giden).toHaveLength(3);
+  });
+
+  it('cihaz listesi değişince yalnızca alıcısını bekleyenler denenir: sunucunun yanıtını bekleyen mesaj yeniden gitmez', async () => {
+    const { d, hat, bekle } = sahte();
+    await hat.gonder(KARSI, metin());
+    hat.alicilariDene();
+    await bekle();
+    expect(d.giden).toHaveLength(1);
+  });
+
+  it(`alıcısı ${ALICI_BEKLEME_MS / 86_400_000} gün içinde giriş yapmayan mesaj beklemez: "gönderilemedi" olur`, async () => {
+    const { d, hat, bekle } = sahte();
+    d.cihazlar[KARSI] = [];
+    const taze = { ...metin(), zaman: new Date(Date.now() - ALICI_BEKLEME_MS + 60_000).toISOString() };
+    const eski = { ...metin(), zaman: new Date(Date.now() - ALICI_BEKLEME_MS - 60_000).toISOString() };
+    hat.ekle(KARSI, taze);
+    hat.ekle(KARSI, eski);
+    // Program açıldı, bağlandı: süresi dolan düşer, dolmayan bekler.
+    hat.hepsiniDene();
+    await bekle();
+    expect(hat.bekliyorMu(taze.mesaj_id)).toBe(true);
+    expect(hat.bekliyorMu(eski.mesaj_id)).toBe(false);
+    expect(d.durumlar).toEqual([
+      [KARSI, taze.mesaj_id, 'bekliyor'],
+      [KARSI, eski.mesaj_id, 'hata'],
+    ]);
+  });
+
+  it('cihazı olmayan alıcıyı yalnızca yazılan mesaj ve onun düzenlemesi bekler; okundu, ifade ve başka mesajın düzenlemesi bırakılır', async () => {
+    const { d, hat, bekle } = sahte();
+    d.cihazlar[KARSI] = [];
+    const i = metin();
+    await hat.gonder(KARSI, i);
+    const duzenleme = { ...metin(), tur: 'duzenle', hedef_mesaj_id: i.mesaj_id, metin: 'merhabalar' } as Icerik;
+    const okundu = { ...metin(), tur: 'okundu', mesaj_idler: ['x'] } as Icerik;
+    const ifade = { ...metin(), tur: 'ifade', hedef_mesaj_id: 'x', ifade: '👍' } as Icerik;
+    const eskiDuzenleme = { ...metin(), tur: 'duzenle', hedef_mesaj_id: 'teslim-edilmis', metin: 'x' } as Icerik;
+    for (const x of [duzenleme, okundu, ifade, eskiDuzenleme]) await hat.gonder(KARSI, x);
+    expect([duzenleme, okundu, ifade, eskiDuzenleme].map((x) => hat.bekliyorMu(x.mesaj_id))).toEqual([true, false, false, false]);
+    // Geçmişe yalnızca mesajın durumu yazılır.
+    expect(d.durumlar).toEqual([[KARSI, i.mesaj_id, 'bekliyor']]);
+    // Alıcı giriş yapınca önce mesaj, ardından düzenlemesi gider.
+    d.cihazlar[KARSI] = [{ kullanici_id: 2, cihaz_id: 21, kimlik_pub: 'd' }];
+    hat.alicilariDene();
+    await bekle();
+    await bekle();
+    expect(d.giden.map((z) => z.mesaj_id)).toEqual([i.mesaj_id, duzenleme.mesaj_id]);
   });
 
   it('kendi hesabıma adresli içerik beklemez: "gönderilemedi" olur, anahtar paketi istenmez, yeniden denenmez', async () => {

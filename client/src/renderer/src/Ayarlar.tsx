@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AYDINLATMA_ADRESI, type Cihazim, type ListeKisi } from '@sydv/shared';
+import { AYDINLATMA_ADRESI, CIHAZ_UST, type Cihazim, type ListeKisi } from '@sydv/shared';
 import type { Ben } from '../../ortak';
 import { api, hataMetni } from './api';
 import { FotoKirp } from './FotoKirp';
@@ -353,8 +353,8 @@ export function Bilgisayarlarim({ kapat }: { kapat: () => void }) {
   return (
     <Pencerecik baslik="Bilgisayarlarım" kapat={kapat}>
       <p className="not">
-        Hesabınızın oturum açık olduğu bilgisayarlar. Oturumunu kapattığınız bilgisayardan Köprü hesabınızı kaldırır, oradaki mesaj geçmişini ve hatırlatıcıları siler;
-        o bilgisayarda yeniden giriş yapmanız gerekir.
+        Hesabınızın oturum açık olduğu bilgisayarlar (en çok {CIHAZ_UST}). Oturumunu kapattığınız bilgisayardan Köprü hesabınızı kaldırır, oradaki mesaj
+        geçmişini ve hatırlatıcıları siler; o bilgisayarda yeniden giriş yapmanız gerekir.
       </p>
       {hata && <HataKutusu metin={hata} />}
       {yeni.length > 0 && (
@@ -362,7 +362,8 @@ export function Bilgisayarlarim({ kapat }: { kapat: () => void }) {
           <Ikon ad="uyari" boyut={16} />
           <span>
             Hesabınıza yeni bir bilgisayar eklendi; aşağıda <b>Yeni eklendi</b> diye işaretli. Siz eklediyseniz <b>Tanıyorum</b>’a basın. Siz
-            eklemediyseniz o bilgisayarın oturumunu kapatın ve müdürünüze ya da Köprü yönetimine haber verin.
+            eklemediyseniz o bilgisayarın oturumunu kapatın ve müdürünüze ya da Köprü yönetimine haber verin. <b>Tanıyorum</b> deyince bu bilgisayardaki
+            yazışmalarınız o bilgisayara da gönderilir.
           </span>
         </div>
       )}
@@ -381,11 +382,11 @@ export function Bilgisayarlarim({ kapat }: { kapat: () => void }) {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 'none' }}>
               <button
                 className="dugme ikincil kucuk"
-                title="Bu bilgisayardaki yazışmaları şifreli tek paket olarak o bilgisayara gönderir"
+                title="Yazışmalar onayda kendiliğinden gider; eksik kaldıysa bu bilgisayardakileri şifreli tek paket olarak yeniden gönderir"
                 disabled={!!durum[c.id]}
                 onClick={() => aktar(c)}
               >
-                Geçmişi aktar
+                Geçmişi yeniden gönder
               </button>
               <button className="dugme ikincil kucuk" onClick={() => setKapatilacak(c)}>
                 Oturumu kapat

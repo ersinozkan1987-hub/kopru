@@ -14,17 +14,21 @@ interface Kimlik {
 }
 
 type Adim = 1 | 2 | 3 | 4;
+/** Karşılamadan ayrılan kısa yol: hesabı başka bilgisayarında açık olan kişi yalnızca T.C. ile bu bilgisayarı ekler. */
+type Ekran = Adim | 'ekle';
 
 /**
  * İlk açılış: karşılama (amaç, güven) → kimlik (T.C., ad, soyad, ünvan) → yol (davet kodum var / yok) → vakıf
- * (davet kodu ya da başvuru). Her adımda tek karar vardır ve her adım kaydırmadan pencereye sığar.
+ * (davet kodu ya da başvuru). Her adımda tek karar vardır ve her adım kaydırmadan pencereye sığar. Köprü'yü başka bir
+ * bilgisayarında kullanan kişi karşılamadan kısa yola geçer (BilgisayarEkleAdimi): form doldurmaz.
  */
 export function Giris() {
-  const [adim, setAdim] = useState<Adim>(1);
+  const [adim, setAdim] = useState<Ekran>(1);
   const [kimlik, setKimlik] = useState<Kimlik>({ tc: '', ad: '', soyad: '', unvan: '' });
   const [kodlu, setKodlu] = useState(true);
 
-  if (adim === 1) return <Karsilama devam={() => setAdim(2)} />;
+  if (adim === 1) return <Karsilama devam={() => setAdim(2)} ekle={() => setAdim('ekle')} />;
+  if (adim === 'ekle') return <BilgisayarEkleAdimi geri={() => setAdim(1)} />;
   if (adim === 2) return <KimlikAdimi kimlik={kimlik} setKimlik={setKimlik} geri={() => setAdim(1)} devam={() => setAdim(3)} />;
   const kisi = kimlik as Kimlik & { unvan: Unvan };
   if (adim === 3) return <YolAdimi mudur={kisi.unvan === MUDUR_UNVANI} geri={() => setAdim(2)} sec={(k) => (setKodlu(k), setAdim(4))} />;
@@ -47,7 +51,7 @@ const FAYDALAR: { ikon: IkonAdi; baslik: string; metin: string }[] = [
   { ikon: 'kalkan', baslik: 'Yalnızca vakıf personeli', metin: 'Her üyeyi kendi vakıf müdürü onaylar; kurum dışından kimse katılamaz.' },
 ];
 
-function Karsilama({ devam }: { devam: () => void }) {
+function Karsilama({ devam, ekle }: { devam: () => void; ekle: () => void }) {
   return (
     <div className="karsilama">
       <div className="karsilama-ust">
@@ -82,6 +86,9 @@ function Karsilama({ devam }: { devam: () => void }) {
         <button className="dugme genis buyuk" onClick={devam} autoFocus>
           Başlayalım
           <Ikon ad="ileri" />
+        </button>
+        <button className="baglanti-dugme" onClick={ekle}>
+          Başka bilgisayarımda Köprü açık
         </button>
         <p className="dipnot">
           Vakıf personelinin gönüllü olarak geliştirdiği bağımsız bir programdır. Aile ve Sosyal Hizmetler Bakanlığı’nın ya da başka bir kamu
@@ -123,6 +130,76 @@ function AdimUstu({ hangisi, geri }: { hangisi: 2 | 3 | 4; geri: () => void }) {
       </button>
       <Adimlar hangisi={hangisi} />
     </div>
+  );
+}
+
+/**
+ * Hesabı olan kişinin yeni bilgisayarı: yalnızca T.C. sorulur. Hesabın açık olduğu bilgisayar varsa sonraki ekran onay
+ * kodudur (OnayBekleniyor); yoksa sunucunun yanıtı burada görünür ve kişi üyelik formuna döner.
+ */
+function BilgisayarEkleAdimi({ geri }: { geri: () => void }) {
+  const [tc, setTc] = useState('');
+  const [bekle, setBekle] = useState(false);
+  const [hata, setHata] = useState('');
+
+  async function gonder(e: FormEvent) {
+    e.preventDefault();
+    if (!tcGecerli(tc)) return setHata('T.C. kimlik numarası hatalı görünüyor; kontrol edip yeniden yazın.');
+    setHata('');
+    setBekle(true);
+    const y = await api.bilgisayarEkle(tc);
+    setBekle(false);
+    if (!y.ok) setHata(y.hata);
+  }
+
+  return (
+    <form className="giris-adim" onSubmit={gonder}>
+      <div className="giris-ust">
+        <button type="button" className="ikon-dugme beyaz" aria-label="Geri" onClick={geri}>
+          <Ikon ad="geri" />
+        </button>
+      </div>
+      <div>
+        <h1 className="giris-baslik">Bu bilgisayarı hesabınıza ekleyin</h1>
+        <p className="giris-alt">
+          Köprü’yü başka bir bilgisayarınızda kullanıyorsanız yalnızca T.C. kimlik numaranızı yazın. Girişi <b>o bilgisayardan</b> onaylarsınız.
+        </p>
+      </div>
+
+      <div className="giris-alanlar">
+        <label className="alan">
+          T.C. kimlik numarası
+          <input
+            className="girdi"
+            value={tc}
+            onChange={(e) => (setHata(''), setTc(e.target.value.replace(/\D/g, '').slice(0, 11)))}
+            inputMode="numeric"
+            placeholder="11 haneli numaranız"
+            autoFocus
+            required
+            minLength={11}
+          />
+        </label>
+      </div>
+
+      {hata ? (
+        <HataKutusu metin={hata} />
+      ) : (
+        <div className="guven-kart">
+          <GuvenMaddesi>Öteki bilgisayarınızda Köprü açık ve PIN’i girilmiş olsun</GuvenMaddesi>
+          <GuvenMaddesi>Orada çıkan pencerede aynı kodu görüp onaylayın</GuvenMaddesi>
+          <GuvenMaddesi>Yazışmalarınız bu bilgisayara kendiliğinden aktarılır</GuvenMaddesi>
+        </div>
+      )}
+
+      <div className="giris-alt-bolum">
+        <button type="submit" className="dugme genis buyuk" disabled={tc.length !== 11 || bekle}>
+          {bekle ? 'Gönderiliyor…' : 'Devam'}
+          {!bekle && <Ikon ad="ileri" />}
+        </button>
+        <p className="dipnot">Köprü’yü ilk kez kuruyorsanız ya da öteki bilgisayarınız artık yoksa geri dönüp <b>Başlayalım</b>’ı seçin.</p>
+      </div>
+    </form>
   );
 }
 

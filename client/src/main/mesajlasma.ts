@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join, win32 } from 'node:path';
+import { basename, dirname, join, win32 } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import {
   DOSYA_UST_SINIR,
@@ -25,14 +25,14 @@ import {
   type SunucuMesaj,
   type YanitBilgisi,
 } from '@sydv/shared';
-import { GORUNTU_UST, goruntuTuru, ILETME_UST, type GecmisKayit, type Olay, type Yukleme } from '../ortak';
+import { goruntuTuru, ILETME_UST, ulasmadi, type GecmisKayit, type Olay, type Yukleme } from '../ortak';
 import { AgHatasi, type Ag } from './ag';
 import { AnahtarDefteri } from './anahtarlar';
 import { kimlikYaz, type Kimlik } from './depo';
 import { DUZENLEME_UST, GecmisPaketSema, type DepoKayit, type Gecmis, type GecmisPaketi } from './gecmis';
 import { yutVeKaydet } from './gunluk';
 import type { KisiDeposu } from './kisiDeposu';
-import { dosyaCoz, dosyaCozBellege, dosyaSifrele, guvenlikNumarasi, paketCoz, paketSifrele, ZarfHatasi } from './kripto';
+import { dosyaCoz, dosyaSifrele, guvenlikNumarasi, paketCoz, paketSifrele, ZarfHatasi } from './kripto';
 import { MesajHatti, TOPLU_UST } from './mesajHatti';
 import { oturumBozuk, type SignalDepo, type SignalZarfi } from './signal';
 
@@ -212,6 +212,21 @@ export class Mesajlasma {
     this.hat.hepsiniDene();
   }
 
+  /** Birinin cihaz listesi değişti: anahtarları yenilenir; onun giriş yapmasını bekleyen mesajlar gönderilir. */
+  async cihazlarDegisti(kullaniciId: number) {
+    this.anahtarlar.grupUnut();
+    await this.anahtarlar.getir(kullaniciId);
+    this.alicilariDene();
+  }
+
+  /**
+   * Alıcısının giriş yapmasını bekleyen mesajlar yeniden denenir. Sunucu mesajları kuyruğunun içinden çağrılır:
+   * gönderim beklenmez, kuyruğa eklenir.
+   */
+  alicilariDene() {
+    this.hat.alicilariDene();
+  }
+
   /** Sunucu zarfı aldı. */
   gonderildi(mesajId: string) {
     return this.hat.gonderildi(mesajId);
@@ -260,7 +275,7 @@ export class Mesajlasma {
     this.ertelenen.delete(z.id);
     const icerik = taniniyor ? await this.icerigiCoz(z, kendi) : null;
     const sohbetId = icerik ? this.zarfinSohbeti(z, icerik) : null;
-    if (icerik && sohbetId !== null) await this.gelenIsleyici(sohbetId, kendi, icerik.gonderen_kullanici_id, sunucuZamani(z))[icerik.tur](icerik as never);
+    if (icerik && sohbetId !== null) await this.gelenIsleyici(sohbetId, kendi, icerik.gonderen_kullanici_id, z.gonderen_cihaz_id, sunucuZamani(z))[icerik.tur](icerik as never);
     // İşlenen de atılan da onaylanır; yoksa her bağlanışta yeniden gelir.
     return true;
   }
@@ -396,6 +411,7 @@ export class Mesajlasma {
     sohbetId: number,
     kendi: boolean,
     gonderen: number,
+    gonderenCihaz: number,
     zaman: string,
   ): { [T in Icerik['tur']]: (i: Extract<Icerik, { tur: T }>) => Promise<void> } {
     const g = this.g;
@@ -442,7 +458,7 @@ export class Mesajlasma {
         const hedef = i.grup !== undefined ? grupSohbeti(i.grup) : sohbetId;
         const anahtar = `${i.hedef_mesaj_id}:${gonderen}`;
         const kayit = await g.bul(hedef, i.hedef_mesaj_id);
-        if (!kayit || kayit.yon !== 'giden' || kayit.durum === 'gonderiliyor' || kayit.durum === 'hata' || this.yenidenGiden.has(anahtar)) return;
+        if (!kayit || kayit.yon !== 'giden' || ulasmadi(kayit.durum) || this.yenidenGiden.has(anahtar)) return;
         const icerik = this.kayittanIcerik(hedef, kayit);
         if (!icerik) return;
         this.yenidenGiden.add(anahtar);
@@ -452,14 +468,22 @@ export class Mesajlasma {
       gecmis: async (i) => {
         const ben = this.kimlik;
         if (!kendi || sohbetId !== ben.kullanici_id || i.hedef_cihaz_id !== ben.cihaz_id) return;
-        void this.gecmisIceAl(i.dosya).catch((e) => {
+        void this.gecmisIceAl(i.dosya, i.tasinma ? gonderenCihaz : null).catch((e) => {
           yutVeKaydet('geçmiş aktarımı')(e);
           this.b.bildirim({
             sohbetId: SOHBETSIZ,
             baslik: 'Mesaj geçmişi aktarılamadı',
-            metin: 'Diğer bilgisayarınızda Ayarlar → Geçmişi aktar ile yeniden deneyebilirsiniz.',
+            metin: 'Diğer bilgisayarınızda Ayarlar → Bilgisayarlarım → Geçmişi yeniden gönder ile yeniden deneyebilirsiniz.',
           });
         });
+      },
+      // Uzun süre kapalı kalan öteki bilgisayarım kaçırdığı mesajları istiyor. Bu bilgisayarda henüz "Tanıyorum" denmemiş
+      // bilgisayara geçmiş gönderilmez. Paketin hazırlanması sunucu mesajları kuyruğunu bekletmesin diye ayrı yürür.
+      gecmis_iste: async (i) => {
+        const ben = this.kimlik;
+        if (!kendi || sohbetId !== ben.kullanici_id || gonderenCihaz === ben.cihaz_id) return;
+        if (this.anahtarlar.yeniCihazlar().includes(gonderenCihaz)) return;
+        void this.gecmisAktar(gonderenCihaz, { sonra: i.sonra }).catch(yutVeKaydet('eksik geçmişin gönderilmesi'));
       },
       metin: async (i) =>
         this.gelenKaydet(sohbetId, kendi, i, zaman, { metin: i.metin, ...(await this.yanitAlani(sohbetId, i.yanit)), ...(i.iletildi && { iletildi: true }) }, i.metin.slice(0, 200)),
@@ -611,38 +635,71 @@ export class Mesajlasma {
    * Bu cihazdaki mesaj geçmişini başka bir cihazıma aktarır. Geçmiş tek pakette sıkıştırılıp tek kullanımlık anahtarla
    * şifrelenir ve sunucuya dosya olarak yüklenir; anahtar yalnızca hedef cihaza uçtan uca şifreli mesajla gider.
    * Sunucu paketi açamaz; paket diğer dosyalar gibi 30 gün sonra silinir. Aktarılan mesaj sayısını döndürür.
+   * `sonra`: yalnızca bu andan sonraki mesajlar (uzun süre kapalı kalan bilgisayarın eksiği). `tasinma`: bu bilgisayar
+   * artık kullanılmayacak; gönderilememiş mesajlar da gider ve hedef, paketi içe alınca buradaki oturumu kapatır
+   * (aktarılacak mesaj olmasa da paket gider: kapanışı o başlatır).
    */
-  async gecmisAktar(cihazId: number): Promise<number> {
+  async gecmisAktar(cihazId: number, s: { tasinma?: boolean | undefined; sonra?: string | undefined } = {}): Promise<number> {
     const ben = this.kimlik;
     if (cihazId === ben.cihaz_id) throw new Error('Geçmiş zaten bu bilgisayarda');
     const paket: GecmisPaketi = { surum: 1, sohbetler: [] };
     for (const id of await this.g.sohbetIdleri()) {
-      const kayitlar = await this.g.aktarilacak(id);
+      const kayitlar = await this.g.aktarilacak(id, { ulasmayanlar: s.tasinma, sonra: s.sonra });
       if (kayitlar.length > 0) paket.sohbetler.push({ id, kayitlar });
     }
     const sayi = paket.sohbetler.reduce((t, s) => t + s.kayitlar.length, 0);
-    if (sayi === 0) return 0;
+    if (sayi === 0 && !s.tasinma) return 0;
     const { anahtar, sifreli } = paketSifrele(gzipSync(Buffer.from(JSON.stringify(paket))));
     if (sifreli.length > DOSYA_UST_SINIR) throw new Error('Geçmiş tek seferde aktarılamayacak kadar büyük');
     const { dosya_id } = await this.ag.ikiliGonder<{ dosya_id: string }>('/api/dosya', 'POST', sifreli, 'application/octet-stream');
     // Yeni onaylanan cihazın anahtarı henüz bilinmiyor olabilir.
     const cihazlar = await this.anahtarlar.getir(ben.kullanici_id);
     if (!cihazlar.some((c) => c.cihaz_id === cihazId)) throw new Error('Bu bilgisayar hesabınızda onaylı değil');
-    await this.hat.gonder(ben.kullanici_id, this.icerikOlustur(ben.kullanici_id, { tur: 'gecmis', hedef_cihaz_id: cihazId, dosya: { dosya_id, anahtar } }));
+    await this.hat.gonder(ben.kullanici_id, this.icerikOlustur(ben.kullanici_id, { tur: 'gecmis', hedef_cihaz_id: cihazId, dosya: { dosya_id, anahtar }, ...(s.tasinma && { tasinma: true }) }));
     return sayi;
   }
 
-  /** Diğer cihazımın gönderdiği geçmiş paketini indirir, açar ve bu cihazdaki geçmişle birleştirir (olan mesaj yeniden yazılmaz). */
-  private async gecmisIceAl(dosya: { dosya_id: string; anahtar: string }) {
+  /** Bu bilgisayar uzun süre bağlanmadı: `sonra` anından beri kaçırdığı mesajları hesabın öteki bilgisayarlarından ister. */
+  async gecmisIste(sonra: string) {
+    const ben = this.kimlik;
+    const cihazlar = await this.anahtarlar.getir(ben.kullanici_id);
+    if (!cihazlar.some((c) => c.cihaz_id !== ben.cihaz_id)) return;
+    await this.hat.gonder(ben.kullanici_id, this.icerikOlustur(ben.kullanici_id, { tur: 'gecmis_iste', sonra }));
+  }
+
+  /**
+   * Diğer cihazımın gönderdiği geçmiş paketini indirir, açar ve bu cihazdaki geçmişle birleştirir (olan mesaj yeniden
+   * yazılmaz). `tasinan`: paketi gönderen bilgisayar artık kullanılmayacak (taşınma); gönderemediği mesajlar bu
+   * bilgisayarın kuyruğuna girer ve içe alma bitince oradaki oturum kapatılır. Önce içe alınır: kapanan bilgisayarın
+   * mesajı tanınmaz, yazışması da silinir; sıra ters olsaydı yarıda kalan aktarım geçmişi yok ederdi.
+   */
+  private async gecmisIceAl(dosya: { dosya_id: string; anahtar: string }, tasinan: number | null) {
     const sifreli = await this.ag.ikiliAl(`/api/dosya/${dosya.dosya_id}`);
     if (!sifreli) throw new Error('Geçmiş paketi sunucuda yok');
     const acik = gunzipSync(paketCoz(sifreli, dosya.anahtar), { maxOutputLength: 1024 * 1024 * 1024 });
     const paket = GecmisPaketSema.parse(JSON.parse(acik.toString('utf8'))) as unknown as GecmisPaketi;
     let sayi = 0;
-    for (const s of paket.sohbetler) for (const k of s.kayitlar) if (await this.g.kaydet(s.id, k)) sayi++;
-    if (sayi === 0) return;
-    await this.b.listeyiYenile();
-    this.b.bildirim({ sohbetId: SOHBETSIZ, baslik: 'Mesaj geçmişiniz aktarıldı', metin: `Diğer bilgisayarınızdan ${sayi} mesaj bu bilgisayara alındı.` });
+    let kuyruga = 0;
+    for (const s of paket.sohbetler)
+      for (const k of s.kayitlar) {
+        if (!(await this.g.kaydet(s.id, k))) continue;
+        sayi++;
+        const icerik = k.yon === 'giden' && (k.durum === 'gonderiliyor' || k.durum === 'bekliyor') ? this.kayittanIcerik(s.id, k) : null;
+        if (!icerik) continue;
+        this.hat.ekle(s.id, icerik);
+        kuyruga++;
+      }
+    if (sayi > 0) await this.b.listeyiYenile();
+    if (kuyruga > 0) this.hat.hepsiniDene();
+    if (tasinan !== null) {
+      await this.ag.istek(`/api/cihaz/${tasinan}`, 'DELETE');
+      this.b.bildirim({
+        sohbetId: SOHBETSIZ,
+        baslik: 'Hesabınız bu bilgisayara taşındı',
+        metin: `Eski bilgisayarınızdaki oturum kapatıldı.${sayi > 0 ? ` ${sayi} mesaj bu bilgisayara alındı.` : ''}`,
+      });
+    } else if (sayi > 0)
+      this.b.bildirim({ sohbetId: SOHBETSIZ, baslik: 'Mesaj geçmişiniz aktarıldı', metin: `Diğer bilgisayarınızdan ${sayi} mesaj bu bilgisayara alındı.` });
   }
 
   /* ---------- Gönderme ---------- */
@@ -739,8 +796,7 @@ export class Mesajlasma {
     // Sunucuya ulaşmış mesajın düzenlemesi bağlantı yokken beklemeye alınmaz: alıcı, süresi geçtikten sonra ulaşan
     // düzenlemeyi uygulamaz; iki tarafta farklı metin kalırdı. Henüz gönderilmemiş mesaj düzenlenir, ikisi birlikte gider.
     if ((m.duzenleme ?? 0) >= DUZENLEME_UST) throw new Error('Bu mesaj daha fazla düzenlenemez');
-    const yolda = m.durum === 'gonderiliyor' || m.durum === 'hata';
-    if (!yolda && (this.kapali || !this.b.ag.bagli)) throw new Error('Düzenlemek için sunucuya bağlı olmalısınız');
+    if (!ulasmadi(m.durum) && (this.kapali || !this.b.ag.bagli)) throw new Error('Düzenlemek için sunucuya bağlı olmalısınız');
     const i = this.icerikOlustur(sohbetId, { tur: 'duzenle', hedef_mesaj_id: mesajId, metin });
     if (await this.duzenlemeyiUygula(sohbetId, mesajId, 'giden', metin, i.zaman)) void this.hat.gonder(sohbetId, i);
   }
@@ -931,25 +987,23 @@ export class Mesajlasma {
   }
 
   /**
-   * Fotoğrafı sohbet penceresinde göstermek için indirip belleğe çözer; çözülmüş içerik diske yazılmaz. Yalnızca
-   * bilinen fotoğraf türleri ve GORUNTU_UST'e kadar: resmi çözen, korumalı pencere sürecidir (ana süreç baytlara bakmaz).
+   * Fotoğrafı Windows'un görüntüleyicisinde açmak için indirip `dizin` altına, asıl adıyla çözer; yolunu döndürür.
+   * Yalnızca bilinen fotoğraf türleri: görüntüleyiciyi dosya adının uzantısı seçer, başka tür bu yolla açılmaz.
+   * Çözülmüş kopya şifreli geçmişin dışındadır; silinmesi çağıranın işidir (bkz. index.ts → acilanlariSil). Kopya
+   * duruyorsa yeniden indirilmez.
    */
-  async dosyaOku(sohbetId: number, mesajId: string): Promise<{ veri: Uint8Array; tur: string }> {
+  async fotografCoz(sohbetId: number, mesajId: string, dizin: string): Promise<string> {
     const kayit = await this.g.bul(sohbetId, mesajId);
-    const a = kayit?.dosya && kayit.dosya_gizli;
-    if (!kayit?.dosya || !a) throw new Error('Dosya anahtarı bulunamadı');
-    const tur = goruntuTuru(kayit.dosya.ad);
-    if (!tur) throw new Error('Bu dosya programda açılamaz; kaydedip açın');
-    if (kayit.dosya.boyut > GORUNTU_UST) throw new Error(`Fotoğraf ${GORUNTU_UST / MB} MB'tan büyük; kaydedip açın`);
-    const dosyaId = kayit.dosya.dosya_id;
-    return geciciDosyayla(async (gecici) => {
-      await this.ag.indir(dosyaId, gecici);
-      try {
-        return { veri: new Uint8Array(await dosyaCozBellege(gecici, a.anahtar, a.sha256)), tur };
-      } catch (e) {
-        throw e instanceof ZarfHatasi ? new Error('Dosya doğrulanamadı; bozulmuş olabilir') : e;
-      }
-    });
+    if (!kayit?.dosya) throw new Error('Dosya bulunamadı');
+    const ad = guvenliDosyaAdi(kayit.dosya.ad);
+    if (!goruntuTuru(ad)) throw new Error('Bu dosya fotoğraf değil; kaydedip açın');
+    // Klasör adı mesajın kimliğidir; yola yalnızca beklenen biçimdeyse girer.
+    if (!/^[0-9a-f-]{36}$/i.test(kayit.mesaj_id)) throw new Error('Dosya bulunamadı');
+    const hedef = join(dizin, kayit.mesaj_id, ad);
+    if (await stat(hedef).then((s) => s.isFile(), () => false)) return hedef;
+    await mkdir(dirname(hedef), { recursive: true });
+    await this.dosyaKaydet(sohbetId, mesajId, hedef);
+    return hedef;
   }
 
   /** Kaydet penceresinde önerilecek dosya adı; mesaj dosya değilse hata. */

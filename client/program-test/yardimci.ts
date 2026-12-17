@@ -96,17 +96,22 @@ type AnaSurecDurumu = {
   __yananlar: YanipSonme[];
 };
 
-/** Programı verilen veri klasörüyle (yoksa yeni, boş bir klasörle) açar. */
-export async function programAc(sunucu: Sunucu, dizin?: string): Promise<Program> {
+/**
+ * Programı verilen veri klasörüyle (yoksa yeni, boş bir klasörle) açar. `ayar`: yalnızca bu programa verilen
+ * geliştirme ayarları (ör. SYDV_YANMA_SN: simgenin yeniden yanıp sönme süresi, saniye).
+ */
+export async function programAc(sunucu: Sunucu, dizin?: string, ayar: Record<string, string> = {}): Promise<Program> {
   dizin ??= await mkdtemp(join(tmpdir(), 'kopru-program-'));
   dizinler.add(dizin);
   // Geliştirme ortamından kalan değişkenler programı başka sunucuya ya da profile yöneltmesin: sunucu yalnız deneme sunucusudur.
   const ortam = Object.fromEntries(
-    Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined && !['ELECTRON_RENDERER_URL', 'SYDV_PROFIL', 'SYDV_KILIT_SN'].includes(e[0])),
+    Object.entries(process.env).filter(
+      (e): e is [string, string] => e[1] !== undefined && !['ELECTRON_RENDERER_URL', 'SYDV_PROFIL', 'SYDV_KILIT_SN', 'SYDV_YANMA_SN'].includes(e[0]),
+    ),
   );
   const app = await _electron.launch({
     args: [ISTEMCI, `--user-data-dir=${dizin}`, '--mute-audio'],
-    env: { ...ortam, SUNUCU_ADRESI: sunucu.adres },
+    env: { ...ortam, ...ayar, SUNUCU_ADRESI: sunucu.adres },
   });
   // Program gerçekten bu klasörü kullanıyor olmalı: yoksa test, bu bilgisayardaki gerçek Köprü profiline yazardı.
   const kullanilan = await app.evaluate(({ app: a }) => a.getPath('userData'));
@@ -223,20 +228,31 @@ export async function kayitOl(p: Pick<Program, 'ana'>, k: Kimlik) {
 }
 
 /**
- * Hesabın ikinci bilgisayarı: `yeni` aynı T.C. ile girer, `eski` bilgisayarda çıkan isteği kullanıcı PIN'iyle
- * onaylar. İki ekranda görünen onay kodlarını döndürür (aynı olmalıdır).
+ * Hesabın ikinci bilgisayarı: `yeni` karşılamadaki kısa yoldan yalnızca T.C. ile girer, `eski` bilgisayarda çıkan isteği
+ * kullanıcı PIN'iyle onaylar. `tasin`: onay penceresinde "Yeni bilgisayara taşınıyorum" seçilir (seçilmezse varsayılan
+ * kalır). İki ekranda görünen onay kodlarını (aynı olmalıdır) ve pencere açıldığında seçili olan seçeneği döndürür.
  */
-export async function ikinciBilgisayariEkle(yeni: Program, eski: Program, k: Kimlik): Promise<{ yenideki: string; eskideki: string }> {
-  await kimlikGir(yeni, k);
+export async function ikinciBilgisayariEkle(
+  yeni: Program,
+  eski: Program,
+  k: Pick<Kimlik, 'tc'>,
+  tasin = false,
+): Promise<{ yenideki: string; eskideki: string; varsayilan: 'ikisi' | 'tasinma' }> {
+  await yeni.ana.getByRole('button', { name: 'Başka bilgisayarımda Köprü açık' }).click();
+  await yeni.ana.getByPlaceholder('11 haneli numaranız').fill(k.tc);
+  await yeni.ana.getByRole('button', { name: 'Devam' }).click();
   await yeni.ana.getByRole('heading', { name: 'Diğer bilgisayarınızdan onaylayın' }).waitFor();
   const yenideki = ((await yeni.ana.locator('.onay-kodu').textContent()) ?? '').replace(/\D/g, '');
   await eski.ana.getByText('Yeni giriş isteği').waitFor();
   const eskideki = ((await eski.ana.locator('.onay-kodu').textContent()) ?? '').replace(/\D/g, '');
+  const tasinma = eski.ana.getByRole('radio', { name: /Yeni bilgisayara taşınıyorum/ });
+  const varsayilan = (await eski.ana.getByRole('radio', { name: /İki bilgisayarı da kullanacağım/ }).isChecked()) ? 'ikisi' : 'tasinma';
+  if (tasin) await tasinma.check();
   await eski.ana.getByRole('button', { name: 'Onayla', exact: true }).click();
   await eski.ana.getByRole('dialog', { name: 'PIN' }).waitFor();
   await pinYaz(eski.ana, PIN);
   await pinBelirle(yeni);
-  return { yenideki, eskideki };
+  return { yenideki, eskideki, varsayilan };
 }
 
 /** Kilit ekranında PIN girer, ana ekranı bekler. */

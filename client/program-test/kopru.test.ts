@@ -1,6 +1,6 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Locator, Page } from 'playwright-core';
 import type { Api } from '../src/ortak';
@@ -156,7 +156,7 @@ const yananSayisi = async (p: Program) => (await p.yanipSonmeler()).filter((y) =
 const AYSEDEN = (metin: string) => ({ baslik: expect.stringContaining('Ayşe DENEME'), metin });
 
 describe('yeni mesaj işaretleri', () => {
-  it('program arkadayken gelen mesaj: bildirim çıkar, simge kısa süre yanıp söner, sayı simgede ve başlıkta kalır; sohbet "Okunmamış" bölümüne girer', async () => {
+  it('program arkadayken gelen mesaj: bildirim çıkar, simge yanıp söner ve yanık kalır, sayı simgede ve başlıkta durur; sohbet "Okunmamış" bölümüne girer', async () => {
     // Burak'ın sohbet penceresi kapalı: gelen mesaj okunmamış kalır.
     await sohbetiKapat(burak, burakinSohbeti);
     const [onceBildirim, onceYanan] = [(await burak.bildirimler()).length, (await burak.yanipSonmeler()).length];
@@ -168,14 +168,22 @@ describe('yeni mesaj işaretleri', () => {
     await expect.poll(() => burak.anaBaslik()).toBe('(1) Köprü');
     expect((await burak.rozetler()).at(-1)).toBe('1 okunmamış mesaj');
     expect((await burak.bildirimler()).slice(onceBildirim)).toEqual([AYSEDEN('Birinci')]);
-    // Yanıp sönme başlar ve yaklaşık 3 saniye sonra kendiliğinden durur; sayı yerinde kalır.
+    // Yanıp sönme başlar ve kendiliğinden durmaz: simge, pencereye dönülene ya da mesaj okunana kadar yanık kalır.
+    // Sohbet penceresi kapanınca Windows ana pencereyi öne alabilir; o andan kalan "söndür" kaydı mesajdan öncedir,
+    // sayılmaz: yanıp sönme başladıktan sonraki kayıtlara bakılır.
     const ana = burak.ana.url();
-    expect((await burak.yanipSonmeler()).slice(onceYanan)).toContainEqual({ adres: ana, ac: true });
-    await expect.poll(async () => (await burak.yanipSonmeler()).slice(onceYanan).at(-1), { timeout: 6000 }).toEqual({ adres: ana, ac: false });
+    const baslayali = async () => {
+      const k = (await burak.yanipSonmeler()).slice(onceYanan).filter((y) => y.adres === ana);
+      const ilk = k.findIndex((y) => y.ac);
+      return ilk < 0 ? null : k.slice(ilk + 1);
+    };
+    expect(await baslayali()).toEqual([]);
+    await new Promise((r) => setTimeout(r, 4000));
+    expect(await baslayali()).toEqual([]);
     expect(await burak.anaBaslik()).toBe('(1) Köprü');
   });
 
-  it('aynı sohbetin yeni bildirimi eskisinin yerine geçer; sohbet açılınca "Yeni mesajlar" çizgisi ilk okunmamışın üstünde durur, bildirim ve sayı kalkar', async () => {
+  it('aynı sohbetin yeni bildirimi eskisinin yerine geçer; sohbet açılınca "Yeni mesajlar" çizgisi ilk okunmamışın üstünde durur, bildirim ve sayı kalkar, simge söner', async () => {
     await mesajYaz(ayseninSohbeti, 'İkinci');
     await expect.poll(async () => (await burak.bildirimler()).at(-1)).toEqual(AYSEDEN('2 yeni mesaj — İkinci'));
     expect(await burak.kapananBildirimler()).toContainEqual(AYSEDEN('Birinci'));
@@ -194,6 +202,9 @@ describe('yeni mesaj işaretleri', () => {
     await expect.poll(() => burak.anaBaslik()).toBe('Köprü');
     expect((await burak.rozetler()).at(-1)).toBe('');
     await burak.ana.locator('.grup-baslik.vurgulu').waitFor({ state: 'detached' });
+    // Mesaj sohbet penceresinde okundu, ana pencereye dönülmedi: okunacak mesaj kalmadığı için ana pencerenin simgesi de söner.
+    const ana = burak.ana.url();
+    await expect.poll(async () => (await burak.yanipSonmeler()).filter((y) => y.adres === ana).at(-1)).toEqual({ adres: ana, ac: false });
   });
 
   it('ana pencere öndeyken gelen mesaj araya girmez: bildirim ve yanıp sönme yok, sohbet "Okunmamış" bölümünde görünür', async () => {
@@ -212,7 +223,7 @@ describe('yeni mesaj işaretleri', () => {
     }
   });
 
-  it('Meşgul’de bildirim çıkmaz ama simge yine kısa süre yanıp söner ve sayı artar; ana pencere bildirimlerin kapalı olduğunu söyler', async () => {
+  it('Meşgul’de bildirim çıkmaz ama simge yine yanıp söner, yanık kalır ve sayı artar; ana pencere bildirimlerin kapalı olduğunu söyler', async () => {
     // Burak'ın sohbet penceresi hâlâ kapalı; önceki mesaj okunmadı.
     await durumSec(burak, 'mesgul');
     await burak.ana.locator('.bilgi-serit', { hasText: 'Meşgul: mesaj bildirimi ve ses kapalı' }).waitFor();
@@ -220,6 +231,7 @@ describe('yeni mesaj işaretleri', () => {
     await mesajYaz(ayseninSohbeti, 'Dördüncü');
     await expect.poll(() => burak.anaBaslik()).toBe('(2) Köprü');
     expect(await yananSayisi(burak)).toBe(onceYanan + 1);
+    expect((await burak.yanipSonmeler()).at(-1)).toEqual({ adres: burak.ana.url(), ac: true });
     expect((await burak.bildirimler()).length).toBe(onceBildirim);
 
     await durumSec(burak, 'cevrimici');
@@ -247,6 +259,39 @@ describe('yeni mesaj işaretleri', () => {
     await dugme.click();
     await dugme.waitFor({ state: 'detached' });
     await expect.poll(() => kutu.evaluate((k) => k.scrollHeight - k.scrollTop - k.clientHeight)).toBeLessThan(2);
+  });
+
+  it('okunmayan mesaj için simge bir süre sonra bir kez daha yanıp söner; yalnızca bir kez, mesaj okununca zamanlayıcı da durur', async () => {
+    // Kurulu programda 5 dakika olan süre bu programda 2 saniyedir.
+    const hale = await programAc(sunucu, undefined, { SYDV_YANMA_SN: '2' });
+    try {
+      await kayitOl(hale, { tc: tc(7), ad: 'Hale', soyad: 'Deneme', kod: await sunucu.davet() });
+      const ana = hale.ana.url();
+      /** Ana pencerenin simgesiyle ilgili çağrılar: `true` yanıp sönmeyi başlatır, `false` söndürür. */
+      const cagrilar = async () => (await hale.yanipSonmeler()).filter((y) => y.adres === ana).map((y) => y.ac);
+      const yanma = async () => (await cagrilar()).filter(Boolean).length;
+      const burakinki = await sohbetAc(burak, 'Hale DENEME');
+      await mesajYaz(burakinki, 'Okunmayı bekleyen');
+      await expect.poll(() => hale.anaBaslik()).toBe('(1) Köprü');
+      // İlk yanıp sönme, ardından süre dolunca bir kez daha; sonra yinelenmez, simge yanık kalır.
+      await expect.poll(yanma, { timeout: 6000 }).toBe(2);
+      await new Promise((r) => setTimeout(r, 3000));
+      expect(await yanma()).toBe(2);
+      expect((await cagrilar()).at(-1)).toBe(true);
+
+      // Yeni mesaj süreyi baştan başlatır; mesaj süre dolmadan okunursa simge söner ve yeniden yanmaz.
+      await mesajYaz(burakinki, 'İkincisi');
+      await expect.poll(yanma).toBe(3);
+      const halenin = await sohbetAc(hale, 'Burak DENEME');
+      await expect.poll(async () => (await cagrilar()).at(-1)).toBe(false);
+      await new Promise((r) => setTimeout(r, 3000));
+      expect(await yanma()).toBe(3);
+      expect((await cagrilar()).at(-1)).toBe(false);
+      await sohbetiKapat(hale, halenin);
+      await sohbetiKapat(burak, burakinki);
+    } finally {
+      await hale.kapat();
+    }
   });
 });
 
@@ -292,15 +337,41 @@ describe('dosya gönderme', () => {
     await ayseninSohbeti.locator('.balon.giden .foto img').waitFor();
   });
 
-  it('fotoğrafa tıklayınca pencerede büyür: indirilip çözülen asıl resim gösterilir; Esc kapatır', async () => {
+  /** Burak'ın programının Windows'a açtırdığı dosyalar: testte görüntüleyici açılmaz, yollar kaydedilir. */
+  type Acilanlar = { __acilanDosyalar: string[] };
+  const acilanlar = () => burak.app.evaluate(() => (globalThis as unknown as Acilanlar).__acilanDosyalar);
+  const varMi = (yol: string) =>
+    stat(yol).then(
+      () => true,
+      () => false,
+    );
+
+  it('fotoğrafa tıklayınca Windows’un görüntüleyicisinde açılır: asıl resim asıl adıyla çözülür; Köprü kilitlenince kopya silinir', async () => {
+    await burak.app.evaluate(({ shell }) => {
+      const g = globalThis as unknown as Acilanlar;
+      g.__acilanDosyalar = [];
+      shell.openPath = async (yol: string) => (g.__acilanDosyalar.push(yol), '');
+    });
     await burakinSohbeti.locator('.balon.gelen .foto').last().click();
-    const gorunum = burakinSohbeti.locator('.foto-gorunum');
-    const resim = gorunum.locator('.foto-alan img');
-    await resim.waitFor();
-    expect(await gorunum.locator('.foto-bilgi b').textContent()).toBe('ev.png');
-    await expect.poll(() => resim.evaluate((r) => [(r as HTMLImageElement).naturalWidth, (r as HTMLImageElement).naturalHeight])).toEqual([1, 1]);
+    await expect.poll(acilanlar).toHaveLength(1);
+    const yol = (await acilanlar())[0]!;
+    expect(basename(yol)).toBe('ev.png');
+    expect((await readFile(yol)).equals(PNG)).toBe(true);
+    // Pencerenin içinde büyük görünüm açılmaz; sohbet olduğu gibi kalır.
+    expect(await burakinSohbeti.locator('.foto-gorunum').count()).toBe(0);
+    await burakinSohbeti.getByPlaceholder('Mesaj yazın…').waitFor();
+    // Fotoğraf mesajın menüsünden kaydedilir.
+    await burakinSohbeti.locator('.balon.gelen .foto').last().click({ button: 'right' });
+    await burakinSohbeti.getByRole('menuitem', { name: 'Kaydet' }).waitFor();
     await burakinSohbeti.keyboard.press('Escape');
-    await gorunum.waitFor({ state: 'detached' });
+
+    // Köprü kilitlenince açık kopya diskten silinir; kilit açılınca fotoğraf yeniden açılabilir.
+    await burak.ekraniKilitle();
+    await expect.poll(() => varMi(yol)).toBe(false);
+    await kilidiAc(burak);
+    await burakinSohbeti.locator('.balon.gelen .foto').last().click();
+    await expect.poll(acilanlar).toHaveLength(2);
+    expect(await varMi(yol)).toBe(true);
   });
 
   it('yapıştırılan ekran görüntüsü de bekler; tarihli bir adla, önizlemesiyle gider', async () => {
@@ -317,12 +388,10 @@ describe('dosya gönderme', () => {
     await ayseninSohbeti.getByRole('button', { name: 'Gönder', exact: true }).click();
     await bekleyen.waitFor({ state: 'detached' });
     await gelenler().nth(once).locator('.foto img').waitFor();
+    const acik = (await acilanlar()).length;
     await gelenler().nth(once).locator('.foto').click();
-    const gorunum = burakinSohbeti.locator('.foto-gorunum');
-    await gorunum.locator('.foto-alan img').waitFor();
-    expect(await gorunum.locator('.foto-bilgi b').textContent()).toMatch(/^Ekran görüntüsü .+\.png$/);
-    await burakinSohbeti.keyboard.press('Escape');
-    await gorunum.waitFor({ state: 'detached' });
+    await expect.poll(async () => (await acilanlar()).length).toBe(acik + 1);
+    expect(basename((await acilanlar()).at(-1)!)).toMatch(/^Ekran görüntüsü .+\.png$/);
   });
 });
 
@@ -724,16 +793,18 @@ describe('kodsuz başvuru', () => {
 describe('ikinci bilgisayar', () => {
   let ayse2: Program;
 
-  it('yeni bilgisayardaki giriş, eski bilgisayarda aynı kod görülüp PIN ile onaylanınca açılır; istek Meşgul’de de bildirilir', async () => {
+  it('yeni bilgisayar yalnızca T.C. ile eklenir: giriş, eski bilgisayarda aynı kod görülüp PIN ile onaylanınca açılır; istek Meşgul’de de bildirilir', async () => {
     // "Meşgul" mesaj bildirimlerini susturur; giriş isteği hesabın güvenliğiyle ilgilidir, yine bildirilir.
     await durumSec(ayse, 'mesgul');
     const once = (await ayse.bildirimler()).length;
     ayse2 = await programAc(sunucu);
-    const kod = await ikinciBilgisayariEkle(ayse2, ayse, { ...AYSE, kod: await sunucu.davet() });
+    const kod = await ikinciBilgisayariEkle(ayse2, ayse, AYSE);
     expect((await ayse.bildirimler()).slice(once)).toContainEqual({ baslik: 'Yeni giriş isteği', metin: expect.stringContaining('adlı bilgisayardan hesabınıza giriş') });
     await durumSec(ayse, 'cevrimici');
     expect(kod.yenideki).toMatch(/^\d{6}$/);
     expect(kod.eskideki).toBe(kod.yenideki);
+    // Onay penceresi iki bilgisayarın da kullanılacağını varsayar; taşınma ayrıca seçilir.
+    expect(kod.varsayilan).toBe('ikisi');
     await ayse2.ana.locator('.profil-ad', { hasText: 'Ayşe DENEME' }).waitFor();
     await kendiDurumu(ayse, 'cevrimici');
     await kendiDurumu(ayse2, 'cevrimici');
@@ -744,7 +815,7 @@ describe('ikinci bilgisayar', () => {
     // Üçüncü bilgisayarı ilk bilgisayar PIN ile onaylar: o uyarılmaz, hesabın öteki bilgisayarı uyarılır.
     const ayse3 = await programAc(sunucu);
     try {
-      await ikinciBilgisayariEkle(ayse3, ayse, { ...AYSE, kod: await sunucu.davet() });
+      await ikinciBilgisayariEkle(ayse3, ayse, AYSE);
       await serit(ayse2).waitFor();
       expect(await ayse2.bildirimler()).toContainEqual({ baslik: 'Yeni bilgisayar', metin: expect.stringContaining('oturumunu kapatın') });
       await ayse3.ana.locator('.profil-ad', { hasText: 'Ayşe DENEME' }).waitFor();
@@ -769,14 +840,92 @@ describe('ikinci bilgisayar', () => {
     }
   });
 
-  it.fails('BİLİNEN KUSUR: boşta duran ikinci bilgisayar, kullanılan bilgisayardaki Çevrimiçi durumunu bozmaz', async () => {
+  // Program boşta kalmayı 30 saniyede bir denetler: üç geçiş iki dakikayı bulabilir.
+  it('boşta duran ikinci bilgisayar hesabı Dışarıda göstermez; iki bilgisayar da boştaysa Dışarıda görünür, biri kullanılınca Çevrimiçi döner', { timeout: 150_000 }, async () => {
     // İkinci bilgisayara 10 dakikadır dokunulmuyor; program bunu 30 saniyede bir denetler. Ayşe ilk bilgisayarın
-    // başında olduğu için Çevrimiçi kalmalı. Bugün ikinci bilgisayar hesabın tamamını Dışarıda yapıyor.
+    // başında olduğu için başkaları onu Çevrimiçi görmeyi sürdürür.
+    await kisiDurumu(burak, 'Ayşe DENEME', 'cevrimici');
     await ayse2.bostaKal(700);
-    await expect(kendiDurumu(ayse, 'disarida', 35_000)).rejects.toThrow();
+    await expect(kisiDurumu(burak, 'Ayşe DENEME', 'disarida', 35_000)).rejects.toThrow();
+    // İlk bilgisayar da boşta kalınca Dışarıda; Ayşe'nin kendi ekranında seçtiği durum (Çevrimiçi) durur.
+    await ayse.bostaKal(700);
+    await kisiDurumu(burak, 'Ayşe DENEME', 'disarida', 40_000);
+    await kendiDurumu(ayse, 'cevrimici');
+    await ayse.bostaKal(0);
+    await kisiDurumu(burak, 'Ayşe DENEME', 'cevrimici', 40_000);
   });
 
   afterAll(() => ayse2?.kapat());
+});
+
+describe('bilgisayarı kalmayan kişi', () => {
+  let gul: Program;
+  const GUL = { tc: tc(6), ad: 'Gül', soyad: 'Deneme' };
+
+  it('hesabını bilgisayarından kaldıran kişiye yazılan mesaj saat işaretiyle bekler ve nedeni yazar; kişi yeniden girince kendiliğinden gider', async () => {
+    gul = await programAc(sunucu);
+    await kayitOl(gul, { ...GUL, kod: await sunucu.davet() });
+    const sohbet = await sohbetAc(burak, 'Gül DENEME');
+    const balon = (metin: string) => sohbet.locator('.balon.giden', { hasText: metin });
+    const serit = sohbet.locator('.serit.uyari', { hasText: 'Köprü’ye girmiş bilgisayarı yok' });
+    await mesajYaz(sohbet, 'Buradayken yazdım');
+    await balon('Buradayken yazdım').locator('.isaret.teslim').waitFor();
+    expect(await serit.count()).toBe(0);
+
+    // Gül: Ayarlar → Hesabımı bu bilgisayardan kaldır. Mesajı şifreleyecek bilgisayarı kalmaz.
+    await gul.ana.getByRole('button', { name: 'Ayarlar', exact: true }).click();
+    await gul.ana.getByRole('button', { name: 'Hesabımı bu bilgisayardan kaldır' }).click();
+    await gul.ana.getByRole('button', { name: 'Kaldır', exact: true }).click();
+    await gul.ana.getByRole('button', { name: 'Başlayalım' }).waitFor();
+
+    // Mesaj "gönderilemedi" olmaz: saat işaretiyle bekler, yazma alanının üstünde nedeni ve süresi yazar.
+    await mesajYaz(sohbet, 'Yokken yazdım');
+    await balon('Yokken yazdım').locator('.isaret.bekliyor').waitFor();
+    await serit.waitFor();
+    expect(await serit.innerText()).toContain('7 gün içinde giriş yapmazsa gönderilmez');
+    expect(await sohbet.getByRole('button', { name: 'Yeniden dene' }).count()).toBe(0);
+
+    // Gül aynı bilgisayarda yeniden girer: Burak hiçbir şey yapmadan mesaj gider, şerit kalkar.
+    await kayitOl(gul, { ...GUL, kod: await sunucu.davet(true) });
+    await kisiSatiri(gul, 'Burak DENEME').locator('.alt-yazi', { hasText: 'Yokken yazdım' }).waitFor();
+    await balon('Yokken yazdım').locator('.isaret.teslim').waitFor();
+    await serit.waitFor({ state: 'detached' });
+    await sohbetiKapat(burak, sohbet);
+  });
+
+  afterAll(() => gul?.kapat());
+});
+
+describe('yeni bilgisayara taşınma', () => {
+  let ipek: Program;
+  let ipek2: Program;
+  const IPEK = { tc: tc(8), ad: 'İpek', soyad: 'Deneme' };
+
+  it('"Yeni bilgisayara taşınıyorum" seçilince yazışmalar yeni bilgisayara geçer, eski bilgisayardaki oturum kapanır ve nedeni bildirilir', async () => {
+    ipek = await programAc(sunucu);
+    await kayitOl(ipek, { ...IPEK, kod: await sunucu.davet() });
+    const sohbet = await sohbetAc(burak, 'İpek DENEME');
+    await mesajYaz(sohbet, 'Taşınmadan önce yazıldı');
+    await kisiSatiri(ipek, 'Burak DENEME').locator('.alt-yazi', { hasText: 'Taşınmadan önce yazıldı' }).waitFor();
+
+    ipek2 = await programAc(sunucu);
+    await ikinciBilgisayariEkle(ipek2, ipek, IPEK, true);
+    // Yeni bilgisayar yazışmaları içe aldı: sohbet listesinde eski mesajla durur.
+    await kisiSatiri(ipek2, 'Burak DENEME').locator('.alt-yazi', { hasText: 'Taşınmadan önce yazıldı' }).waitFor();
+    await expect.poll(async () => (await ipek2.bildirimler()).map((b) => b.baslik)).toContain('Hesabınız bu bilgisayara taşındı');
+    // Eski bilgisayar: oturum kapandı, hesap kaldırıldı, karşılama ekranına dönüldü.
+    await ipek.ana.getByRole('button', { name: 'Başlayalım' }).waitFor();
+    expect((await ipek.bildirimler()).map((b) => b.baslik)).toContain('Hesabınız taşındı');
+    // Yeni mesajlar artık yalnızca yeni bilgisayara gelir.
+    await mesajYaz(sohbet, 'Taşındıktan sonra yazıldı');
+    await kisiSatiri(ipek2, 'Burak DENEME').locator('.alt-yazi', { hasText: 'Taşındıktan sonra yazıldı' }).waitFor();
+    await sohbetiKapat(burak, sohbet);
+  });
+
+  afterAll(async () => {
+    await ipek?.kapat();
+    await ipek2?.kapat();
+  });
 });
 
 describe('yeniden başlatma', () => {
@@ -799,9 +948,8 @@ describe('yeniden başlatma', () => {
     await sohbet.locator('.balon.gelen', { hasText: 'Hazır, gönderiyorum' }).waitFor();
   });
 
-  it.fails('BİLİNEN KUSUR: kendiliğinden Dışarıda iken kapanan program, açılıp PIN girilince Çevrimiçi döner', async () => {
-    // "Bunu kullanıcı değil program Dışarıda yaptı" bilgisi yalnız bellekte durduğu için kapanışta kaybolur;
-    // sunucuda kayıtlı Dışarıda, kullanıcı elle değiştirene kadar kalır.
+  it('ekranı kilitliyken (Dışarıda görünürken) kapanan program, açılıp PIN girilince Çevrimiçi döner', async () => {
+    // Kendiliğinden Dışarıda hesaba kaydedilmez: yeni bağlantı boşta sayılmaz, kişi seçtiği durumla görünür.
     await kisiDurumu(burak, 'Ayşe DENEME', 'cevrimici', 5_000);
   });
 });

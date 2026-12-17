@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { rmSync } from 'node:fs';
 import { rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import {
@@ -143,7 +144,7 @@ function anaPencereyiGoster(kucuk = false) {
     }
   });
   anaPencere.on('query-session-end', windowsKapaniyor);
-  anaPencere.on('focus', () => anaPencere?.flashFrame(false));
+  anaPencere.on('focus', () => anaPencere && sondur(anaPencere));
   anaPencere.on('closed', () => (anaPencere = null));
   // Başlığı ana süreç yazar (okunmamış sayısıyla: "(3) Köprü"); sayfanın kendi başlığı onu ezmez.
   anaPencere.on('page-title-updated', (e) => e.preventDefault());
@@ -162,7 +163,7 @@ function sohbetAc(sohbetId: number) {
   sohbetler.set(sohbetId, w);
   w.on('focus', () => {
     cekirdek.ondekiSohbet = sohbetId;
-    w.flashFrame(false);
+    sondur(w);
   });
   w.on('blur', () => {
     if (cekirdek.ondekiSohbet === sohbetId) cekirdek.ondekiSohbet = null;
@@ -322,7 +323,7 @@ function noktaliTepsiIkonu() {
 }
 
 /**
- * Okunmamış sayısını gösterir: görev çubuğu simgesinde sayı (yanıp sönme bittikten sonra kalan işaret), ana pencerenin
+ * Okunmamış sayısını gösterir: görev çubuğu simgesinde sayı (pencereye dönülüp vurgu söndükten sonra da kalan işaret), ana pencerenin
  * başlığında "(3) Köprü", tepsi simgesinde nokta ve ipucunda sayı. Köprü kilitliyken de gösterilir: sayı içerik taşımaz.
  */
 function okunmamisGoster() {
@@ -347,24 +348,35 @@ function okunmamisAyarla(n: number) {
 function okunmamisDegisti(l: Pick<KisiListesi, 'okunmamis' | 'sessiz'>) {
   okunmamisAyarla(okunmamisToplami(l));
   for (const id of sohbetBildirimleri.keys()) if (!l.okunmamis[id]) sohbetBildirimiKapat(id);
+  // Okunan sohbetin penceresi, hiç okunmamış kalmadıysa ana pencere artık dikkat çekmez: mesaj pencereye dönülmeden de
+  // okunmuş olabilir (bildirimden açılan sohbette, başka bilgisayarımda).
+  for (const [id, w] of sohbetler) if (!l.okunmamis[id] && yananlar.has(w)) sondur(w);
+  if (okunmamis === 0 && anaPencere && yananlar.has(anaPencere)) sondur(anaPencere);
 }
 
 /**
- * Yeni mesajda görev çubuğu simgesi birkaç kez (yaklaşık 3 saniye) yanıp söner ve durur; kalıcı işaret simgedeki
- * sayıdır. Pencereye dönülünce de durur (pencerelerin `focus` işleyicileri).
+ * Yeni mesajda görev çubuğu simgesi birkaç kez yanıp söner, sonra yanık kalır (kaç kez yanıp söneceğini ve rengini
+ * Windows belirler). Mesaj YENIDEN_YANMA_SN sonra hâlâ okunmadıysa simge bir kez daha yanıp söner; daha fazla
+ * yinelenmez. Pencereye dönülünce (pencerelerin `focus` işleyicileri) ya da okunacak mesaj kalmayınca
+ * (`okunmamisDegisti`) söner. Geliştirmede süre SYDV_YANMA_SN ile kısaltılır.
  */
-const YANIP_SONME_MS = 3000;
-const yanipSonenler = new Map<BrowserWindow, NodeJS.Timeout>();
+const YENIDEN_YANMA_SN = (!app.isPackaged && Number(process.env.SYDV_YANMA_SN)) || 5 * 60;
+/** Simgesi yanan pencere → bir kez daha yanıp sönmesinin zamanlayıcısı. */
+const yananlar = new WeakMap<BrowserWindow, NodeJS.Timeout>();
 function yanipSon(w: BrowserWindow) {
-  clearTimeout(yanipSonenler.get(w));
+  clearTimeout(yananlar.get(w));
   w.flashFrame(true);
-  yanipSonenler.set(
+  yananlar.set(
     w,
     setTimeout(() => {
-      yanipSonenler.delete(w);
-      if (!w.isDestroyed()) w.flashFrame(false);
-    }, YANIP_SONME_MS),
+      if (!w.isDestroyed()) w.flashFrame(true);
+    }, YENIDEN_YANMA_SN * 1000),
   );
+}
+function sondur(w: BrowserWindow) {
+  clearTimeout(yananlar.get(w));
+  yananlar.delete(w);
+  if (!w.isDestroyed()) w.flashFrame(false);
 }
 
 /* ---------- Tepsi ---------- */
@@ -406,39 +418,46 @@ function tepsiMenusu() {
  */
 const KILIT_BOSTA_SN = (!app.isPackaged && Number(process.env.SYDV_KILIT_SN)) || 15 * 60;
 
-let otomatikDisarida = false;
 function durumDegistir(d: Durum, mesaj = cekirdek.ben?.durum_mesaji ?? '') {
-  otomatikDisarida = false;
   cekirdek.durumAyarla(d, mesaj);
 }
 
-/** Çevrimiçi görünen kullanıcıyı "Dışarıda" yapar (boşta kalınca ya da ekran kilitlenince); geri dönünce kendiliğinden çevrimiçi olur. */
-function otomatikDisaridaYap() {
-  const ben = cekirdek.ben;
-  if (ben?.durum !== 'cevrimici') return;
-  cekirdek.durumAyarla('disarida', ben.durum_mesaji);
-  otomatikDisarida = true;
-}
-
-/** Kendiliğinden "Dışarıda" olan kullanıcı geri döndü. Kilitliyken fareyi oynatan başkası olabilir: PIN girilince dönülür. */
-function geriDondu() {
-  const ben = cekirdek.ben;
-  if (!otomatikDisarida || !ben || cekirdek.asama !== 'hazir') return;
-  otomatikDisarida = false;
-  if (ben.durum === 'disarida') cekirdek.durumAyarla('cevrimici', ben.durum_mesaji);
+/**
+ * Bu bilgisayar kullanılmıyor mu (10 dakika boşta ya da ekran kilitli). Hesabın seçili durumunu değiştirmez; sunucuya
+ * bildirilir ve hesap ancak bağlı bütün bilgisayarları boştaysa "Dışarıda" görünür: boşta duran ikinci bilgisayar,
+ * kullanılan bilgisayardaki Çevrimiçi'ni bozmaz.
+ */
+let bosta = false;
+function bostaAyarla(b: boolean) {
+  if (b === bosta) return;
+  bosta = b;
+  cekirdek.bostaBildir(b);
 }
 
 setInterval(() => {
   if (!cekirdek.ben) return;
   const bos = powerMonitor.getSystemIdleTime();
   if (bos >= KILIT_BOSTA_SN) cekirdek.kilitle();
-  if (bos >= 600) otomatikDisaridaYap();
-  else if (bos < 60) geriDondu();
+  if (bos >= 600) bostaAyarla(true);
+  // Kilitliyken fareyi oynatan başkası olabilir: PIN girilince dönülür (kilitAcildi).
+  else if (bos < 60 && cekirdek.asama === 'hazir') bostaAyarla(false);
 }, 30_000);
 powerMonitor.on('lock-screen', () => {
-  otomatikDisaridaYap();
+  bostaAyarla(true);
   cekirdek.kilitle();
 });
+
+/**
+ * Eski sürümler boşta kalınca hesabın durumunu "Dışarıda" diye kaydederdi; program o hâlde kapanınca durum öyle kalırdı.
+ * Yeni düzende kendiliğinden Dışarıda kaydedilmez: eski kayıt, bu sürümün ilk açılışında bir kez Çevrimiçi'ne çevrilir.
+ */
+async function durumGocu() {
+  const ayar = await ayarOku();
+  if (ayar.durum_gocu) return;
+  await ayarYaz({ ...ayar, durum_gocu: true });
+  const ben = cekirdek.ben;
+  if (ben?.durum === 'disarida') cekirdek.durumAyarla('cevrimici', ben.durum_mesaji);
+}
 powerMonitor.on('suspend', () => cekirdek.kilitle());
 
 /**
@@ -464,7 +483,8 @@ function kilitAcildi() {
     if (kucuk) w.minimize();
   }
   gizlenenSohbetler.clear();
-  geriDondu();
+  bostaAyarla(false);
+  durumGocu().catch(yutVeKaydet('durum göçü'));
   if (kilitSonrasiSohbet !== null) sohbetAc(kilitSonrasiSohbet);
   kilitSonrasiSohbet = null;
   // Kilitliyken zamanı gelen hatırlatıcılar yalnızca içeriksiz bildirimle haber verdi; şimdi pencerede görünür.
@@ -485,6 +505,8 @@ cekirdek.on('olay', (o) => {
   if (o.asama !== 'hazir') {
     hatirlatmaKapat();
     bildirimleriKapat();
+    // Kilitlenince ve hesap kaldırılınca: Windows'ta açılmış fotoğrafların açık kopyaları diskte kalmaz.
+    void acilanlariSil();
   }
   if (o.asama === 'kilitli') sohbetleriGizle();
   if (o.asama === 'hazir') kilitAcildi();
@@ -502,7 +524,7 @@ let sesKapali = false;
 cekirdek.on('bildirim', ({ sohbetId, baslik, metin, onemli, listede }) => {
   // Ana pencere öndeyken yeni mesaj listede zaten görünür ("Okunmamış" bölümü): bildirim, ses ve yanıp sönme araya girmez.
   if (listede && cekirdek.asama === 'hazir' && anaPencere?.isFocused()) return;
-  // Görev çubuğu simgesi kısa süre yanıp söner (Meşgul'de de; sessizdir); sonra simgede sayı kalır.
+  // Görev çubuğu simgesi yanıp söner ve pencereye dönülene kadar yanık kalır (Meşgul'de de; sessizdir).
   // Sohbet penceresi açıksa o, değilse ana pencere; kilitliyken sohbet pencereleri gizlidir.
   const hedef = (cekirdek.asama === 'kilitli' ? undefined : sohbetler.get(sohbetId)) ?? anaPencere;
   if (hedef && !hedef.isDestroyed() && !hedef.isFocused()) yanipSon(hedef);
@@ -666,6 +688,16 @@ ipcMain.handle('giris', async (e, istek: unknown) => {
     return { ok: false, hata: hataMetni(h) };
   }
 });
+// Giriş gibi yalnızca ana pencereden ve hesap yokken: hesabı olan kişinin bu bilgisayarı yalnızca T.C. ile eklemesi.
+ipcMain.handle('bilgisayarEkle', async (e, tc: unknown) => {
+  try {
+    if (e.sender !== anaPencere?.webContents) throw new Error('Yetkisiz istek');
+    await cekirdek.bilgisayarEkle(metin(tc).trim());
+    return { ok: true };
+  } catch (h) {
+    return { ok: false, hata: hataMetni(h) };
+  }
+});
 tut('vakifAra', (q: unknown) => cekirdek.vakifAra(metin(q).slice(0, 100)));
 tut('bekleme', () => cekirdek.bekleme());
 tut('kodKullan', (kod: unknown) => cekirdek.kodKullan(metin(kod)));
@@ -695,12 +727,12 @@ tut('kaldir', () => cekirdek.kaldir());
 tut('kosulKabul', () => cekirdek.kosulKabul());
 tut('hesapSil', (pin: unknown) => cekirdek.hesapSil(metin(pin)));
 tut('cihazIstekleri', () => cekirdek.sunucu.cihazIstekleri());
-tut('cihazOnayla', (id: unknown, gecmis: unknown, pin: unknown) => cekirdek.cihazOnayla(sayi(id), gecmis === true, metin(pin)));
+tut('cihazOnayla', (id: unknown, tasin: unknown, pin: unknown) => cekirdek.cihazOnayla(sayi(id), tasin === true, metin(pin)));
 tut('cihazlarim', () => cekirdek.sunucu.cihazlarim());
 tut('yeniCihazlar', () => cekirdek.mesaj.anahtarlar.yeniCihazlar());
-tut('cihazlariTanidim', () => cekirdek.mesaj.anahtarlar.tanindi());
+tut('cihazlariTanidim', () => cekirdek.cihazlariTanidim());
 tut('cihazKapat', (id: unknown, pin: unknown) => cekirdek.cihazKapat(sayi(id), metin(pin)));
-tut('gecmisAktar', kisiyle((id) => cekirdek.mesaj.gecmisAktar(id)));
+tut('gecmisAktar', kisiyle((id) => cekirdek.gecmisAktar(id)));
 tut('cihazReddet', kisiyle((id) => cekirdek.cihazReddet(id)));
 tut('ben', () => cekirdek.ben);
 tut('kisiler', () => cekirdek.kisiListesi());
@@ -774,7 +806,20 @@ tut('dosyalariGonder', async (id: unknown, dosyalar: unknown, m: unknown, yanit:
 });
 tut('yuklemeler', (id: unknown) => cekirdek.mesaj.yuklemeListesi(sohbetNo(id)));
 tut('yuklemeIptal', (id: unknown, yuklemeId: unknown) => cekirdek.mesaj.yuklemeIptal(sohbetNo(id), metin(yuklemeId)));
-tut('dosyaAc', (id: unknown, mesajId: unknown) => cekirdek.mesaj.dosyaOku(sohbetNo(id), metin(mesajId)));
+/**
+ * Windows'un görüntüleyicisinde açılan fotoğrafların çözülmüş kopyaları. Köprü'nün şifreli geçmişinin dışında, açık
+ * dosyalardır; bu yüzden gezici olmayan geçici klasörde (profil başına ayrı) durur ve Köprü kilitlenince, hesap
+ * kaldırılınca, kapanırken ve açılışta silinir. Görüntüleyicinin o an açık tuttuğu dosya silinemez: sonraki temizlikte
+ * yeniden denenir. Windows'un kendi izleri (küçük resim önbelleği, son kullanılanlar) Köprü'nün elinde değildir.
+ */
+const acilanDizini = () => join(app.getPath('temp'), `kopru-acilan-${createHash('sha256').update(app.getPath('userData')).digest('hex').slice(0, 12)}`);
+const acilanlariSil = () => rm(acilanDizini(), { recursive: true, force: true, maxRetries: 2 }).catch(yutVeKaydet('açılan fotoğrafların silinmesi'));
+tut('dosyaAc', async (id: unknown, mesajId: unknown) => {
+  const yol = await cekirdek.mesaj.fotografCoz(sohbetNo(id), metin(mesajId), acilanDizini());
+  await internettenGeldi(yol);
+  const hata = await shell.openPath(yol);
+  if (hata) throw new Error(`Fotoğraf açılamadı: ${hata}`);
+});
 tut('dosyaKaydet', async (id: unknown, mesajId: unknown) => {
   const sohbetId = sohbetNo(id);
   const mesaj = metin(mesajId);
@@ -892,6 +937,15 @@ function profilFotografi(r: NativeImage): Buffer {
 
 app.on('second-instance', () => anaPencereyiGoster());
 app.on('before-quit', () => (cikiliyor = true));
+// Kapanırken açılan fotoğrafların kopyaları silinir; süreç bitmeden tamamlansın diye eşzamanlı. Silinemeyen (açık duran)
+// dosya bir sonraki açılışta silinir.
+app.on('will-quit', () => {
+  try {
+    rmSync(acilanDizini(), { recursive: true, force: true });
+  } catch (e) {
+    yutVeKaydet('açılan fotoğrafların silinmesi')(e);
+  }
+});
 app.on('window-all-closed', () => {
   if (!oturumVar()) app.quit();
 });
@@ -990,6 +1044,8 @@ app.whenReady().then(async () => {
   tepsiMenusu();
   const gizli = process.argv.includes('--gizli');
   sesKapali = !!(await ayarOku()).ses_kapali;
+  // Önceki çalışmadan kalan (program beklenmedik kapandıysa ya da dosya açık kaldıysa) açık fotoğraf kopyaları.
+  void acilanlariSil();
   // Program her zaman Windows açılışında tepside başlar (sorulmaz); kaldırıcı bu kaydı siler.
   if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: true, name: 'SYDV Mesaj', args: ['--gizli'] });
 

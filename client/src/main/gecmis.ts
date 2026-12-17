@@ -1,7 +1,7 @@
 import { appendFile, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { GecmisKayit, Ifadeler, MesajDurumu, UyeDurumlari } from '../ortak';
+import { ulasmadi, type GecmisKayit, type Ifadeler, type MesajDurumu, type UyeDurumlari } from '../ortak';
 import { atomikYaz } from './atomik';
 import { yutVeKaydet } from './gunluk';
 import { yerelCoz, yerelSifrele } from './kripto';
@@ -64,7 +64,7 @@ export const GecmisPaketSema = z.object({
           mesaj_id: z.string().min(1).max(100),
           yon: z.enum(['gelen', 'giden', 'bilgi']),
           zaman: z.string().min(1).max(40),
-          durum: z.enum(['gonderiliyor', 'hata', 'gonderildi', 'teslim', 'okundu']),
+          durum: z.enum(['gonderiliyor', 'bekliyor', 'hata', 'gonderildi', 'teslim', 'okundu']),
         }),
       ),
     }),
@@ -72,9 +72,9 @@ export const GecmisPaketSema = z.object({
 });
 export type GecmisPaketi = { surum: 1; sohbetler: { id: number; kayitlar: DepoKayit[] }[] };
 
-const SIRA: Record<MesajDurumu, number> = { gonderiliyor: 0, hata: 0, gonderildi: 1, teslim: 2, okundu: 3 };
+const SIRA: Record<MesajDurumu, number> = { gonderiliyor: 0, bekliyor: 0, hata: 0, gonderildi: 1, teslim: 2, okundu: 3 };
 
-/** Durum yalnızca ileri gider (ör. okundu → teslim olmaz); gönderiliyor ↔ hata yeniden denemedir. */
+/** Durum yalnızca ileri gider (ör. okundu → teslim olmaz); sunucuya ulaşmamış durumlar (gönderiliyor, bekliyor, hata) birbirine geçer. */
 export const ilerlerMi = (eski: MesajDurumu, yeni: MesajDurumu) =>
   SIRA[yeni] > SIRA[eski] || (SIRA[eski] === 0 && SIRA[yeni] === 0 && eski !== yeni);
 
@@ -171,12 +171,13 @@ export class Gecmis {
   }
 
   /**
-   * Başka cihazıma aktarılacak kayıtlar: sohbetin tamamı, dosya anahtarlarıyla. Sunucuya ulaşmamış giden mesajlar
-   * alınmaz: bu cihaz onları gönderince öbür cihaza zaten gider (yoksa orada da kuyruğa girip iki kez giderdi).
+   * Başka cihazıma aktarılacak kayıtlar: sohbetin tamamı (ya da `sonra` anından sonrası), dosya anahtarlarıyla. Sunucuya
+   * ulaşmamış giden mesajlar alınmaz: bu cihaz onları gönderince öbür cihaza zaten gider (yoksa orada da kuyruğa girip
+   * iki kez giderdi). `ulasmayanlar`: bu cihaz artık kullanılmayacak (taşınma); onlar da gider, göndermeyi öbür cihaz üstlenir.
    */
-  async aktarilacak(sohbetId: number): Promise<DepoKayit[]> {
+  async aktarilacak(sohbetId: number, s: { ulasmayanlar?: boolean | undefined; sonra?: string | undefined } = {}): Promise<DepoKayit[]> {
     return [...(await this.yukle(sohbetId)).values()]
-      .filter((m) => !(m.yon === 'giden' && (m.durum === 'gonderiliyor' || m.durum === 'hata')))
+      .filter((m) => (s.ulasmayanlar || !(m.yon === 'giden' && ulasmadi(m.durum))) && (s.sonra === undefined || m.zaman > s.sonra))
       .sort(zamanSirasi);
   }
 
@@ -285,7 +286,7 @@ export class Gecmis {
     return t.sort((a, b) => b.zaman - a.zaman).map((x) => x.id);
   }
 
-  /** Program kapanmadan önce sunucuya ulaşmamış giden mesajlar, tüm sohbetlerde. */
+  /** Program kapanmadan önce sunucuya ulaşmamış, gönderilmeyi ya da alıcısını bekleyen giden mesajlar, tüm sohbetlerde. */
   async gonderilmeyenler(): Promise<{ sohbetId: number; kayit: DepoKayit }[]> {
     let dosyalar: string[] = [];
     try {
@@ -301,7 +302,7 @@ export class Gecmis {
       // Şu an okunamayan sohbet oturumun açılmasını engellemez: bekleyen mesajı sonraki açılışta gönderilir.
       const kayitlar = await this.yukle(sohbetId).catch(yutVeKaydet(`geçmiş okunamadı (${sohbetId})`));
       for (const kayit of kayitlar?.values() ?? [])
-        if (kayit.yon === 'giden' && kayit.durum === 'gonderiliyor') sonuc.push({ sohbetId, kayit });
+        if (kayit.yon === 'giden' && (kayit.durum === 'gonderiliyor' || kayit.durum === 'bekliyor')) sonuc.push({ sohbetId, kayit });
     }
     return sonuc.sort((a, b) => zamanSirasi(a.kayit, b.kayit));
   }

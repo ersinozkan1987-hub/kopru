@@ -121,7 +121,11 @@ const ic = (i: Istemci) =>
   i.c as unknown as {
     sirala<T>(f: () => Promise<T>): Promise<T>;
     oturum: {
-      ag: { on(olay: 'mesaj', f: (m: GelenMesaj) => void): void; emit(olay: 'oturum_gecersiz'): void; gonder(m: { t: string; zarf_idler?: number[] }): void };
+      ag: {
+        on(olay: 'mesaj', f: (m: GelenMesaj) => void): void;
+        emit(olay: 'oturum_gecersiz' | 'bagli'): void;
+        gonder(m: { t: string; zarf_idler?: number[]; kopyalar?: { cihaz_id: number }[] }): void;
+      };
     };
   };
 type GelenMesaj = { t: string; id?: number; mesaj_id?: string };
@@ -274,8 +278,9 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     const hedef = join(b.dizin, 'inen.txt');
     await b.c.mesaj.dosyaKaydet(aId, gelen.kayit.mesaj_id, hedef);
     expect(await readFile(hedef, 'utf8')).toBe('gizli rapor içeriği');
-    // Fotoğraf olmayan dosya pencerede açılmaz; yalnızca kaydedilir.
-    await expect(b.c.mesaj.dosyaOku(aId, gelen.kayit.mesaj_id)).rejects.toThrow('programda açılamaz');
+    // Fotoğraf olmayan dosya Windows'ta açılmak üzere diske çözülmez; yalnızca kullanıcının seçtiği yere kaydedilir.
+    await expect(b.c.mesaj.fotografCoz(aId, gelen.kayit.mesaj_id, join(b.dizin, 'acilan'))).rejects.toThrow('fotoğraf değil');
+    await expect(stat(join(b.dizin, 'acilan'))).rejects.toThrow();
   });
 
   /**
@@ -290,7 +295,7 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
       for (const m of await x.c.mesaj.gecmis(karsi)) if (icerikler.includes(m.dosya?.ad ?? m.metin ?? '')) await x.c.mesaj.mesajSil(karsi, m.mesaj_id);
   }
 
-  it('fotoğraf önizlemesiyle gider ve alıcıda belleğe çözülerek açılır; biçimi uymayan önizleme mesaja konmaz', async () => {
+  it('fotoğraf önizlemesiyle gider; alıcıda Windows’ta açılmak üzere asıl adıyla çözülür; biçimi uymayan önizleme mesaja konmaz', async () => {
     const [aId, bId] = [a.c.ben!.id, b.c.ben!.id];
     const icerik = Buffer.from('fotoğraf yerine geçen baytlar');
     await writeFile(join(a.dizin, 'ev.jpg'), icerik);
@@ -299,9 +304,20 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     const gelen = await b.olay('mesaj', (o) => o.kayit.dosya?.ad === 'ev.jpg');
     // Önizleme mesajla birlikte, uçtan uca şifreli gelir; balonda bu gösterilir.
     expect(gelen.kayit.dosya).toMatchObject({ ad: 'ev.jpg', boyut: icerik.length, onizleme });
-    const acilan = await b.c.mesaj.dosyaOku(aId, gelen.kayit.mesaj_id);
-    expect(acilan.tur).toBe('image/jpeg');
-    expect(Buffer.from(acilan.veri).equals(icerik)).toBe(true);
+    // Açılacak kopya, verilen klasörde mesajın kendi alt klasörüne asıl adıyla çözülür.
+    const dizin = join(b.dizin, 'acilan');
+    const yol = await b.c.mesaj.fotografCoz(aId, gelen.kayit.mesaj_id, dizin);
+    expect(yol).toBe(join(dizin, gelen.kayit.mesaj_id, 'ev.jpg'));
+    expect((await readFile(yol)).equals(icerik)).toBe(true);
+    // Kopya duruyorsa yeniden indirilmez; silindiyse (Köprü kilitlendi) yeniden çözülür.
+    const indirmeler = () => istekler.filter((i) => i.url.includes('/api/dosya/')).length;
+    const once = indirmeler();
+    expect(await b.c.mesaj.fotografCoz(aId, gelen.kayit.mesaj_id, dizin)).toBe(yol);
+    expect(indirmeler()).toBe(once);
+    await rm(dizin, { recursive: true, force: true });
+    expect((await readFile(await b.c.mesaj.fotografCoz(aId, gelen.kayit.mesaj_id, dizin))).equals(icerik)).toBe(true);
+    expect(indirmeler()).toBe(once + 1);
+    await rm(dizin, { recursive: true, force: true });
 
     // JPEG olmayan ya da sınırı aşan önizleme atılır; dosya yine gider, alıcıda adıyla görünür.
     await writeFile(join(a.dizin, 'ev2.jpg'), icerik);
@@ -475,10 +491,10 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     const istek = await bekle(async () => (await a.c.sunucu.cihazIstekleri())[0], 'cihaz isteği');
     expect(istek.kod).toBe(a2.c.bekleme()?.kod);
     // Onay PIN ister: yanlış PIN'de istek bekler, yeni cihaz onaylanmaz.
-    expect(await a.c.cihazOnayla(istek.id, true, '0000')).toMatchObject({ ok: false, kaldirildi: false });
+    expect(await a.c.cihazOnayla(istek.id, false, '0000')).toMatchObject({ ok: false, kaldirildi: false });
     expect((await a.c.sunucu.cihazIstekleri()).map((x) => x.id)).toEqual([istek.id]);
     expect(a2.c.asama).toBe('onay_bekliyor');
-    expect(await a.c.cihazOnayla(istek.id, true, PIN)).toEqual({ ok: true });
+    expect(await a.c.cihazOnayla(istek.id, false, PIN)).toEqual({ ok: true });
     await bekle(() => a2.c.asama === 'pin_olustur', 'onay');
     await a2.c.pinOlustur(PIN);
     await hazir(a2);
@@ -1013,4 +1029,154 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     const b3 = await istemci(b.dizin);
     expect(b3.c.asama).toBe('giris');
   });
+
+  it(
+    'bilgisayarı kalmayan kişiye yazılan mesaj gönderende bekler; kişi yeniden girince kendiliğinden, düzenlenmiş haliyle gider',
+    { timeout: 60_000 },
+    async () => {
+      const g = await uye(11, 'Gül');
+      const [aId, gId] = [a.c.ben!.id, g.c.ben!.id];
+      const durum = async (i: Istemci, id: string) => (await i.c.mesaj.gecmis(gId)).find((m) => m.mesaj_id === id)?.durum;
+      /** Gül yeni bir kurulumla, aynı T.C. ve yeni bir davetle girer (çalışan bilgisayarı kalmadığı için onay beklemez). */
+      const yenidenGir = async () => {
+        const i = await istemci();
+        await i.c.katil({ tc: tc(11), ad: 'Gül', soyad: 'Deneme', unvan: 'Büro Görevlisi', kod: await davet(true) });
+        await i.c.pinOlustur(PIN);
+        await hazir(i);
+        expect(i.c.ben!.id).toBe(gId);
+        return i;
+      };
+      await a.c.mesaj.mesajGonder(gId, 'giderken');
+      await g.olay('mesaj', (o) => o.kayit.metin === 'giderken');
+
+      // Gül hesabını tek bilgisayarından kaldırır: mesajı şifreleyecek cihaz kalmaz.
+      await g.c.kaldir();
+      await a.c.mesaj.mesajGonder(gId, 'yokken yazdm');
+      const ilk = await mesajKimligi(a, gId, 'yokken yazdm');
+      await a.olay('mesaj_durum', (o) => o.mesaj_id === ilk && o.durum === 'bekliyor');
+      expect((await db.query('SELECT 1 FROM zarf WHERE mesaj_id = $1', [ilk])).rows).toEqual([]);
+      await a.c.mesaj.mesajDuzenle(gId, ilk, 'yokken yazdım');
+
+      // Gül yeniden girer: Ayşe hiçbir şey yapmadan mesaj, ardından düzenlemesi gider.
+      const g2 = await yenidenGir();
+      await bekle(async () => (await g2.c.mesaj.gecmis(aId)).some((m) => m.mesaj_id === ilk && m.metin === 'yokken yazdım'), 'bekleyen mesaj düzenlenmiş haliyle ulaştı');
+      await bekle(async () => (await durum(a, ilk)) === 'teslim', 'bekleyen mesaj teslim edildi');
+      // Yeni bilgisayar eski yazışmayı bilmez: yalnızca bekleyen mesaj gelir.
+      expect((await g2.c.mesaj.gecmis(aId)).filter((m) => m.yon === 'gelen').map((m) => m.metin)).toEqual(['yokken yazdım']);
+
+      // Bekleyen mesaj program kapanıp açılınca da bekler ve alıcı girince gider.
+      await g2.c.kaldir();
+      await a.c.mesaj.mesajGonder(gId, 'kapanmadan önce');
+      const ikinci = await mesajKimligi(a, gId, 'kapanmadan önce');
+      await a.olay('mesaj_durum', (o) => o.mesaj_id === ikinci && o.durum === 'bekliyor');
+      a.durdur();
+      const a10 = await istemci(a.dizin);
+      await a10.c.pinGir(PIN);
+      await hazir(a10);
+      a = a10;
+      expect(await durum(a, ikinci)).toBe('bekliyor');
+      // Gül, Ayşe'nin programı açılırken (sunucu ona cihaz değişikliklerini haber vermeye başlamadan) da girebilir:
+      // haber kaçsa bile mesaj gider.
+      const g3 = await yenidenGir();
+      await g3.olay('mesaj', (o) => o.kayit.mesaj_id === ikinci && o.kayit.metin === 'kapanmadan önce');
+      await bekle(async () => (await durum(a, ikinci)) === 'teslim', 'yeniden açılıştan sonra bekleyen mesaj teslim edildi');
+    },
+  );
+
+  it(
+    'yeni bilgisayara taşınma: yalnızca T.C. ile eklenir; geçmişi ve gönderilememiş mesajı devralır, sonra eski bilgisayardaki oturumu kapatır',
+    { timeout: 60_000 },
+    async () => {
+      const h = await uye(12, 'Hale');
+      const aId = a.c.ben!.id;
+      const bId = (await db.query<{ id: number }>(`SELECT id FROM kullanici WHERE ad = 'Burak'`)).rows[0]!.id;
+      await h.c.mesaj.mesajGonder(aId, 'taşınmadan önce');
+      await a.olay('mesaj', (o) => o.kayit.metin === 'taşınmadan önce');
+      // Burak'ın bilgisayarı yok (hesabını kaldırdı): mesaj Hale'nin bilgisayarında bekliyor.
+      await h.c.mesaj.mesajGonder(bId, 'taşınırken bekleyen');
+      const bekleyen = await mesajKimligi(h, bId, 'taşınırken bekleyen');
+      await h.olay('mesaj_durum', (o) => o.mesaj_id === bekleyen && o.durum === 'bekliyor');
+
+      // Yeni bilgisayar: form yok, yalnızca T.C. Açık oturumu olmayan T.C. geri çevrilir, giriş ekranında kalınır.
+      const h2 = await istemci();
+      await expect(h2.c.bilgisayarEkle(tc(987))).rejects.toThrow('bulunamadı');
+      expect(h2.c.asama).toBe('giris');
+      await h2.c.bilgisayarEkle(tc(12));
+      expect(h2.c.asama).toBe('onay_bekliyor');
+      const istek = await bekle(async () => (await h.c.sunucu.cihazIstekleri())[0], 'cihaz isteği');
+      expect(istek.kod).toBe(h2.c.bekleme()?.kod);
+      expect(await h.c.cihazOnayla(istek.id, true, PIN)).toEqual({ ok: true });
+      // Eski bilgisayar kendini kapatmaz: yeni bilgisayar hazır olana kadar çalışır.
+      expect(h.c.asama).toBe('hazir');
+      await bekle(() => h2.c.asama === 'pin_olustur', 'giriş onaylandı');
+      await h2.c.pinOlustur(PIN);
+      await hazir(h2);
+
+      // Yeni bilgisayar geçmişi içe alır, sonra eski oturumu kapatır; eski bilgisayar nedenini söyleyip girişe döner.
+      await h.olay('asama', (o) => o.asama === 'giris');
+      expect(h.bildirimler).toContain('Hesabınız taşındı');
+      await bekle(() => h2.bildirimler.includes('Hesabınız bu bilgisayara taşındı'), 'taşınma bildirimi');
+      expect((await h2.c.mesaj.gecmis(aId)).map((m) => m.metin)).toEqual(['taşınmadan önce']);
+      expect((await h2.c.mesaj.gecmis(bId)).find((m) => m.mesaj_id === bekleyen)).toMatchObject({ yon: 'giden', durum: 'bekliyor' });
+      expect((await h2.c.sunucu.cihazlarim()).map((c) => c.bu)).toEqual([true]);
+
+      // Gönderilememiş mesajı yeni bilgisayar devraldı: Burak yeniden girince ondan gider.
+      const b4 = await istemci();
+      await b4.c.katil({ tc: tc(2), ad: 'Burak', soyad: 'Deneme', unvan: 'Büro Görevlisi', kod: await davet(true) });
+      await b4.c.pinOlustur(PIN);
+      await hazir(b4);
+      await b4.olay('mesaj', (o) => o.kayit.mesaj_id === bekleyen && o.kayit.metin === 'taşınırken bekleyen');
+      await bekle(async () => (await h2.c.mesaj.gecmis(bId)).find((m) => m.mesaj_id === bekleyen)?.durum === 'teslim', 'devralınan mesaj teslim edildi');
+      b = b4;
+    },
+  );
+
+  it(
+    'geçmiş her zaman aktarılır: onayda sormadan, başka yerden eklenen bilgisayara "Tanıyorum" denince; uzun süre kapalı kalan bilgisayar eksiğini öteki bilgisayarımdan alır',
+    { timeout: 60_000 },
+    async () => {
+      const aId = a.c.ben!.id;
+      const kimlik = (i: Istemci) => (i.c as unknown as { kimlik: { cihaz_id: number; son_baglanti?: string } | null }).kimlik;
+      // Ayşe'nin ikinci bilgisayarı (yeni cihaz testinde açıldı); ilk bilgisayarın durdurulmuş eski kopyaları aynı cihazdır.
+      const a2 = istemciler.find((i) => i.c.ben?.id === aId && kimlik(i)?.cihaz_id !== kimlik(a)?.cihaz_id && i.c.bagli)!;
+
+      // Üçüncü bilgisayarı ikincisi onaylar: geçmiş sorulmadan gider. İlk bilgisayar onu tanımaz, ona geçmiş göndermez.
+      const a4 = await istemci();
+      await a4.c.bilgisayarEkle(tc(1));
+      const istek = await bekle(async () => (await a2.c.sunucu.cihazIstekleri())[0], 'cihaz isteği');
+      const ag = ic(a).oturum.ag;
+      const gidenler: number[][] = [];
+      const asil = ag.gonder.bind(ag);
+      ag.gonder = (m) => {
+        if (m.t === 'zarf_gonder') gidenler.push(m.kopyalar!.map((k) => k.cihaz_id));
+        asil(m);
+      };
+      expect(await a2.c.cihazOnayla(istek.id, false, PIN)).toEqual({ ok: true });
+      await bekle(() => a4.c.asama === 'pin_olustur', 'giriş onaylandı');
+      await a4.c.pinOlustur(PIN);
+      await hazir(a4);
+      await bekle(() => a4.bildirimler.includes('Mesaj geçmişiniz aktarıldı'), 'onaylayan bilgisayardan geçmiş');
+      expect(a2.c.asama).toBe('hazir');
+      await a.olay('yeni_cihazlar', (o) => o.liste.includes(istek.id));
+      expect(gidenler.filter((k) => k.length === 1 && k[0] === istek.id)).toEqual([]);
+      // "Tanıyorum": uyarı kalkar, ilk bilgisayardaki geçmiş de yalnızca o bilgisayara gider.
+      await a.c.cihazlariTanidim();
+      expect(a.c.mesaj.anahtarlar.yeniCihazlar()).toEqual([]);
+      await bekle(() => gidenler.some((k) => k.length === 1 && k[0] === istek.id), 'tanınan bilgisayara geçmiş');
+
+      // İkinci bilgisayar bir mesajı kaçırmış olsun ve 40 gündür bağlanmamış görünsün: bağlanınca eksiğini ister, alır.
+      const gId = (await db.query<{ id: number }>(`SELECT id FROM kullanici WHERE ad = 'Gül'`)).rows[0]!.id;
+      const eksik = (await a.c.mesaj.gecmis(gId)).find((m) => m.metin === 'giderken')!;
+      await bekle(async () => (await a2.c.mesaj.gecmis(gId)).some((m) => m.mesaj_id === eksik.mesaj_id), 'ikinci bilgisayarda mesajın kopyası');
+      await a2.c.mesaj.mesajSil(gId, eksik.mesaj_id);
+      expect((await a2.c.mesaj.gecmis(gId)).some((m) => m.mesaj_id === eksik.mesaj_id)).toBe(false);
+      // Yakında bağlanmış bilgisayar bir şey istemez.
+      ic(a2).oturum.ag.emit('bagli');
+      await new Promise((r) => setTimeout(r, 500));
+      expect((await a2.c.mesaj.gecmis(gId)).some((m) => m.mesaj_id === eksik.mesaj_id)).toBe(false);
+      kimlik(a2)!.son_baglanti = new Date(Date.now() - 40 * 24 * 3600 * 1000).toISOString();
+      ic(a2).oturum.ag.emit('bagli');
+      await bekle(async () => (await a2.c.mesaj.gecmis(gId)).some((m) => m.mesaj_id === eksik.mesaj_id), 'eksik mesaj öteki bilgisayardan geldi');
+    },
+  );
 });
