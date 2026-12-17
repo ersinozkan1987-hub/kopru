@@ -246,8 +246,8 @@ export function MesajMetni({ metin, aranan }: { metin: string; aranan: string })
 }
 
 /**
- * `ac`: önizlemesi olan fotoğrafı Windows'un görüntüleyicisinde açar (indirilip çözülmesi sürerken düğme bekler);
- * verilmezse fotoğraf da kart olarak görünür. Fotoğraf mesajın menüsündeki "Kaydet" ile kaydedilir.
+ * `ac`: önizlemesi olan fotoğrafı Köprü'nün fotoğraf penceresinde açar (iş sürerken düğme bekler); verilmezse
+ * fotoğraf da kart olarak görünür. Fotoğraf, penceresindeki ya da mesajın menüsündeki "Kaydet" ile kaydedilir.
  */
 export function DosyaKarti({
   dosya,
@@ -268,7 +268,7 @@ export function DosyaKarti({
         className={`foto ${aciliyor ? 'aciliyor' : ''}`}
         aria-label={`${dosya.ad} fotoğrafını aç`}
         aria-busy={aciliyor}
-        title={`${dosya.ad} · ${boyutYaz(dosya.boyut)}\nAçmak için tıklayın`}
+        title={`${dosya.ad} · ${boyutYaz(dosya.boyut)}\nBüyütmek için tıklayın`}
         disabled={aciliyor}
         onClick={() => (setAciliyor(true), void ac().finally(() => setAciliyor(false)))}
       >

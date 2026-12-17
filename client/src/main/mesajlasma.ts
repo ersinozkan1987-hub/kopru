@@ -25,14 +25,14 @@ import {
   type SunucuMesaj,
   type YanitBilgisi,
 } from '@sydv/shared';
-import { goruntuTuru, ILETME_UST, ulasmadi, type GecmisKayit, type Olay, type Yukleme } from '../ortak';
+import { GORUNTU_UST, goruntuTuru, ILETME_UST, ulasmadi, type GecmisKayit, type Olay, type Yukleme } from '../ortak';
 import { AgHatasi, type Ag } from './ag';
 import { AnahtarDefteri } from './anahtarlar';
 import { kimlikYaz, type Kimlik } from './depo';
 import { DUZENLEME_UST, GecmisPaketSema, type DepoKayit, type Gecmis, type GecmisPaketi } from './gecmis';
 import { yutVeKaydet } from './gunluk';
 import type { KisiDeposu } from './kisiDeposu';
-import { dosyaCoz, dosyaSifrele, guvenlikNumarasi, paketCoz, paketSifrele, ZarfHatasi } from './kripto';
+import { dosyaCoz, dosyaCozBellege, dosyaSifrele, guvenlikNumarasi, paketCoz, paketSifrele, ZarfHatasi } from './kripto';
 import { MesajHatti, TOPLU_UST } from './mesajHatti';
 import { oturumBozuk, type SignalDepo, type SignalZarfi } from './signal';
 
@@ -984,6 +984,29 @@ export class Mesajlasma {
     is.iptal.abort();
     // Yüklenmekte olan, isteği kesilince `yukle` içinde listeden çıkar.
     if (is.durum !== 'yukleniyor') this.yuklemeCikar(sohbetId, is);
+  }
+
+  /**
+   * Fotoğrafı Köprü'nün fotoğraf penceresinde göstermek için indirip belleğe çözer; çözülmüş içerik diske yazılmaz.
+   * Yalnızca bilinen fotoğraf türleri ve GORUNTU_UST'e kadar: resmi çözen, korumalı pencere sürecidir (ana süreç
+   * baytlara bakmaz). Daha büyüğü Windows'ta açılır ya da kaydedilir.
+   */
+  async fotografOku(sohbetId: number, mesajId: string): Promise<{ veri: Uint8Array; tur: string }> {
+    const kayit = await this.g.bul(sohbetId, mesajId);
+    const a = kayit?.dosya && kayit.dosya_gizli;
+    if (!kayit?.dosya || !a) throw new Error('Dosya anahtarı bulunamadı');
+    const tur = goruntuTuru(kayit.dosya.ad);
+    if (!tur) throw new Error('Bu dosya fotoğraf değil; kaydedip açın');
+    if (kayit.dosya.boyut > GORUNTU_UST) throw new Error(`Fotoğraf ${GORUNTU_UST / MB} MB'tan büyük; Windows’ta açın ya da kaydedin`);
+    const dosyaId = kayit.dosya.dosya_id;
+    return geciciDosyayla(async (gecici) => {
+      await this.ag.indir(dosyaId, gecici);
+      try {
+        return { veri: new Uint8Array(await dosyaCozBellege(gecici, a.anahtar, a.sha256)), tur };
+      } catch (e) {
+        throw e instanceof ZarfHatasi ? new Error('Dosya doğrulanamadı; bozulmuş olabilir') : e;
+      }
+    });
   }
 
   /**

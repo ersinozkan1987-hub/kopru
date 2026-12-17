@@ -77,7 +77,7 @@ export const DOSYA_ADET_UST = 10;
 /** Panodan yapıştırılan içerik (ekran görüntüsü) bu boyutu aşamaz; baytları pencereden ana sürece taşınır. */
 export const YAPISTIRMA_UST = 25 * 1024 * 1024;
 
-/** Balonda önizlemesiyle görünen ve tıklanınca Windows'un görüntüleyicisinde açılan fotoğraf türleri (uzantı → içerik türü). Diğer dosyalar yalnızca kaydedilir. */
+/** Balonda önizlemesiyle görünen ve tıklanınca Köprü'nün fotoğraf penceresinde açılan fotoğraf türleri (uzantı → içerik türü). Diğer dosyalar yalnızca kaydedilir. */
 export const GORUNTU_TURLERI: Record<string, string> = {
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
@@ -86,7 +86,7 @@ export const GORUNTU_TURLERI: Record<string, string> = {
   webp: 'image/webp',
   bmp: 'image/bmp',
 };
-/** Önizlemesi çıkarılan fotoğrafın en büyük boyutu; daha büyüğü dosya kartı olarak gider. */
+/** Önizlemesi çıkarılan ve fotoğraf penceresinde (bellekte çözülerek) açılan fotoğrafın en büyük boyutu; daha büyüğü Windows'ta açılır ya da kaydedilir. */
 export const GORUNTU_UST = 30 * 1024 * 1024;
 /** Dosya adına göre içerik türü; fotoğraf değilse undefined. */
 export const goruntuTuru = (ad: string): string | undefined => GORUNTU_TURLERI[ad.slice(ad.lastIndexOf('.') + 1).toLowerCase()];
@@ -250,6 +250,8 @@ export type Olay =
   | { t: 'yonetim' }
   /** Tepsiden "Programı kapat" seçildi: ana pencere onay sorar. */
   | { t: 'kapat_sor' }
+  /** Yalnızca açık fotoğraf penceresine: başka bir fotoğrafa tıklandı, ona geç. */
+  | { t: 'foto_ac'; kisi_id: number; mesaj_id: string }
   | { t: 'ben'; ben: Ben }
   | ({ t: 'kisiler' } & KisiListesi)
   /** Okunmamış mesaj toplamı değişti (bkz. okunmamisToplami). Köprü kilitliyken de gelir: kilit ekranı sayıyı gösterir. */
@@ -421,8 +423,12 @@ export interface Api {
   /** Sıradaki dosyayı kuyruktan çıkarır, yüklenmekte olanı durdurur, hata vereni listeden kaldırır. */
   yuklemeIptal(id: number, yuklemeId: string): Promise<void>;
   dosyaKaydet(id: number, mesajId: string): Promise<void>;
+  /** Fotoğrafı Köprü'nün fotoğraf penceresinde açar (pencere açıksa o fotoğrafa geçer); fotoğraf diske yazılmaz. */
+  fotografAc(id: number, mesajId: string): Promise<void>;
+  /** Fotoğraf penceresi için: fotoğrafı indirip belleğe çözer (bkz. GORUNTU_TURLERI, GORUNTU_UST). */
+  fotografOku(id: number, mesajId: string): Promise<{ veri: Uint8Array; tur: string }>;
   /**
-   * Fotoğrafı (bkz. GORUNTU_TURLERI) Windows'un görüntüleyicisinde açar: çözülmüş kopyası geçici klasöre yazılır, Köprü
+   * Fotoğrafı (bkz. GORUNTU_TURLERI) Windows'un görüntüleyicisinde açar (fotoğraf penceresindeki "Windows'ta aç"): çözülmüş kopyası geçici klasöre yazılır, Köprü
    * kilitlenince ve kapanırken silinir.
    */
   dosyaAc(id: number, mesajId: string): Promise<void>;
@@ -461,7 +467,7 @@ export const KANALLAR = [
   'asama', 'surum', 'cikis', 'yeniSurum', 'simdiGuncelle', 'bildirimSesi', 'guncellemeDurumu', 'guncellemeTekrar',
   'pinOlustur', 'pinGir', 'pinDegistir', 'kilitle', 'bagli', 'kaldir', 'kosulKabul', 'hesapSil', 'ben', 'kisiler', 'kisi', 'ara', 'vakifPersonel', 'favoriEkle',
   'favoriCikar', 'engelle', 'engelKaldir', 'engellenenler', 'durumAyarla', 'sohbetAc', 'gecmis', 'mesajGonder',
-  'yenidenGonder', 'dosyalariGonder', 'yuklemeler', 'yuklemeIptal', 'dosyaKaydet', 'dosyaAc', 'okundu', 'okunmamisSayisi', 'foto', 'fotoDegistir', 'fotoKaldir', 'sohbetSil',
+  'yenidenGonder', 'dosyalariGonder', 'yuklemeler', 'yuklemeIptal', 'dosyaKaydet', 'dosyaAc', 'fotografAc', 'fotografOku', 'okundu', 'okunmamisSayisi', 'foto', 'fotoDegistir', 'fotoKaldir', 'sohbetSil',
   'guvenlikNumarasi', 'bekleme', 'cihazIstekleri', 'cihazOnayla', 'cihazReddet', 'cihazlarim', 'yeniCihazlar', 'cihazlariTanidim', 'cihazKapat', 'gecmisAktar', 'ifadeBirak',
   'mesajDuzenle', 'mesajSil', 'herkestenSil', 'mesajIlet', 'sessizeAl', 'vakifAra', 'kodKullan', 'vakifDegistir', 'basvurum', 'basvurudanVazgec', 'yonetim',
   'basvuruOnayla', 'basvuruReddet', 'davetUret', 'davetIptal', 'uyeDuzelt', 'uyeCikar',
@@ -484,7 +490,7 @@ export const KANALLAR_TAM: [Eksik] extends [never] ? true : Eksik = true;
  */
 export const SOHBET_KANALLARI = [
   'asama', 'kisi', 'kisiler', 'sohbetAc', 'gecmis', 'mesajGonder', 'yenidenGonder', 'dosyalariGonder', 'yuklemeler', 'yuklemeIptal', 'dosyaKaydet',
-  'dosyaAc', 'okundu', 'foto',
+  'fotografAc', 'okundu', 'foto',
   'guvenlikNumarasi', 'favoriEkle', 'favoriCikar', 'engelle', 'engelKaldir', 'ifadeBirak',
   'mesajDuzenle', 'mesajSil', 'herkestenSil', 'mesajIlet', 'sessizeAl', 'ben', 'ara', 'grup', 'eskiGrup', 'grupOlustur', 'grupAdDegistir', 'grupUyeEkle', 'grupUyeCikar',
   'baglantiAc',
@@ -503,5 +509,12 @@ export const HATIRLATMA_KANALLARI = [
   'asama', 'hatirlaticilar', 'hatirlaticiTamamla', 'hatirlaticiErtele',
 ] as const satisfies readonly (typeof KANALLAR)[number][];
 
+/**
+ * Fotoğraf penceresinin çağırabildiği kanallar: sohbetin fotoğraflarını listeler (önceki / sonraki), birini belleğe
+ * çözer, kaydeder ya da Windows'ta açar.
+ */
+export const FOTO_KANALLARI = ['asama', 'gecmis', 'fotografOku', 'dosyaKaydet', 'dosyaAc'] as const satisfies readonly (typeof KANALLAR)[number][];
+
+export type FotoApi = Pick<Api, (typeof FOTO_KANALLARI)[number] | 'hataBildir' | 'olay'>;
 export type SohbetApi = Pick<Api, (typeof SOHBET_KANALLARI)[number] | 'yaziyor' | 'hataBildir' | 'olay'>;
 export type HatirlatmaApi = Pick<Api, (typeof HATIRLATMA_KANALLARI)[number] | 'hataBildir' | 'olay'>;

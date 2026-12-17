@@ -162,6 +162,7 @@ const YOLLAR = {
   belge: <path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6" />,
   // Dışarı ok: satır programın dışında (tarayıcıda) açılır.
   disari: <path d="M14 5h5v5M19 5l-8 8M11 7H6v11h11v-5" />,
+  dondur: <path d="M20 12a8 8 0 1 1-2.35-5.65L20 8.7M20 4v4.7h-4.7" />,
 } as const;
 
 export type IkonAdi = keyof typeof YOLLAR;

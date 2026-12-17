@@ -36,6 +36,7 @@ import {
 } from '@sydv/shared';
 import {
   DOSYA_ADET_UST,
+  FOTO_KANALLARI,
   HATIRLATMA_KANALLARI,
   KANALLAR,
   KILIT_KANALLARI,
@@ -184,6 +185,31 @@ function sohbetAc(sohbetId: number) {
   w.on('closed', () => {
     sohbetler.delete(sohbetId);
     if (cekirdek.ondekiSohbet === sohbetId) cekirdek.ondekiSohbet = null;
+  });
+}
+
+/* ---------- Fotoğraf penceresi ---------- */
+
+let fotoPenceresi: BrowserWindow | null = null;
+/**
+ * Sohbetteki fotoğrafı Köprü'nün kendi penceresinde açar: büyütülebilen ayrı bir pencere. Fotoğraf pencere sürecinde,
+ * bellekte çözülür; diske yazılmaz. Tek pencere vardır: açıkken başka fotoğrafa tıklanırsa o fotoğrafa geçer.
+ * Köprü kilitlenince ve hesap kaldırılınca kapatılır (çözülmüş fotoğraf ekranda kalmaz).
+ */
+function fotografAc(sohbetId: number, mesajId: string) {
+  // Kimlik pencerenin adresine girer: yalnızca beklenen biçimdeyse.
+  if (!/^[0-9a-f-]{36}$/i.test(mesajId)) throw new Error('Geçersiz mesaj');
+  if (fotoPenceresi) {
+    fotoPenceresi.webContents.send('olay', { t: 'foto_ac', kisi_id: sohbetId, mesaj_id: mesajId } satisfies Olay);
+    return oneGetir(fotoPenceresi);
+  }
+  // Başlık içerik taşımaz: görev çubuğunda ve pencere listesinde görünür.
+  const w = pencere(`/foto/${sohbetId}/${mesajId}`, { width: 980, height: 720, minWidth: 480, minHeight: 360, title: 'Fotoğraf — Köprü' });
+  fotoPenceresi = w;
+  w.on('page-title-updated', (e) => e.preventDefault());
+  w.on('query-session-end', windowsKapaniyor);
+  w.on('closed', () => {
+    if (fotoPenceresi === w) fotoPenceresi = null;
   });
 }
 
@@ -505,7 +531,8 @@ cekirdek.on('olay', (o) => {
   if (o.asama !== 'hazir') {
     hatirlatmaKapat();
     bildirimleriKapat();
-    // Kilitlenince ve hesap kaldırılınca: Windows'ta açılmış fotoğrafların açık kopyaları diskte kalmaz.
+    // Kilitlenince ve hesap kaldırılınca: çözülmüş fotoğraf ekranda, Windows'ta açılmış fotoğrafların kopyaları diskte kalmaz.
+    fotoPenceresi?.destroy();
     void acilanlariSil();
   }
   if (o.asama === 'kilitli') sohbetleriGizle();
@@ -565,12 +592,14 @@ cekirdek.on('hatirlatma', ({ baslik, metin }) => {
 
 const SOHBET_IZINLI = new Set<string>(SOHBET_KANALLARI);
 const HATIRLATMA_IZINLI = new Set<string>(HATIRLATMA_KANALLARI);
+const FOTO_IZINLI = new Set<string>(FOTO_KANALLARI);
 const KILIT_IZINLI = new Set<string>(KILIT_KANALLARI);
 
-/** En az yetki: ana pencere her kanalı, sohbet ve uyarı pencereleri yalnızca kendi listelerini çağırabilir; tanınmayan gönderen hiçbirini. */
+/** En az yetki: ana pencere her kanalı; sohbet, fotoğraf ve uyarı pencereleri yalnızca kendi listelerini çağırabilir; tanınmayan gönderen hiçbirini. */
 function pencereIzinli(gonderen: Electron.WebContents, kanal: string): boolean {
   if (gonderen === anaPencere?.webContents) return true;
   if (gonderen === hatirlatmaPenceresi?.webContents) return HATIRLATMA_IZINLI.has(kanal);
+  if (gonderen === fotoPenceresi?.webContents) return FOTO_IZINLI.has(kanal);
   for (const w of sohbetler.values()) if (!w.isDestroyed() && w.webContents === gonderen) return SOHBET_IZINLI.has(kanal);
   return false;
 }
@@ -579,6 +608,7 @@ function pencereIzinli(gonderen: Electron.WebContents, kanal: string): boolean {
 const bizimPencere = (gonderen: Electron.WebContents) =>
   gonderen === anaPencere?.webContents ||
   gonderen === hatirlatmaPenceresi?.webContents ||
+  gonderen === fotoPenceresi?.webContents ||
   [...sohbetler.values()].some((w) => !w.isDestroyed() && w.webContents === gonderen);
 
 /** İsteği yapan pencere; işleyiciler `istekPenceresi()` ile okur. */
@@ -814,6 +844,8 @@ tut('yuklemeIptal', (id: unknown, yuklemeId: unknown) => cekirdek.mesaj.yuklemeI
  */
 const acilanDizini = () => join(app.getPath('temp'), `kopru-acilan-${createHash('sha256').update(app.getPath('userData')).digest('hex').slice(0, 12)}`);
 const acilanlariSil = () => rm(acilanDizini(), { recursive: true, force: true, maxRetries: 2 }).catch(yutVeKaydet('açılan fotoğrafların silinmesi'));
+tut('fotografAc', (id: unknown, mesajId: unknown) => fotografAc(sohbetNo(id), metin(mesajId)));
+tut('fotografOku', (id: unknown, mesajId: unknown) => cekirdek.mesaj.fotografOku(sohbetNo(id), metin(mesajId)));
 tut('dosyaAc', async (id: unknown, mesajId: unknown) => {
   const yol = await cekirdek.mesaj.fotografCoz(sohbetNo(id), metin(mesajId), acilanDizini());
   await internettenGeldi(yol);

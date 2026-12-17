@@ -95,6 +95,13 @@ export async function dosyaCoz(kaynak: string, hedef: string, anahtar: string, s
   }
 }
 
+/** Şifreli dosyayı belleğe çözer (fotoğraf penceresinde gösterilecek fotoğraf): çözülmüş içerik diske yazılmaz. */
+export async function dosyaCozBellege(kaynak: string, anahtar: string, sha256: string): Promise<Buffer> {
+  const parcalar: Uint8Array[] = [];
+  for await (const p of cozulenParcalar(kaynak, anahtar, sha256)) parcalar.push(p);
+  return Buffer.concat(parcalar);
+}
+
 async function* baslikVeParcalar(yol: string, ilk: number, sonra: number) {
   let tampon = Buffer.alloc(0);
   let gerek = ilk;

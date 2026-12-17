@@ -106,7 +106,6 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
   const [yuklemeler, setYuklemeler] = useState<Yukleme[]>([]);
   /** Gönderime verilen fotoğrafların küçük önizlemeleri (yükleme kimliği → base64): yüklenirken balonda görünür. */
   const kucukler = useRef(new Map<string, string>());
-  /** Büyük görünümde açık olan fotoğraf mesajı. */
   /** Grup mesajında adına tıklanan üyenin kartı. */
   const [kart, setKart] = useState<{ id: number; x: number; y: number } | null>(null);
   const kartKapat = useCallback(() => setKart(null), []);
@@ -302,9 +301,9 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
     setHata('');
     p.catch((e) => setHata(hataMetni(e)));
   };
-  /** Fotoğrafı Windows'un görüntüleyicisinde açar; açılamazsa nedeni şeritte yazar. Biten işi döndürür (düğme bekler). */
+  /** Fotoğrafı Köprü'nün fotoğraf penceresinde açar; açılamazsa nedeni şeritte yazar. Biten işi döndürür (düğme bekler). */
   const fotografAc = (m: GecmisKayit) => {
-    const is = api.dosyaAc(sohbetId, m.mesaj_id);
+    const is = api.fotografAc(sohbetId, m.mesaj_id);
     calistir(is);
     return is.catch(() => {});
   };

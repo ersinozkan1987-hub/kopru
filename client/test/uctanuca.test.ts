@@ -278,7 +278,8 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     const hedef = join(b.dizin, 'inen.txt');
     await b.c.mesaj.dosyaKaydet(aId, gelen.kayit.mesaj_id, hedef);
     expect(await readFile(hedef, 'utf8')).toBe('gizli rapor içeriği');
-    // Fotoğraf olmayan dosya Windows'ta açılmak üzere diske çözülmez; yalnızca kullanıcının seçtiği yere kaydedilir.
+    // Fotoğraf olmayan dosya fotoğraf penceresinde açılmaz, Windows'ta açılmak üzere diske de çözülmez; yalnızca kullanıcının seçtiği yere kaydedilir.
+    await expect(b.c.mesaj.fotografOku(aId, gelen.kayit.mesaj_id)).rejects.toThrow('fotoğraf değil');
     await expect(b.c.mesaj.fotografCoz(aId, gelen.kayit.mesaj_id, join(b.dizin, 'acilan'))).rejects.toThrow('fotoğraf değil');
     await expect(stat(join(b.dizin, 'acilan'))).rejects.toThrow();
   });
@@ -295,7 +296,7 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
       for (const m of await x.c.mesaj.gecmis(karsi)) if (icerikler.includes(m.dosya?.ad ?? m.metin ?? '')) await x.c.mesaj.mesajSil(karsi, m.mesaj_id);
   }
 
-  it('fotoğraf önizlemesiyle gider; alıcıda Windows’ta açılmak üzere asıl adıyla çözülür; biçimi uymayan önizleme mesaja konmaz', async () => {
+  it('fotoğraf önizlemesiyle gider; alıcıda fotoğraf penceresi için belleğe, "Windows’ta aç" için asıl adıyla diske çözülür; biçimi uymayan önizleme mesaja konmaz', async () => {
     const [aId, bId] = [a.c.ben!.id, b.c.ben!.id];
     const icerik = Buffer.from('fotoğraf yerine geçen baytlar');
     await writeFile(join(a.dizin, 'ev.jpg'), icerik);
@@ -304,7 +305,12 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     const gelen = await b.olay('mesaj', (o) => o.kayit.dosya?.ad === 'ev.jpg');
     // Önizleme mesajla birlikte, uçtan uca şifreli gelir; balonda bu gösterilir.
     expect(gelen.kayit.dosya).toMatchObject({ ad: 'ev.jpg', boyut: icerik.length, onizleme });
-    // Açılacak kopya, verilen klasörde mesajın kendi alt klasörüne asıl adıyla çözülür.
+    // Fotoğraf penceresi: içerik belleğe çözülür, diske yazılmaz.
+    const bellekte = await b.c.mesaj.fotografOku(aId, gelen.kayit.mesaj_id);
+    expect(bellekte.tur).toBe('image/jpeg');
+    expect(Buffer.from(bellekte.veri).equals(icerik)).toBe(true);
+    await expect(stat(join(b.dizin, 'acilan'))).rejects.toThrow();
+    // "Windows'ta aç": kopya, verilen klasörde mesajın kendi alt klasörüne asıl adıyla çözülür.
     const dizin = join(b.dizin, 'acilan');
     const yol = await b.c.mesaj.fotografCoz(aId, gelen.kayit.mesaj_id, dizin);
     expect(yol).toBe(join(dizin, gelen.kayit.mesaj_id, 'ev.jpg'));

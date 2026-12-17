@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Asama } from '../../ortak';
 import { api } from './api';
 import { Ana } from './Ana';
+import { FotografPenceresi } from './Fotograf';
 import { Giris, OnayBekleniyor } from './Giris';
 import { Guncelleme } from './Guncelleme';
 import { HatirlatmaPenceresi } from './Hatirlatma';
@@ -12,6 +13,8 @@ export function Uygulama() {
   const sohbet = /^#\/sohbet\/(-?\d+)$/.exec(location.hash);
   /** Zamanı gelen hatırlatıcıların küçük penceresi. */
   const hatirlatma = location.hash === '#/hatirlatma';
+  /** Sohbetteki fotoğrafın ayrı penceresi: sohbet ve mesaj kimliği. */
+  const foto = /^#\/foto\/(-?\d+)\/([0-9a-f-]{36})$/i.exec(location.hash);
   const [asama, setAsama] = useState<Asama | null>(null);
   /** Kilit her açıldığında artar: kilitliyken gizli duran sohbet penceresi kaçırdığı değişiklikleri yeniden okur. */
   const [acilis, setAcilis] = useState(0);
@@ -27,9 +30,10 @@ export function Uygulama() {
   }, []);
 
   if (asama === null) return null;
-  if (asama === 'denetleniyor') return sohbet || hatirlatma ? null : <Guncelleme />;
+  if (asama === 'denetleniyor') return sohbet || hatirlatma || foto ? null : <Guncelleme />;
   // Köprü kilitlenince ana süreç bu pencereyi kapatır; o ana dek de içerik göstermez.
   if (hatirlatma) return asama === 'hazir' ? <HatirlatmaPenceresi /> : null;
+  if (foto) return asama === 'hazir' ? <FotografPenceresi sohbetId={Number(foto[1])} mesajId={foto[2]!} /> : null;
   if (sohbet) {
     if (asama === 'hazir') acildi.current = true;
     // Kilitlenince ana süreç sohbet penceresini gizler; içerik yerinde kalır ki yarım yazılmış mesaj kaybolmasın.

@@ -346,32 +346,54 @@ describe('dosya gönderme', () => {
       () => false,
     );
 
-  it('fotoğrafa tıklayınca Windows’un görüntüleyicisinde açılır: asıl resim asıl adıyla çözülür; Köprü kilitlenince kopya silinir', async () => {
+  /** Burak'ın açık fotoğraf pencereleri (bir tane olmalı). */
+  const fotoPencereleri = () => burak.app.windows().filter((s) => !s.isClosed() && s.url().includes('#/foto/'));
+  const fotoAdi = (s: Page) => s.locator('.fg-bilgi b').textContent();
+
+  it('fotoğrafa tıklayınca Köprü’nün ayrı fotoğraf penceresinde açılır: asıl resim bellekte çözülür, diske yazılmaz; yakınlaştırılır', async () => {
     await burak.app.evaluate(({ shell }) => {
       const g = globalThis as unknown as Acilanlar;
       g.__acilanDosyalar = [];
       shell.openPath = async (yol: string) => (g.__acilanDosyalar.push(yol), '');
     });
+    const acilis = burak.app.waitForEvent('window');
     await burakinSohbeti.locator('.balon.gelen .foto').last().click();
+    const foto = await acilis;
+    const resim = foto.locator('.fg-alan img');
+    await resim.waitFor();
+    expect(await fotoAdi(foto)).toBe('ev.png');
+    await expect.poll(() => resim.evaluate((r) => [(r as HTMLImageElement).naturalWidth, (r as HTMLImageElement).naturalHeight])).toEqual([1, 1]);
+    // Fotoğraf diske yazılmadı; sohbet penceresi olduğu gibi duruyor.
+    expect(await acilanlar()).toEqual([]);
+    await burakinSohbeti.getByPlaceholder('Mesaj yazın…').waitFor();
+    // Küçük fotoğraf büyütülmeden (%100) açılır; yakınlaştırılır, "sığdır" başa döndürür.
+    const oran = foto.getByRole('button', { name: 'Pencereye sığdır' });
+    expect(await oran.textContent()).toBe('%100');
+    await foto.getByRole('button', { name: 'Yakınlaştır' }).click();
+    expect(await oran.textContent()).toBe('%125');
+    await oran.click();
+    expect(await oran.textContent()).toBe('%100');
+    // Fotoğraf pencereden ve mesajın menüsünden kaydedilir.
+    await foto.getByRole('button', { name: 'Kaydet' }).waitFor();
+    await burakinSohbeti.locator('.balon.gelen .foto').last().click({ button: 'right' });
+    await burakinSohbeti.getByRole('menuitem', { name: 'Kaydet' }).waitFor();
+    await burakinSohbeti.keyboard.press('Escape');
+  });
+
+  it('"Windows’ta aç" isteyince fotoğrafın kopyasını çıkarır; Köprü kilitlenince fotoğraf penceresi kapanır ve kopya silinir', async () => {
+    const foto = fotoPencereleri()[0]!;
+    await foto.getByRole('button', { name: 'Windows’ta aç' }).click();
     await expect.poll(acilanlar).toHaveLength(1);
     const yol = (await acilanlar())[0]!;
     expect(basename(yol)).toBe('ev.png');
     expect((await readFile(yol)).equals(PNG)).toBe(true);
-    // Pencerenin içinde büyük görünüm açılmaz; sohbet olduğu gibi kalır.
-    expect(await burakinSohbeti.locator('.foto-gorunum').count()).toBe(0);
-    await burakinSohbeti.getByPlaceholder('Mesaj yazın…').waitFor();
-    // Fotoğraf mesajın menüsünden kaydedilir.
-    await burakinSohbeti.locator('.balon.gelen .foto').last().click({ button: 'right' });
-    await burakinSohbeti.getByRole('menuitem', { name: 'Kaydet' }).waitFor();
-    await burakinSohbeti.keyboard.press('Escape');
 
-    // Köprü kilitlenince açık kopya diskten silinir; kilit açılınca fotoğraf yeniden açılabilir.
+    const kapanis = foto.waitForEvent('close');
     await burak.ekraniKilitle();
+    await kapanis;
     await expect.poll(() => varMi(yol)).toBe(false);
     await kilidiAc(burak);
-    await burakinSohbeti.locator('.balon.gelen .foto').last().click();
-    await expect.poll(acilanlar).toHaveLength(2);
-    expect(await varMi(yol)).toBe(true);
+    expect(fotoPencereleri()).toHaveLength(0);
   });
 
   it('yapıştırılan ekran görüntüsü de bekler; tarihli bir adla, önizlemesiyle gider', async () => {
@@ -388,10 +410,24 @@ describe('dosya gönderme', () => {
     await ayseninSohbeti.getByRole('button', { name: 'Gönder', exact: true }).click();
     await bekleyen.waitFor({ state: 'detached' });
     await gelenler().nth(once).locator('.foto img').waitFor();
-    const acik = (await acilanlar()).length;
+    // Fotoğraf penceresi: sohbetin fotoğrafları arasında ok tuşlarıyla gezilir; açıkken başka fotoğrafa tıklanınca
+    // yeni pencere açılmaz, açık olan o fotoğrafa geçer; Esc kapatır.
+    const acilis = burak.app.waitForEvent('window');
     await gelenler().nth(once).locator('.foto').click();
-    await expect.poll(async () => (await acilanlar()).length).toBe(acik + 1);
-    expect(basename((await acilanlar()).at(-1)!)).toMatch(/^Ekran görüntüsü .+\.png$/);
+    const foto = await acilis;
+    await foto.locator('.fg-alan img').waitFor();
+    expect(await fotoAdi(foto)).toMatch(/^Ekran görüntüsü .+\.png$/);
+    expect(await foto.locator('.fg-bilgi span').textContent()).toMatch(/ · 2 \/ 2$/);
+    await foto.keyboard.press('ArrowLeft');
+    await expect.poll(() => fotoAdi(foto)).toBe('ev.png');
+    await foto.getByRole('button', { name: 'Sonraki fotoğraf' }).click();
+    await expect.poll(() => fotoAdi(foto)).toMatch(/^Ekran görüntüsü/);
+    await burakinSohbeti.locator('.balon.gelen .foto').first().click();
+    await expect.poll(() => fotoAdi(foto)).toBe('ev.png');
+    expect(fotoPencereleri()).toHaveLength(1);
+    // Esc pencereyi kapatır; tuş komutu, sayfa o sırada kapandığı için hatayla dönebilir.
+    await Promise.all([foto.waitForEvent('close'), foto.keyboard.press('Escape').catch(() => {})]);
+    expect(fotoPencereleri()).toHaveLength(0);
   });
 });
 
