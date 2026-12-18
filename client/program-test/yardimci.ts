@@ -16,7 +16,7 @@ import { uygulamaKur } from '../../server/src/uygulama.js';
  */
 
 const SIR = 'test-sirri-test-sirri-test-sirri-123';
-export const PIN = '2580';
+const PIN = '2580';
 const ISTEMCI = resolve(import.meta.dirname, '..');
 
 export interface Sunucu {
@@ -47,7 +47,7 @@ export async function sunucuBaslat(): Promise<Sunucu> {
   };
 }
 
-export interface Bildirim {
+interface Bildirim {
   baslik: string;
   metin: string;
 }
@@ -81,7 +81,7 @@ export interface Program {
 const acikProgramlar = new Set<Program>();
 const dizinler = new Set<string>();
 
-export interface YanipSonme {
+interface YanipSonme {
   /** Pencerenin sayfa adresi (`Page.url()` ile aynı). */
   adres: string;
   ac: boolean;

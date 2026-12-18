@@ -691,7 +691,7 @@ export class Cekirdek extends EventEmitter<{
       // Dosya yalnızca şu an okunamıyorsa (kilitli) hiçbir şey silinmez; kullanıcı yeniden dener.
       if (e instanceof DepoOkunamadi) {
         gunluk(e.message);
-        throw new Error('Şifreleme verisi şu an okunamıyor. Birkaç saniye sonra yeniden deneyin.');
+        throw new Error('Şifreleme verisi şu an okunamıyor. Birkaç saniye sonra yeniden deneyin.', { cause: e });
       }
       // Dosya yok ya da bozuksa bu cihaz kimliği kullanılamaz: yeniden giriş gerekir.
       gunluk(`signal durumu açılamadı, kullanıcı kaldırılıyor: ${hataMetni(e)}`);

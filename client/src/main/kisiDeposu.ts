@@ -2,7 +2,7 @@ import { grupMu, sohbetGrubu, type Durum, type Grup, type Kisi, type ListeKisi }
 import type { GecmisKayit, KisiListesi, SohbetOzeti } from '../ortak';
 
 /** Kişi listesinde gösterilen son mesaj özeti. */
-export const ozet = (m: GecmisKayit): SohbetOzeti => ({
+const ozet = (m: GecmisKayit): SohbetOzeti => ({
   metin: m.silindi ? 'Bu mesaj silindi' : m.dosya ? `Dosya: ${m.dosya.ad}` : (m.metin ?? '').replace(/\s+/g, ' ').slice(0, 120),
   zaman: m.zaman,
   giden: m.yon === 'giden',

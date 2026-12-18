@@ -50,7 +50,7 @@ export const sureGunu = (s: Sure, baz: Date): number | null => {
 
 export const sayiYaz = (n: number) => n.toLocaleString('tr-TR');
 /** Gün: bu yıl içindeyse "18 Aralık", değilse "18 Aralık 2027". */
-export const gunYaz = (t: Date) => (t.getFullYear() === new Date().getFullYear() ? gunAyYaz(t) : gunAyYilYaz(t));
+const gunYaz = (t: Date) => (t.getFullYear() === new Date().getFullYear() ? gunAyYaz(t) : gunAyYilYaz(t));
 /** Uzun il listesi kısalır: "Artvin, Bayburt +13 il". */
 export const illerYazi = (iller: string[] | null) =>
   !iller ? '' : iller.length <= 3 ? iller.join(', ') : `${iller.slice(0, 2).join(', ')} +${iller.length - 2} il`;

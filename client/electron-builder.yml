@@ -1,7 +1,7 @@
 appId: tr.sydv.mesaj
 # Pakete giren Electron. Testlerin çalıştırdığı Electron package.json'daki sürümdür; ikisi birlikte yükseltilir
 # (ayrışırlarsa test/electronSurumu.test.ts kırılır).
-electronVersion: 45.7.0
+electronVersion: 45.8.2
 # İç ad: exe'nin ve kurulum klasörünün adıdır; package.json'daki aynı ad da veri klasörünün (%APPDATA%\SYDV Mesaj:
 # hesap, anahtarlar, yazışma geçmişi). Değiştirilmez. Kullanıcının gördüğü ad "Köprü"dür: kısayol ve kaldırma adı
 # aşağıda, Görev Yöneticisi'ndeki ad build/gorunen-ad.cjs içinde, indirilen dosyanın adı kılavuz sayfasında verilir.
@@ -17,6 +17,10 @@ files:
   - out/**
   - package.json
   - build/ikon.ico
+  # libsignal 0.108.8'den beri Windows alt paketi bir de "testing" ikilisi taşır (53 MB); yalnızca LIBSIGNAL_TESTING
+  # ortam değişkeniyle yüklenir. Pakete girmez: kurulum dosyası büyümez, program şifreleme kitaplığının test
+  # sürümüyle çalıştırılamaz. Paket testi sınar (paket-test/paket.test.ts).
+  - "!**/node_modules/@signalapp/libsignal-client-*/testing/**"
 extraResources:
   - from: ../guncelleme-penceresi/dist/kopru-guncelleme.exe
     to: kopru-guncelleme.exe

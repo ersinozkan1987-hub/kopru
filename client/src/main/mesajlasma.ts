@@ -91,7 +91,7 @@ const SAAT_PAYI_MS = 5 * 60 * 1000;
 const HATIRLATICI_PARCA_BAYT = 24_000;
 
 /** Hatırlatıcı değişikliğini zarfa sığan parçalara böler: önce silinenlerin izleri, sonra kayıtlar. */
-export function hatirlaticiParcalari(d: HatirlaticiDegisimi): HatirlaticiDegisimi[] {
+function hatirlaticiParcalari(d: HatirlaticiDegisimi): HatirlaticiDegisimi[] {
   const parcalar: HatirlaticiDegisimi[] = [];
   let p: HatirlaticiDegisimi = { kayitlar: [], silinenler: [] };
   let boy = 0;

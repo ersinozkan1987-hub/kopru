@@ -433,6 +433,16 @@ describe('yayınlanacak paket', () => {
     }
   });
 
+  it('şifreleme kitaplığının yalnızca olağan ikilisi pakette: test ikilisi girmez', async () => {
+    // libsignal'in Windows alt paketi olağan ikilinin yanında bir "testing" ikilisi de taşır; LIBSIGNAL_TESTING ortam
+    // değişkeni olağanının yerine onu yükletir. Pakette bulunmaz (electron-builder.yml, files): program test sürümüyle
+    // çalıştırılamaz, kurulum dosyası 14 MB büyümez. Olağan ikili yerinde olmalı: yoksa program hiç mesajlaşamaz.
+    const kok = join(PAKET, 'resources', 'app.asar.unpacked', 'node_modules', '@signalapp', 'libsignal-client-win32');
+    const ikililer = (await readdir(kok, { recursive: true })).filter((d) => d.endsWith('.node')).map((d) => d.replaceAll('\\', '/'));
+    expect(ikililer).toContain('prebuilds/win32-x64/@signalapp+libsignal-client.node');
+    expect(ikililer.filter((d) => d.includes('testing'))).toEqual([]);
+  });
+
   it('lisans metni ve içindeki kitaplıkların bildirimleri programla birlikte gelir', async () => {
     const surum = (JSON.parse(await readFile(resolve(import.meta.dirname, '../package.json'), 'utf8')) as { version: string }).version;
     const lisans = await readFile(join(PAKET, 'LISANS.txt'), 'utf8');

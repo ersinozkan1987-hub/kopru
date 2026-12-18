@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
 import { DURUM_ADI, type GrupAyrinti, type ListeKisi } from '@sydv/shared';
 import { HAZIR_IFADELER, type GecmisKayit, type MesajDurumu, type Yukleme } from '../../ortak';
-import { hataMetni } from './api';
 import { baglantiParcalari, bulunanParcalar } from './bicim';
 import { Ikon, Tik } from './Ikon';
 import { IfadeSimge, ifadeAdi } from './IfadeSimge';
@@ -219,7 +218,7 @@ export function IfadeSecici({
 }
 
 /** Metinde aranan geçen yerler işaretlenir; `aranan` katlanmış olmalıdır (bkz. katla). */
-export function Vurgulu({ metin, aranan }: { metin: string; aranan: string }) {
+function Vurgulu({ metin, aranan }: { metin: string; aranan: string }) {
   if (!aranan) return <>{metin}</>;
   return (
     <>

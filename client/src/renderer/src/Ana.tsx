@@ -135,7 +135,10 @@ export function Ana() {
       if (o.t === 'ben') setBen(o.ben);
       if (o.t === 'kisiler') setListe(o);
       if (o.t === 'baglanti') setBagli(o.bagli);
-      if (o.t === 'kapat_sor') (setAyarlar(false), setOnay('kapat'));
+      if (o.t === 'kapat_sor') {
+        setAyarlar(false);
+        setOnay('kapat');
+      }
       if (o.t === 'cihaz_istekleri') setIstekler(o.liste);
       if (o.t === 'yeni_cihazlar') setYeniCihazlar(o.liste);
     });

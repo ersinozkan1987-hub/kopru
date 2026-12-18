@@ -38,12 +38,12 @@ export { TOPLU_UST } from '@sydv/shared';
 import { GRUP_KOPYA_UST, TOPLU_UST } from '@sydv/shared';
 
 /** Geçici bir nedenle (anahtar ya da paket alınamadı) gönderilemeyenler bağlantı açıkken bu aralıkla yeniden denenir. */
-export const YENIDEN_DENEME_MS = 30_000;
+const YENIDEN_DENEME_MS = 30_000;
 /** Alıcısının hiç cihazı olmayan mesajın bekleme süresi (bkz. aliciyiBekle). */
 export const ALICI_BEKLEME_MS = ALICI_BEKLEME_GUN * 24 * 60 * 60 * 1000;
 
 /** Geçmişe yazılan (metin / dosya) içerikler; okundu / teslim bildirimleri yazılmaz. */
-export const kayitli = (i: Icerik) => i.tur === 'metin' || i.tur === 'dosya';
+const kayitli = (i: Icerik) => i.tur === 'metin' || i.tur === 'dosya';
 
 /**
  * Giden mesaj kuyruğu (outbox). Her içerik sunucu "gonderildi" diyene kadar burada bekler:

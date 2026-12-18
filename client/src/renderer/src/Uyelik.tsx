@@ -127,7 +127,7 @@ export function VakifSecici({ secili, setSecili }: { secili: VakifSecenegi | nul
 }
 
 /** Seçilen vakfın müdürü yoksa başvuru yöneticiye düşer; kişi beklemesi gerektiğini bilsin. */
-export function MudursuzUyarisi({ vakif }: { vakif: VakifSecenegi | null }) {
+function MudursuzUyarisi({ vakif }: { vakif: VakifSecenegi | null }) {
   if (!vakif || vakif.mudur_var) return null;
   return (
     <div className="kutu uyari" style={{ alignItems: 'flex-start', lineHeight: 1.5 }}>

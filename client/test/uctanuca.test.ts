@@ -792,7 +792,7 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     const birak = kuyruguBeklet(b);
     await a.c.mesaj.mesajGonder(bId, 'durumdan önce');
     const once = await bekle(async () => gelenZarf(gelenler, await mesajKimligi(a, bId, 'durumdan önce')), 'ilk zarf');
-    await a.c.durumAyarla('mesgul', 'toplantıdayım');
+    a.c.durumAyarla('mesgul', 'toplantıdayım');
     await bekle(() => gelenler.some((m) => m.t === 'durum'), 'durum mesajı');
     await a.c.mesaj.mesajGonder(bId, 'durumdan sonra');
     const sonra = await bekle(async () => gelenZarf(gelenler, await mesajKimligi(a, bId, 'durumdan sonra')), 'ikinci zarf');
@@ -801,7 +801,7 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     // Aradaki durum mesajı partiyi kapattı: iki zarf ayrı partilerde işlendi, ayrı onaylandı.
     expect(onaylar.find((o) => o.includes(once))).not.toContain(sonra);
     expect(b.c.kisiListesi().kisiler.find((k) => k.id === aId)).toMatchObject({ durum: 'mesgul', durum_mesaji: 'toplantıdayım' });
-    await a.c.durumAyarla('cevrimici', '');
+    a.c.durumAyarla('cevrimici', '');
     await bekle(() => b.c.kisiListesi().kisiler.find((k) => k.id === aId)?.durum === 'cevrimici', 'durum geri döndü');
   });
 

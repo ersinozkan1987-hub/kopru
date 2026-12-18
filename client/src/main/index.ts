@@ -881,7 +881,7 @@ tut('dosyalariGonder', async (id: unknown, dosyalar: unknown, m: unknown, yanit:
     for (const d of dosyalar) liste.push(await gonderilecekDosya(d));
   } catch (e) {
     // Biri geçersizse hiçbiri gönderilmez; o ana dek yazılmış geçici dosyalar silinir.
-    await Promise.all(liste.map((d) => d.temizle?.().catch(yutVeKaydet('geçici dosya temizliği'))));
+    await Promise.all(liste.flatMap((d) => (d.temizle ? [d.temizle().catch(yutVeKaydet('geçici dosya temizliği'))] : [])));
     throw e;
   }
   // Beklenmez: dosyalar sıraya alınınca istek döner, ilerleme `yuklemeler` olayıyla pencereye gider.
@@ -1112,7 +1112,7 @@ async function surumNotu() {
   await ayarGuncelle({ son_surum: app.getVersion() });
 }
 
-app.whenReady().then(async () => {
+void app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   tepsi = new Tray(ikon());
   tepsi.on('click', () => anaPencereyiGoster());

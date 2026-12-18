@@ -282,7 +282,7 @@ export class Gecmis {
 
   /** Geçmişi olan sohbetlerin kişi kimlikleri, en son yazışılan önce. */
   async sohbetIdleri(): Promise<number[]> {
-    let dosyalar: string[] = [];
+    let dosyalar: string[];
     try {
       dosyalar = await readdir(this.dizin);
     } catch {
@@ -298,7 +298,7 @@ export class Gecmis {
 
   /** Program kapanmadan önce sunucuya ulaşmamış, gönderilmeyi ya da alıcısını bekleyen giden mesajlar, tüm sohbetlerde. */
   async gonderilmeyenler(): Promise<{ sohbetId: number; kayit: DepoKayit }[]> {
-    let dosyalar: string[] = [];
+    let dosyalar: string[];
     try {
       dosyalar = await readdir(this.dizin);
     } catch {

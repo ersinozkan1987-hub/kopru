@@ -78,7 +78,7 @@ export const DOSYA_ADET_UST = 10;
 export const YAPISTIRMA_UST = 25 * 1024 * 1024;
 
 /** Balonda önizlemesiyle görünen ve tıklanınca Köprü'nün fotoğraf penceresinde açılan fotoğraf türleri (uzantı → içerik türü). Diğer dosyalar yalnızca kaydedilir. */
-export const GORUNTU_TURLERI: Record<string, string> = {
+const GORUNTU_TURLERI: Record<string, string> = {
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
   png: 'image/png',
@@ -92,7 +92,7 @@ export const GORUNTU_UST = 30 * 1024 * 1024;
 export const goruntuTuru = (ad: string): string | undefined => GORUNTU_TURLERI[ad.slice(ad.lastIndexOf('.') + 1).toLowerCase()];
 
 /** Sohbet penceresinde eklenip gönderilmeyi bekleyen dosya (pencereden preload'a). */
-export interface EklenenDosya {
+interface EklenenDosya {
   /** Yüklemenin kimliği (UUID): ilerleme ve iptal bununla izlenir. */
   id: string;
   dosya: File;
@@ -577,7 +577,7 @@ export const KANALLAR = [
 /** Kanal olmayan, preload'da özel kurulan üyeler. */
 type OzelUyeler = 'giris' | 'bilgisayarEkle' | 'yaziyor' | 'hataBildir' | 'olay';
 type Eksik = Exclude<keyof Api, (typeof KANALLAR)[number] | OzelUyeler>;
-export const KANALLAR_TAM: [Eksik] extends [never] ? true : Eksik = true;
+const _KANALLAR_TAM: [Eksik] extends [never] ? true : Eksik = true;
 
 /**
  * Sohbet pencerelerinin çağırabildiği kanallar (en az yetki). Ana süreç bunun dışındakileri yalnızca

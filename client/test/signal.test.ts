@@ -252,7 +252,7 @@ describe('Signal oturumu', () => {
     const bk = yerelAnahtarUret();
     const B = await SignalDepo.yeni(join(dizin, 'karisik-b.bin'), bk);
     const ck = yerelAnahtarUret();
-    const C = await SignalDepo.yeni(join(dizin, 'karisik-c.bin'), ck);
+    await SignalDepo.yeni(join(dizin, 'karisik-c.bin'), ck);
     const eskiB = await eskiSurum(join(dizin, 'karisik-b.bin'), bk);
     const eskiC = await eskiSurum(join(dizin, 'karisik-c.bin'), ck);
 

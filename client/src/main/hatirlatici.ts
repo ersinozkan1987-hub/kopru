@@ -208,7 +208,7 @@ export class Hatirlaticilar {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
       // Dosya var ama şu an okunamıyor: boş listeyle sürülürse ilk kayıt eskilerin üzerine yazardı.
       gunluk(`hatırlatıcılar okunamadı: ${hataMetni(e)}`);
-      throw new Error('Hatırlatıcılar şu an okunamıyor. Birkaç saniye sonra yeniden deneyin.');
+      throw new Error('Hatırlatıcılar şu an okunamıyor. Birkaç saniye sonra yeniden deneyin.', { cause: e });
     }
     let dosya: z.infer<typeof DosyaSema>;
     try {

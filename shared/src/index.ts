@@ -872,7 +872,7 @@ export const IcerikSema = z
       ifade: z
         .string()
         .max(16)
-        .regex(/^[\p{Extended_Pictographic}\p{Emoji_Modifier}‍️]*$/u)
+        .regex(/^[\p{Extended_Pictographic}\u200d\p{Emoji_Modifier}\ufe0f]*$/u)
         .refine((s) => [...new Intl.Segmenter().segment(s)].length <= 1, 'Tek bir ifade olmalı'),
     }),
     z.object({ tur: z.literal('duzenle'), hedef_mesaj_id: z.string().uuid(), metin: z.string().min(1).max(10_000) }),

@@ -494,7 +494,10 @@ export function PinDegistir({ kapat }: { kapat: () => void }) {
 
   async function tamam(p: string) {
     if (adim === 'eski') {
-      if (await sor(p)) (setEski(p), gec('yeni'));
+      if (await sor(p)) {
+        setEski(p);
+        gec('yeni');
+      }
     } else if (adim === 'yeni') {
       setYeni(p);
       gec('tekrar');
