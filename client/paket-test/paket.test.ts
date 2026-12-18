@@ -96,10 +96,10 @@ interface Paket {
 const aciklar = new Set<ChildProcess>();
 const dizinler: string[] = [];
 
-/** Paketlenmiş programı yeni, boş bir veri klasörüyle açar. */
-async function paketiAc(sunucu: Sunucu, ortam: NodeJS.ProcessEnv = {}, secenekler: string[] = []): Promise<Paket> {
-  const dizin = await mkdtemp(join(tmpdir(), 'kopru-paket-'));
-  dizinler.push(dizin);
+/** Paketlenmiş programı yeni, boş bir veri klasörüyle açar; `profil` verilirse o veri klasörüyle (yeniden açılış). */
+async function paketiAc(sunucu: Sunucu, ortam: NodeJS.ProcessEnv = {}, secenekler: string[] = [], profil?: string): Promise<Paket> {
+  const dizin = profil ?? (await mkdtemp(join(tmpdir(), 'kopru-paket-')));
+  if (!profil) dizinler.push(dizin);
   // Bu oturumdan kalan ELECTRON_RUN_AS_NODE sonucu bulandırmasın: sınanacaksa test kendisi verir.
   const { ELECTRON_RUN_AS_NODE: _yok, ...temel } = process.env;
   const surec = spawn(EXE, [`--user-data-dir=${dizin}`, '--remote-debugging-port=0', '--mute-audio', ...secenekler], {
@@ -162,8 +162,11 @@ interface YeniSurum {
   kapat(): Promise<void>;
 }
 
-/** Deneme kurulum dosyasını derler, bildirimini imzalar ve ikisini /indir/ altında sunar. */
-async function yeniSurumSun(dizin: string): Promise<YeniSurum> {
+/**
+ * Deneme kurulum dosyasını derler, bildirimini imzalar ve ikisini /indir/ altında sunar. `kademe`: bildirime kademeli
+ * dağıtım yüzdesi yazılır (deploy/kademe.mjs'nin yazdığı satır). `kurulumYok`: kurulum dosyası sunulmaz (404).
+ */
+async function yeniSurumSun(dizin: string, secenek: { kademe?: number; kurulumYok?: boolean } = {}): Promise<YeniSurum> {
   const kaynak = join(dizin, 'Deneme.cs');
   const exe = join(dizin, DENEME_DOSYASI);
   await writeFile(kaynak, DENEME_KAYNAGI);
@@ -182,12 +185,13 @@ async function yeniSurumSun(dizin: string): Promise<YeniSurum> {
       `path: ${DENEME_DOSYASI}`,
       `sha512: ${sha512}`,
       `releaseDate: '${new Date().toISOString()}'`,
+      ...(secenek.kademe === undefined ? [] : [`stagingPercentage: ${secenek.kademe}`]),
     ].join('\n') + '\n';
   const imza = sign(null, Buffer.from(yml, 'utf8'), createPrivateKey(await readFile(ANAHTAR))).toString('base64') + '\n';
   const dosyalar = new Map<string, string | Buffer>([
     ['/indir/latest.yml', yml],
     ['/indir/latest.yml.imza', imza],
-    [`/indir/${DENEME_DOSYASI}`, kurulum],
+    ...(secenek.kurulumYok ? [] : ([[`/indir/${DENEME_DOSYASI}`, kurulum]] as const)),
   ]);
   const istekler: string[] = [];
   const http = createServer((istek, yanit) => {
@@ -228,6 +232,42 @@ function denemeSurecleriniKapat(dizin: string) {
       `ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
     { AD: basename(dizin) },
   );
+}
+
+/** Gerçek güncelleme denemesinin klasörleri: deneme sürümünün sunulduğu yer ve kütüphanenin indirme önbelleği. */
+async function guncellemeOrtami(secenek: Parameters<typeof yeniSurumSun>[1] = {}) {
+  // Anahtar yoksa test atlanmaz, kırılır: güncellemesi denenmemiş paket yayınlanmaz.
+  expect(existsSync(ANAHTAR), `İmza anahtarı yok (${ANAHTAR}): gerçek güncelleme denenemedi`).toBe(true);
+  const dizin = await mkdtemp(join(tmpdir(), 'kopru-paket-guncelleme-'));
+  dizinler.push(dizin);
+  guncellemeDizinleri.push(dizin);
+  // Kütüphane indirdiğini %LOCALAPPDATA% altındaki önbelleğine koyar; kurulu Köprü'nün önbelleğine karışmasın.
+  const yerel = join(dizin, 'yerel');
+  await mkdir(yerel);
+  const yeni = await yeniSurumSun(dizin, secenek);
+  return { dizin, yerel, yeni, ortam: { SUNUCU_ADRESI: yeni.adres, LOCALAPPDATA: yerel } };
+}
+
+/** Program güncellemeyi kurmak için kendiliğinden kapandı mı (60 saniye içinde)? Açık kaldıysa kapatılır. */
+async function kurmayaGiristi(p: Paket): Promise<boolean> {
+  const sonuc = await Promise.race([p.cikis.then(() => true), bekle(60_000).then(() => false)]);
+  if (!sonuc) await p.kapat();
+  return sonuc;
+}
+
+/** Program açıldı: güncelleme ekranında beklemiyor, giriş ekranına geldi (deneme profili boştur). */
+async function girisEkraniniBekle(p: Paket) {
+  const adres = await p.adres;
+  expect(adres, `Program açılmadan kapandı:\n${p.yazdiklari()}`).not.toBeNull();
+  const t = await chromium.connectOverCDP(adres!);
+  try {
+    const baglam = t.contexts()[0]!;
+    const ana = baglam.pages()[0] ?? (await baglam.waitForEvent('page'));
+    // Deneme profili boştur: giriş ekranının ilk görünümü karşılamadır.
+    await ana.locator('.karsilama').waitFor({ timeout: 30_000 });
+  } finally {
+    await t.close();
+  }
 }
 
 let sunucu: Sunucu;
@@ -287,18 +327,10 @@ describe('yayınlanacak paket', () => {
 
   it('paket kendini güncelleyebilir: yeni sürümü bulur, imzasını doğrular, indirir ve kurulumu başlatır', async () => {
     // Yayınlanacak paketin kendisi gerçek bir güncellemeden geçirilir; gerçek olmayan tek şey kurulum dosyasıdır.
-    // Anahtar yoksa test atlanmaz, kırılır: güncellemesi denenmemiş paket yayınlanmaz.
-    expect(existsSync(ANAHTAR), `İmza anahtarı yok (${ANAHTAR}): gerçek güncelleme denenemedi`).toBe(true);
     const surum = (JSON.parse(await readFile(resolve(import.meta.dirname, '../package.json'), 'utf8')) as { version: string }).version;
-    const dizin = await mkdtemp(join(tmpdir(), 'kopru-paket-guncelleme-'));
-    dizinler.push(dizin);
-    guncellemeDizinleri.push(dizin);
-    // Kütüphane indirdiğini %LOCALAPPDATA% altındaki önbelleğine koyar; kurulu Köprü'nün önbelleğine karışmasın.
-    const yerel = join(dizin, 'yerel');
-    await mkdir(yerel);
-    const yeni = await yeniSurumSun(dizin);
+    const { dizin, yerel, yeni, ortam } = await guncellemeOrtami();
     try {
-      const p = await paketiAc(sunucu, { SUNUCU_ADRESI: yeni.adres, LOCALAPPDATA: yerel });
+      const p = await paketiAc(sunucu, ortam);
       const gunluk = () => readFile(join(p.dizin, 'hata.log'), 'utf8').catch(() => '');
       // Program güncellemeyi kurmak için kendiliğinden kapanır. Bildirimi kabul etmezse güncellemesiz açılır;
       // indiremez ya da doğrulayamazsa hata ekranında açık kalır.
@@ -326,6 +358,78 @@ describe('yayınlanacak paket', () => {
     } finally {
       denemeSurecleriniKapat(dizin);
       await yeni.kapat();
+    }
+  });
+
+  it('kurulum iki kez sonuçsuz kalınca program eski sürümle açılır; güncellemeyi kendiliğinden kurmayı bırakır', async () => {
+    // Deneme kurulum dosyası hiçbir şey kurmaz: her kurulum sonuçsuz kalır, program eski sürümde kalır (antivirüsün
+    // sildiği ya da yarıda kalan kurulum gibi). Eskiden program her açılışta yeniden kurmayı dener ve kapanırdı.
+    const { dizin, yeni, ortam } = await guncellemeOrtami();
+    const profil = join(dizin, 'profil');
+    await mkdir(profil);
+    const gunluk = () => readFile(join(profil, 'hata.log'), 'utf8').catch(() => '');
+    const kurulum = async () => ((await gunluk()).match(/güncelleme kuruluyor: /g) ?? []).length;
+    try {
+      for (const deneme of [1, 2]) {
+        const p = await paketiAc(sunucu, ortam, [], profil);
+        expect(await kurmayaGiristi(p), `${deneme}. açılışta kurulum denenmedi.\nGünlük:\n${await gunluk()}`).toBe(true);
+        expect(await kurulum()).toBe(deneme);
+        // "Köprü güncelleniyor" penceresi 90 saniye açık kalır; sonraki açılışın kopyalayacağı dosyayı kilitlemesin.
+        denemeSurecleriniKapat(dizin);
+      }
+      const p = await paketiAc(sunucu, ortam, [], profil);
+      await girisEkraniniBekle(p);
+      const yazilan = await gunluk();
+      expect(yazilan).toContain(`önceki güncelleme kurulamadı: ${DENEME_SURUMU} (2. deneme)`);
+      expect(yazilan).toContain('güncelleme bu bilgisayarda kurulamıyor');
+      expect(await kurulum()).toBe(2);
+      const ayar = JSON.parse(await readFile(join(profil, 'ayarlar.json'), 'utf8')) as { guncelleme_denemesi?: unknown };
+      expect(ayar.guncelleme_denemesi).toMatchObject({ surum: DENEME_SURUMU, sayi: 2 });
+      await p.kapat();
+    } finally {
+      denemeSurecleriniKapat(dizin);
+      await yeni.kapat();
+    }
+  });
+
+  it('güncelleme indirilemezse program yine açılır: mesajlaşma güncellemeyi beklemez', async () => {
+    // Bildirim var, kurulum dosyası indirilemiyor (ör. kurum ağı .exe indirmeyi engelliyor). Eskiden program
+    // "güncelleme kurulamadı / tekrar dene" ekranında kalır, sunucuya hiç bağlanmazdı.
+    const { yeni, ortam } = await guncellemeOrtami({ kurulumYok: true });
+    try {
+      const p = await paketiAc(sunucu, ortam);
+      await girisEkraniniBekle(p);
+      const yazilan = await readFile(join(p.dizin, 'hata.log'), 'utf8');
+      expect(yazilan).toContain(`yeni sürüm bulundu: ${DENEME_SURUMU}`);
+      expect(yazilan).toMatch(/güncelleme kurulamadı: /);
+      expect(yazilan).not.toContain('güncelleme kuruluyor');
+      await p.kapat();
+    } finally {
+      await yeni.kapat();
+    }
+  });
+
+  it('kademeli dağıtım: yüzde 0 iken (durdurulan dağıtım) program sürümü kurmaz, yüzde açılınca kurar', async () => {
+    // Yüzde, imzalı bildirimin içindeki stagingPercentage satırıdır (deploy/surum-kademe.sh); uygulayan kütüphanedir.
+    const durduruldu = await guncellemeOrtami({ kademe: 0 });
+    try {
+      const p = await paketiAc(sunucu, durduruldu.ortam);
+      await girisEkraniniBekle(p);
+      expect(durduruldu.yeni.istekler).toContain('/indir/latest.yml 200');
+      expect(durduruldu.yeni.istekler.filter((i) => i.includes(DENEME_DOSYASI))).toEqual([]);
+      expect(await readFile(join(p.dizin, 'hata.log'), 'utf8').catch(() => '')).not.toContain('yeni sürüm bulundu');
+      await p.kapat();
+    } finally {
+      await durduruldu.yeni.kapat();
+    }
+    // Yüzde 100 yazılı bildirim de (betik bu satırı yazmaz, kaldırır) herkese açıktır.
+    const acik = await guncellemeOrtami({ kademe: 100 });
+    try {
+      const p = await paketiAc(sunucu, acik.ortam);
+      expect(await kurmayaGiristi(p), `Yüzde 100 iken program sürümü kurmadı.\nİstekler: ${acik.yeni.istekler.join(', ')}`).toBe(true);
+    } finally {
+      denemeSurecleriniKapat(acik.dizin);
+      await acik.yeni.kapat();
     }
   });
 

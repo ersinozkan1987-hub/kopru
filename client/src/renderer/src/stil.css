@@ -369,6 +369,8 @@ html:has(.karsilama), body:has(.karsilama), html:has(.giris-adim), body:has(.gir
   font-size: 13px; border-bottom: 1px solid #c8e6e0;
 }
 .surum-serit span { flex: 1; min-width: 0; }
+/* Sürüm bu bilgisayara kurulamadı: uyarı renkleri (okunmamış şeridiyle aynı çift). */
+.surum-serit.kurulamadi { background: #fff7e6; color: #8a4b00; border-bottom-color: #f3dfb3; }
 .surum-serit .dugme { flex: none; }
 .satir-dugme:disabled { cursor: default; }
 .arama { padding: 12px 14px 4px; }

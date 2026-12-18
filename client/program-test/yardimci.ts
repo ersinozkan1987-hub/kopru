@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -171,6 +171,37 @@ export async function programAc(sunucu: Sunucu, dizin?: string, ayar: Record<str
   };
   acikProgramlar.add(p);
   return p;
+}
+
+/**
+ * Kırılan testin tanısı: açık programların her penceresinin ekran görüntüsünü ve görünen metnini `program-test/hata/`
+ * altına yazar (kopru.test.ts → afterEach). CI bu klasörü yapıt olarak yükler (.github/workflows/denetim.yml): test
+ * yerelde geçip CI'da kırıldığında takılan adım buradan okunur. İçerik deneme hesaplarıdır; klasör depoya girmez.
+ * Her adım beş saniyeyle sınırlıdır: takılmış bir program tanıyı da takmasın (ana süreci yanıt vermiyorsa bu yazılır).
+ */
+const HATA_DIZINI = join(import.meta.dirname, 'hata');
+let hataNo = 0;
+export async function hataDurumu(testAdi: string): Promise<void> {
+  const sureli = <T>(is: Promise<T>) => Promise.race([is, new Promise<never>((_, red) => setTimeout(() => red(new Error('5 saniyede yanıt yok')), 5000))]);
+  const hata = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n', 1)[0]!;
+  await mkdir(HATA_DIZINI, { recursive: true });
+  const on = `${String(++hataNo).padStart(2, '0')}-${testAdi.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 60)}`;
+  const satirlar = [`test: ${testAdi}`];
+  let pn = 0;
+  for (const p of acikProgramlar) {
+    pn++;
+    const ana = await sureli(p.app.evaluate(({ BrowserWindow }) => `${BrowserWindow.getAllWindows().length} pencere`)).catch((e) => `ANA SÜREÇ: ${hata(e)}`);
+    satirlar.push('', `program ${pn} (${p.dizin}): ${ana}`);
+    let wn = 0;
+    for (const w of p.app.windows()) {
+      wn++;
+      const dosya = `${on}-p${pn}-w${wn}.png`;
+      const metin = await sureli(w.evaluate(() => document.body.innerText.slice(0, 1500))).catch((e) => `(${hata(e)})`);
+      const goruntu = await sureli(w.screenshot({ path: join(HATA_DIZINI, dosya) })).then(() => dosya, (e) => `(${hata(e)})`);
+      satirlar.push(`  pencere ${wn}: ${w.url()}`, `    görüntü: ${goruntu}`, `    metin: ${metin.replace(/\s*\n+\s*/g, ' ⏎ ')}`);
+    }
+  }
+  await writeFile(join(HATA_DIZINI, `${on}.txt`), satirlar.join('\n') + '\n');
 }
 
 /** Açık kalan programları kapatır, veri klasörlerini siler (afterAll). */

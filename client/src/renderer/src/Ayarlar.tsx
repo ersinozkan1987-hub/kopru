@@ -8,8 +8,8 @@ import { Avatar, MetinBaglantisi, Pencerecik, vakifAdi, zamanKisa, useEsc, HataK
 import { PinDegistir, PinPenceresi } from './Pin';
 import { KodGir, VakifDegistir } from './Uyelik';
 
-/** Kullanım kılavuzu (kilavuz/ klasörü; varsayılan tarayıcıda açılır). */
-const YARDIM_ADRESI = 'https://mesaj.ersinozkan.com/yardim/';
+/** Kullanım kılavuzu (kilavuz/ klasörü; varsayılan tarayıcıda açılır). Kurulum dosyası da sayfanın başındaki düğmeyle iner. */
+export const YARDIM_ADRESI = 'https://mesaj.ersinozkan.com/yardim/';
 /** Her sürümün kaynak arşivi kılavuzda, indirme düğmesinin altından indirilir (kilavuz/index.html, #kaynak). */
 const KAYNAK_ADRESI = `${YARDIM_ADRESI}#kaynak`;
 const LISANS_ADRESI = 'https://www.gnu.org/licenses/agpl-3.0.html';

@@ -342,7 +342,8 @@ export function sahteApi(q: URLSearchParams): Api {
   const tanimli: Partial<Api> = {
     asama: async () => asama,
     surum: async () => '0.1.51',
-    yeniSurum: async () => null,
+    // ?surum=var: "Yeni sürüm hazır" şeridi; ?surum=kurulamadi: sürüm bu bilgisayara kurulamadı.
+    yeniSurum: async () => (q.get('surum') ? { surum: '0.1.90', kurulamadi: q.get('surum') === 'kurulamadi' } : null),
     guncellemeDurumu: async () => null,
     bildirimSesi: async () => true,
     bekleme: async () => bekleme,

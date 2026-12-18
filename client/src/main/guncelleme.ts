@@ -6,18 +6,22 @@ import electronUpdater from 'electron-updater';
 import type { GuncellemeDurumu } from '../ortak';
 import { hataMetni } from './gunluk';
 import { bildirimiDogrula, dosyaOzeti } from './imza';
+import { kurulamiyor, sonrakiDeneme, sonucsuz, type KurulumDenemesi } from './kurulumDenemesi';
 
 /**
- * Zorunlu otomatik güncelleme (SYDV DEPP'teki gibi).
+ * Otomatik güncelleme: kullanıcıya sorulmadan kurulur (SYDV DEPP'teki gibi), ama mesajlaşmanın önünde durmaz.
  *
  * Sunucudaki latest.yml, Ed25519 ile imzalanır (latest.yml.imza). Gizli anahtar yalnızca yayınlayanın
  * bilgisayarındadır; açık anahtar imza.ts içinde. İmza ya da indirilen kurulum dosyasının SHA-512 özeti
  * tutmazsa güncelleme kurulmaz.
  *
- * - Açılışta: yeni sürüm varsa program açılmadan indirilip kurulur ve yeniden başlar. Sunucuya
- *   ulaşılamazsa program açılır (mesajlaşma zaten çevrimiçi olunca çalışır).
+ * - Açılışta: yeni sürüm varsa program açılmadan indirilip kurulur ve yeniden başlar. Sunucuya ulaşılamazsa,
+ *   güncelleme indirilemezse ya da bu bilgisayarda kurulamıyorsa program eski sürümle açılır.
  * - Çalışırken: saatte bir denetlenir; yeni sürüm arka planda indirilir, bilgisayar 2 dakika boşta
  *   kalınca kurulur (ya da programdan çıkışta).
+ * - Kurulum art arda sonuçsuz kalırsa kendiliğinden kurulmaz (kurulumDenemesi.ts); kullanıcı isterse dener.
+ * - Kademeli dağıtım: bildirimdeki `stagingPercentage` sürümü bilgisayarların yalnızca o yüzdesine açar; payı
+ *   gelmeyen bilgisayarda kütüphane "yeni sürüm yok" der (deploy/surum-kademe.sh).
  *
  * Kütüphane kurulum dosyasının yalnızca değişen parçalarını indirir (140 MB yerine birkaç MB); bunun için eski
  * kurulum dosyası ile onun blockmap'i bilgisayarda birbirini tutmalıdır. Tutmazsa ya da blockmap sunucuda da
@@ -32,6 +36,9 @@ export class Guncelleyici {
   hazir: string | null = null;
   /** İndirilen kurulum dosyasının klasörü (güncelleme penceresi buraya kopyalanır). */
   private kurulumDizini: string | null = null;
+  /** Açılışta görülen, kurulmamış yeni sürüm (indirilemedi ya da bu bilgisayarda kurulamıyor). */
+  bilinen: string | null = null;
+  private kuruluyor = false;
 
   constructor(
     private readonly sunucu: string,
@@ -39,7 +46,11 @@ export class Guncelleyici {
     private readonly bildir: (d: GuncellemeDurumu) => void,
     /** Kurulumdan hemen önce: pencerelerin kapanmasını engelleyen tepsi davranışı kapatılır. */
     private readonly cikisaHazirla: () => void,
+    /** Önceki çalışmadan kalan kurulum denemesi (ayar dosyasından) ve yenisini oraya yazan işlev. */
+    private deneme?: KurulumDenemesi,
+    private readonly denemeYaz: (d: KurulumDenemesi) => Promise<void> = async () => {},
   ) {
+    if (sonucsuz(deneme, app.getVersion())) gunluk(`önceki güncelleme kurulamadı: ${deneme.surum} (${deneme.sayi}. deneme)`);
     this.au.setFeedURL({ provider: 'generic', url: `${sunucu}/indir/` });
     this.au.autoDownload = false;
     this.au.autoInstallOnAppQuit = false;
@@ -114,19 +125,34 @@ export class Guncelleyici {
     }
   }
 
-  kur() {
-    if (!this.hazir) return false;
+  /** Kurulum bu bilgisayarda art arda sonuçsuz kaldı: kendiliğinden kurulmaz. */
+  get kurulamiyor(): boolean {
+    return kurulamiyor(this.deneme, app.getVersion());
+  }
+
+  /**
+   * Kurulumu başlatır; program kapanır. `elle`: kullanıcı istedi ("Şimdi güncelle", "Yeniden dene"). Kendiliğinden
+   * kurulum (açılışta, boşta, çıkışta) bu bilgisayarda kurulamıyorsa yapılmaz: false döner, program açık kalır.
+   */
+  async kur(elle = false): Promise<boolean> {
+    if (!this.hazir || this.kuruluyor || (!elle && this.kurulamiyor)) return false;
+    this.kuruluyor = true;
+    this.cikisaHazirla();
+    this.deneme = sonrakiDeneme(this.deneme, app.getVersion(), this.hazir, Date.now());
+    // Deneme kurulumdan önce diske yazılır: kurulum sonuçsuz kalırsa sonraki açılış bunu oradan anlar. Yazılamazsa
+    // kurulum yine yapılır (sayılmayan bir deneme, yapılmayan bir güncellemeden iyidir).
+    await this.denemeYaz(this.deneme).catch((e) => this.gunluk(`kurulum denemesi yazılamadı: ${hataMetni(e)}`));
     this.gunluk(`güncelleme kuruluyor: ${app.getVersion()} → ${this.hazir}`);
     this.bildir({ durum: 'kuruluyor', surum: this.hazir });
-    this.cikisaHazirla();
     this.pencereyiAc();
     setImmediate(() => this.au.quitAndInstall(true, true));
     return true;
   }
 
   /**
-   * Açılış denetimi. Yeni sürüm yoksa ya da sunucuya ulaşılamazsa döner; yeni sürüm kuruluyorsa
-   * program kapanacağı için dönmez. İndirme ya da doğrulama başarısızsa hata fırlatır.
+   * Açılış denetimi. Yeni sürüm kuruluyorsa program kapanacağı için dönmez; öteki bütün durumlarda döner ve program
+   * açılır: yeni sürüm yok, sunucuya ulaşılamadı, güncelleme indirilemedi ya da doğrulanamadı (çalışırken yeniden
+   * denenir), bu bilgisayarda kurulamıyor. Son iki durumda `bilinen` görülen sürümü taşır.
    */
   async acilistaDenetle(): Promise<void> {
     this.bildir({ durum: 'denetleniyor' });
@@ -143,13 +169,27 @@ export class Guncelleyici {
     }
     if (!d) return;
     this.gunluk(`yeni sürüm bulundu: ${d.surum}`);
+    this.bilinen = d.surum;
+    if (this.kurulamiyor) {
+      this.gunluk(`güncelleme bu bilgisayarda kurulamıyor; program ${app.getVersion()} sürümüyle açılıyor`);
+      return;
+    }
     this.bildir({ durum: 'indiriliyor', surum: d.surum, yuzde: 0 });
-    await this.indirVeDogrula(d);
-    this.kur();
-    await new Promise(() => {}); // program kapanıyor
+    try {
+      await this.indirVeDogrula(d);
+    } catch (e) {
+      // Program eski sürümle açılır; güncelleme çalışırken yeniden denenir (arkaPlandaDenetle).
+      this.gunluk(`güncelleme kurulamadı: ${hataMetni(e)}`);
+      this.bildir({ durum: 'hata', mesaj: hataMetni(e) });
+      return;
+    }
+    if (await this.kur()) await new Promise(() => {}); // program kapanıyor
   }
 
-  /** "Şimdi güncelle": beklemeden denetler, indirir ve kurar. Yeni sürüm yoksa 'guncel'. */
+  /**
+   * "Şimdi güncelle" ve "Yeniden dene": beklemeden denetler, indirir ve kurar (bu bilgisayarda kurulamıyor olsa da:
+   * kullanıcı istedi). Yeni sürüm yoksa 'guncel'.
+   */
   async simdiGuncelle(): Promise<'guncel' | 'kuruluyor'> {
     if (!this.hazir) {
       const d = await this.yeniSurum();
@@ -157,16 +197,18 @@ export class Guncelleyici {
       this.bildir({ durum: 'indiriliyor', surum: d.surum, yuzde: 0 });
       await this.indirVeDogrula(d);
     }
-    this.kur();
+    await this.kur(true);
     return 'kuruluyor';
   }
 
   /**
    * Çalışırken: indirip hazır tutar; kurulum, çağıranın seçtiği anda kur() ile yapılır. İndirme ilerlerken
    * pencerelere yüzde gider; bu yüzden sonu da ('hazir' ya da 'hata') bildirilir, yoksa düğme yüzdede kalır.
+   * Bu bilgisayarda kurulamıyorsa indirilmez: kurulmayacak dosya her saat yeniden inmesin.
    */
   async arkaPlandaDenetle(): Promise<boolean> {
     if (this.hazir) return true;
+    if (this.kurulamiyor) return false;
     try {
       const d = await this.yeniSurum();
       if (!d) return false;

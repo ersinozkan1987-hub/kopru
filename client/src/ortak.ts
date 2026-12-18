@@ -138,6 +138,12 @@ export const HAZIR_IFADELER = ['👍', '❤️', '😂', '😮', '😢', '🙏']
 /** onay_bekliyor: hesabın başka bir cihazı ya da vakıf müdürü bu girişi onaylamalı (bkz. Bekleme). */
 export type Asama = 'denetleniyor' | 'giris' | 'onay_bekliyor' | 'pin_olustur' | 'kilitli' | 'hazir';
 
+/** Yayındaki daha yeni sürüm. `kurulamadi`: bu bilgisayarda kurulumu art arda sonuçsuz kaldı, program eski sürümle çalışıyor. */
+export interface YeniSurum {
+  surum: string;
+  kurulamadi: boolean;
+}
+
 export type GuncellemeDurumu =
   | { durum: 'denetleniyor' }
   | { durum: 'indiriliyor'; surum: string; yuzde: number }
@@ -306,7 +312,7 @@ export type Olay =
   | { t: 'asama'; asama: Asama }
   | ({ t: 'guncelleme' } & GuncellemeDurumu)
   /** Yayında daha yeni bir sürüm var. */
-  | { t: 'yeni_surum'; surum: string }
+  | ({ t: 'yeni_surum' } & YeniSurum)
   /** Hesaba eklenmek isteyen yeni cihazlar (onaylı cihazda gösterilir). */
   | { t: 'cihaz_istekleri'; liste: CihazIstegi[] }
   /** Hesaba başka yerden eklenen, bu bilgisayarda henüz "tanıyorum" denmemiş cihazlar (boşsa uyarı kalkar). */
@@ -352,14 +358,12 @@ export interface Api {
   surum(): Promise<string>;
   /** Programı tamamen kapatır (tepsideki Çıkış). */
   cikis(): Promise<void>;
-  yeniSurum(): Promise<string | null>;
+  yeniSurum(): Promise<YeniSurum | null>;
   /** Beklemeden denetler, indirir ve kurar (program yeniden açılır); yeni sürüm yoksa 'guncel'. */
   simdiGuncelle(): Promise<'guncel' | 'kuruluyor'>;
   /** Bildirim sesi; değer verilirse değiştirir, açık mı döner. */
   bildirimSesi(acik?: boolean): Promise<boolean>;
   guncellemeDurumu(): Promise<GuncellemeDurumu | null>;
-  /** Güncelleme indirilemediyse yeniden dener. */
-  guncellemeTekrar(): Promise<void>;
   pinOlustur(pin: string): Promise<void>;
   pinGir(pin: string): Promise<PinSonucu>;
   /** Mevcut PIN doğrulanır (yanlışı hakka sayılır); `yeni` verilirse PIN değişir, verilmezse yalnızca doğrulanır. */
@@ -556,7 +560,7 @@ export interface Api {
  * dinler. Api'ye yeni bir istek eklenince buraya da eklenmezse derleme hata verir.
  */
 export const KANALLAR = [
-  'asama', 'surum', 'cikis', 'yeniSurum', 'simdiGuncelle', 'bildirimSesi', 'guncellemeDurumu', 'guncellemeTekrar',
+  'asama', 'surum', 'cikis', 'yeniSurum', 'simdiGuncelle', 'bildirimSesi', 'guncellemeDurumu',
   'pinOlustur', 'pinGir', 'pinDegistir', 'kilitle', 'bagli', 'kaldir', 'kosulKabul', 'hesapSil', 'ben', 'kisiler', 'kisi', 'ara', 'vakifPersonel', 'favoriEkle',
   'favoriCikar', 'engelle', 'engelKaldir', 'engellenenler', 'durumAyarla', 'sohbetAc', 'gecmis', 'mesajGonder',
   'yenidenGonder', 'dosyalariGonder', 'yuklemeler', 'yuklemeIptal', 'dosyaKaydet', 'dosyaAc', 'fotografAc', 'fotografOku', 'okundu', 'okunmamisSayisi', 'kilitBilgisi', 'foto', 'fotoDegistir', 'fotoKaldir', 'sohbetSil',
@@ -596,7 +600,7 @@ export const SOHBET_KANALLARI = [
  * verir (bkz. KilitBilgisi).
  */
 export const KILIT_KANALLARI = [
-  'asama', 'surum', 'cikis', 'yeniSurum', 'simdiGuncelle', 'guncellemeDurumu', 'guncellemeTekrar', 'pinGir', 'kaldir', 'okunmamisSayisi',
+  'asama', 'surum', 'cikis', 'yeniSurum', 'simdiGuncelle', 'guncellemeDurumu', 'pinGir', 'kaldir', 'okunmamisSayisi',
   'kilitBilgisi',
 ] as const satisfies readonly (typeof KANALLAR)[number][];
 

@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CIHAZ_UST, DERECE, DURUM_ADI, DURUMLAR, KOSUL_SURUM, yetkiDerecesi, type Durum } from '@sydv/shared';
 import type { CihazIstegi, Duyuru, YonetimOzeti } from '@sydv/shared';
-import { DUYURU_GECIKME_UST, okunmamisDuyurular, okunmamisUygula, type Ben, type KisiListesi as Liste } from '../../ortak';
+import { DUYURU_GECIKME_UST, okunmamisDuyurular, okunmamisUygula, type Ben, type KisiListesi as Liste, type YeniSurum } from '../../ortak';
 import { vadesiGelenler, type Hatirlatici } from '../../hatirlatma';
 import { api, hataMetni } from './api';
 import { Ikon } from './Ikon';
 import { Avatar, KaldirOnayi, KapatOnayi, MetinKabul, Onay, tamAd, sydv } from './ortak';
 import { PinPenceresi } from './Pin';
-import { Ayarlar, Bilgisayarlarim } from './Ayarlar';
+import { Ayarlar, Bilgisayarlarim, YARDIM_ADRESI } from './Ayarlar';
 import { Yonetim } from './Yonetim';
 import { Yonetici } from './Yonetici';
 import { KisiListesi } from './KisiListesi';
@@ -335,32 +335,48 @@ function Profil({ ben, ayarlariAc }: { ben: Ben; ayarlariAc: () => void }) {
 
 /* ---------- Güncelleme ---------- */
 
-/** Yeni sürüm hazırsa "Şimdi güncelle" (otomatik güncellemeyi beklemeden). */
+/**
+ * Yeni sürüm hazırsa "Şimdi güncelle" (otomatik güncellemeyi beklemeden). Sürüm bu bilgisayara kurulamadıysa program
+ * eski sürümle çalışıyordur: şerit bunu söyler, "Yeniden dene" ile kurulum bir kez daha denenir, "Elle kur" kılavuzu
+ * açar (kurulum dosyası sayfanın başındaki düğmeyle iner, mevcut kurulumun üzerine kurulur).
+ */
 function YeniSurumSeridi() {
-  const [surum, setSurum] = useState<string | null>(null);
+  const [yeni, setYeni] = useState<YeniSurum | null>(null);
   const [durum, setDurum] = useState('');
   const [hata, setHata] = useState('');
   useEffect(() => {
-    void api.yeniSurum().then(setSurum);
+    void api.yeniSurum().then(setYeni);
+    // Açılışta indirilemeyen güncelleme: program açıldı, şerit nedenini söyler.
+    void api.guncellemeDurumu().then((d) => d?.durum === 'hata' && setHata('Güncelleme indirilemedi'));
     return api.olay((o) => {
-      if (o.t === 'yeni_surum') setSurum(o.surum);
+      if (o.t === 'yeni_surum') setYeni({ surum: o.surum, kurulamadi: o.kurulamadi });
       if (o.t !== 'guncelleme') return;
       // Arka plandaki indirme bitince ('hazir') ya da yarıda kalınca ('hata') düğme yeniden kullanılır.
       setHata(o.durum === 'hata' ? 'Güncelleme indirilemedi' : '');
       setDurum(o.durum === 'indiriliyor' ? `İndiriliyor %${o.yuzde}` : o.durum === 'kuruluyor' ? 'Kuruluyor, program yeniden açılacak…' : '');
     });
   }, []);
-  if (!surum) return null;
+  if (!yeni) return null;
   return (
-    <div className="surum-serit">
-      <Ikon ad="indir" boyut={16} />
+    <div className={`surum-serit${yeni.kurulamadi ? ' kurulamadi' : ''}`} role={yeni.kurulamadi ? 'alert' : undefined}>
+      <Ikon ad={yeni.kurulamadi ? 'uyari' : 'indir'} boyut={16} />
       <span>
-        {hata || (
-          <>
-            Yeni sürüm hazır <b>{surum}</b>
-          </>
-        )}
+        {hata ||
+          (yeni.kurulamadi ? (
+            <>
+              <b>{yeni.surum}</b> sürümü kurulamadı; Köprü eski sürümle çalışıyor.
+            </>
+          ) : (
+            <>
+              Yeni sürüm hazır <b>{yeni.surum}</b>
+            </>
+          ))}
       </span>
+      {yeni.kurulamadi && !durum && (
+        <button className="dugme kucuk ikincil" onClick={() => void api.baglantiAc(YARDIM_ADRESI)}>
+          Elle kur
+        </button>
+      )}
       <button
         className="dugme kucuk"
         disabled={!!durum}
@@ -374,7 +390,7 @@ function YeniSurumSeridi() {
           );
         }}
       >
-        {durum || (hata ? 'Yeniden dene' : 'Şimdi güncelle')}
+        {durum || (hata || yeni.kurulamadi ? 'Yeniden dene' : 'Şimdi güncelle')}
       </button>
     </div>
   );

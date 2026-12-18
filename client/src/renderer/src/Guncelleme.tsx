@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 import type { GuncellemeDurumu } from '../../ortak';
 import { api } from './api';
-import { Ikon, Logo } from './Ikon';
+import { Logo } from './Ikon';
 
-/** Açılışta güncelleme denetimi / indirme / kurulum ekranı. */
+/**
+ * Açılışta güncelleme denetimi / indirme / kurulum ekranı. Güncelleme indirilemezse ya da kurulamazsa bu ekran
+ * beklemez: program eski sürümle açılır, durumu ana penceredeki şerit söyler (Ana.tsx → YeniSurumSeridi).
+ */
 export function Guncelleme() {
   const [d, setD] = useState<GuncellemeDurumu | null>(null);
   useEffect(() => {
@@ -39,18 +42,6 @@ export function Guncelleme() {
         <>
           <div className="donen" aria-hidden="true" />
           <p style={{ margin: 0 }}>{d.surum} sürümü kuruluyor, program yeniden açılacak…</p>
-        </>
-      )}
-      {d?.durum === 'hata' && (
-        <>
-          <div className="kutu hata" role="alert">
-            <Ikon ad="uyari" boyut={16} />
-            Güncelleme kurulamadı: {d.mesaj}
-          </div>
-          <p className="not">Program güncel sürüme geçmeden açılmaz. İnternet / VPN bağlantınızı kontrol edip yeniden deneyin.</p>
-          <button className="dugme" onClick={() => void api.guncellemeTekrar()}>
-            Tekrar dene
-          </button>
         </>
       )}
     </div>

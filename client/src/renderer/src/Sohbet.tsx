@@ -94,6 +94,19 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
   /** Kutunun son kaydırma konumu: kullanıcının yukarı kaydırması, içeriğin uzamasından bununla ayırt edilir. */
   const sonKonum = useRef(0);
   /**
+   * Kutunun kaydırma konumunu işler: kullanıcı altta mı? Alttan ancak yukarı kaydırılarak ayrılınır: içerik uzadığı için
+   * (yeni mesaj, yüklenen fotoğraf önizlemesi) altta açılan boşluk kullanıcıyı "yukarıda" saydırmaz.
+   * Kaydırma olayı bir sonraki çizimde gelir. Ondan önce karar veren yerler (gelen mesaj, yerles) önce bunu çağırır:
+   * yoksa az önce yukarı kaydırmış kullanıcı hâlâ "altta" sayılır; gelen mesaj sayılmaz, "yazıyor" onu alta çeker.
+   */
+  const konumuIsle = useCallback(() => {
+    const k = kutu.current;
+    if (!k) return;
+    if (k.scrollHeight - k.scrollTop - k.clientHeight < 80) altta.current = true;
+    else if (k.scrollTop < sonKonum.current) altta.current = false;
+    sonKonum.current = k.scrollTop;
+  }, []);
+  /**
    * "Yeni mesajlar" çizgisinin üstünde durduğu mesaj: pencere açılırken okunmamış olanların ya da pencere arkadayken
    * gelenlerin ilki. Pencereden çıkılınca ve mesaj gönderilince kalkar.
    */
@@ -196,6 +209,7 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
           // Pencere arkadayken gelen ilk mesajın üstüne "Yeni mesajlar" çizgisi konur.
           if (!document.hasFocus()) setCizgi((c) => c ?? o.kayit.mesaj_id);
           // Yukarıda eski mesajları okuyan kullanıcı alta çekilmez; kaç mesaj geldiğini düğme yazar.
+          konumuIsle();
           if (!altta.current) setAsagida((n) => n + 1);
           okundu();
         }
@@ -221,7 +235,7 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
       window.removeEventListener('focus', okundu);
       window.removeEventListener('blur', cizgiyiKaldir);
     };
-  }, [sohbetId, grupta, tazele]);
+  }, [sohbetId, grupta, tazele, konumuIsle]);
 
   useEffect(() => {
     const ad = grup ? grup.ad : kisi ? tamAd(kisi) : '';
@@ -274,8 +288,10 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
       return;
     }
     // Kullanıcı yukarıda eski mesajları okuyorsa yeni mesaj ya da "yazıyor" onu alta çekmez.
+    konumuIsle();
     if (altta.current) k.scrollTop = k.scrollHeight;
-  }, []);
+    sonKonum.current = k.scrollTop;
+  }, [konumuIsle]);
 
   useLayoutEffect(() => yerles(), [yerles, mesajlar.length, yaziyor, yuklendi, cizgi, yuklemeler.length]);
 
@@ -733,13 +749,8 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
       <div
         className="mesajlar"
         ref={kutu}
-        onScroll={(e) => {
-          const k = e.currentTarget;
-          // Alttan ancak yukarı kaydırılarak ayrılınır: içerik uzadığı için (yüklenen fotoğraf önizlemesi) altta açılan
-          // boşluk kullanıcıyı "yukarıda" saydırmaz, yerles kutuyu yeniden alta indirir.
-          if (k.scrollHeight - k.scrollTop - k.clientHeight < 80) altta.current = true;
-          else if (k.scrollTop < sonKonum.current) altta.current = false;
-          sonKonum.current = k.scrollTop;
+        onScroll={() => {
+          konumuIsle();
           if (altta.current) setAsagida(0);
         }}
       >

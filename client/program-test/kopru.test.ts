@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Locator, Page } from 'playwright-core';
 import type { Api } from '../src/ortak';
 import { DUYURU_GECIKME_UST } from '../src/ortak';
@@ -23,6 +23,7 @@ import {
   programAc,
   sohbetAc,
   sunucuBaslat,
+  hataDurumu,
   temizle,
   type Program,
   type Sunucu,
@@ -52,6 +53,11 @@ beforeAll(async () => {
   await kayitOl(ayse, { ...AYSE, kod: await sunucu.davet() });
   await kayitOl(burak, { tc: tc(2), ad: 'Burak', soyad: 'Deneme', kod: await sunucu.davet() });
   baglandi = Date.now();
+});
+
+// Kırılan testin o anki ekranları ve pencere metinleri kaydedilir; CI bunları yapıt olarak yükler (yardimci.ts → hataDurumu).
+afterEach(async (ctx) => {
+  if (ctx.task.result?.state === 'fail') await hataDurumu(ctx.task.name);
 });
 
 afterAll(async () => {

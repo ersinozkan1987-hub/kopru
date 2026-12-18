@@ -29,7 +29,7 @@ describe('IPC pencere izinleri', () => {
   it('kısıtlı pencerelerin listeleri bilinçli olarak değişir', () => {
     // Bu beklenen listeler bilerek elle yazılmıştır: bir kanal eklemek o pencerenin yetkisini büyütür.
     expect([...KILIT_KANALLARI].sort()).toEqual(
-      ['asama', 'surum', 'cikis', 'yeniSurum', 'simdiGuncelle', 'guncellemeDurumu', 'guncellemeTekrar', 'pinGir', 'kaldir', 'okunmamisSayisi', 'kilitBilgisi'].sort(),
+      ['asama', 'surum', 'cikis', 'yeniSurum', 'simdiGuncelle', 'guncellemeDurumu', 'pinGir', 'kaldir', 'okunmamisSayisi', 'kilitBilgisi'].sort(),
     );
     expect([...HATIRLATMA_KANALLARI].sort()).toEqual(['asama', 'hatirlaticilar', 'hatirlaticiTamamla', 'hatirlaticiErtele'].sort());
     expect([...HATIRLATICI_KANALLARI].sort()).toEqual(

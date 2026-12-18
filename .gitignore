@@ -16,6 +16,9 @@ coverage/
 *.pem
 *.key
 
+# Kırılan program testlerinin tanı çıktısı (ekran görüntüleri, pencere metinleri; CI yapıt olarak yükler)
+client/program-test/hata/
+
 # Denetim: yük testi ham sonuçları ve ekran görüntüleri (rapor denetim/rapor-*.md içindedir)
 denetim/yuk-sonuc/
 denetim/gorsel/

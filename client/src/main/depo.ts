@@ -3,6 +3,7 @@ import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { app, safeStorage } from 'electron';
 import { atomikYaz } from './atomik';
+import type { KurulumDenemesi } from './kurulumDenemesi';
 import type { PinOzeti } from './pin';
 
 /** Cihaz kimliği: üyelik girişinden sonra bir kez oluşur, "Hesabımı bu bilgisayardan kaldır" ile silinir. */
@@ -49,6 +50,8 @@ export interface Ayarlar {
   durum_gocu?: boolean;
   /** Kullanıcının sohbet penceresine en son verdiği boyut; bütün sohbet pencereleri bununla açılır (pencereBoyutu.ts). */
   sohbet_boyutu?: { genislik: number; yukseklik: number };
+  /** Başlatılan son güncelleme kurulumu; sonuçsuz kaldıysa sonraki açılış buradan anlar (kurulumDenemesi.ts). */
+  guncelleme_denemesi?: KurulumDenemesi;
 }
 
 const kok = () => app.getPath('userData');

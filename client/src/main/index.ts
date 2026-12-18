@@ -51,6 +51,7 @@ import {
   type KisiListesi,
   type Olay,
   type SecilenDosya,
+  type YeniSurum,
 } from '../ortak';
 import { onbellegiTemizle } from './ag';
 import { Cekirdek } from './cekirdek';
@@ -61,6 +62,7 @@ import { SOHBET_EN_KUCUK, sohbetPenceresiYeri } from './pencereBoyutu';
 import { Guncelleyici } from './guncelleme';
 import { ZodError } from 'zod';
 import { gunluk, gunlukKur, hataMetni, yutVeKaydet } from './gunluk';
+import { dahaYeni, sonucsuz } from './kurulumDenemesi';
 
 declare const __SUNUCU__: string;
 
@@ -732,7 +734,6 @@ tut('bildirimSesi', async (acik: unknown) => {
   return !sesKapali;
 });
 tut('guncellemeDurumu', () => sonGuncelleme);
-tut('guncellemeTekrar', () => tekrarDene?.());
 tut('pinOlustur', (pin: unknown) => cekirdek.pinOlustur(metin(pin)));
 tut('pinGir', (pin: unknown) => cekirdek.pinGir(metin(pin)));
 tut('kilitle', () => cekirdek.kilitle('elle'));
@@ -1054,65 +1055,46 @@ function kapatmayiSor() {
   anaPencere?.webContents.send('olay', { t: 'kapat_sor' } satisfies Olay);
 }
 
-/** Onaylanmış çıkış. İndirilmiş güncelleme varsa çıkışta kurulur. */
+/** Onaylanmış çıkış. İndirilmiş güncelleme varsa çıkışta kurulur (bu bilgisayarda kurulamıyorsa kurulmaz). */
 function programdanCik() {
   cikiliyor = true;
-  if (!guncelleyici?.kur()) app.quit();
+  void (async () => {
+    if (!(await guncelleyici?.kur())) app.quit();
+  })();
 }
 
-/* ---------- Zorunlu otomatik güncelleme ---------- */
+/* ---------- Otomatik güncelleme ---------- */
 
 let guncelleyici: Guncelleyici | null = null;
 /** Açılış denetimi sürerken pencere "denetleniyor" ekranını gösterir. */
 let denetim = app.isPackaged;
 let sonGuncelleme: GuncellemeDurumu | null = null;
-let tekrarDene: (() => void) | null = null;
-
-async function acilisGuncellemesi() {
-  for (;;) {
-    try {
-      return await guncelleyici!.acilistaDenetle();
-    } catch (e) {
-      // Yeni sürüm var ama indirilemedi/doğrulanamadı: program eski sürümle açılmaz (SYDV DEPP'teki gibi).
-      const mesaj = hataMetni(e);
-      gunluk(`güncelleme kurulamadı: ${mesaj}`);
-      sonGuncelleme = { durum: 'hata', mesaj };
-      herkese({ t: 'guncelleme', ...sonGuncelleme });
-      anaPencereyiGoster();
-      await new Promise<void>((coz) => (tekrarDene = coz));
-      tekrarDene = null;
-    }
-  }
-}
-
-const surumSayisi = (s: string) => s.split('.').map((x) => parseInt(x, 10) || 0);
-function dahaYeni(a: string, b: string) {
-  const [x, y] = [surumSayisi(a), surumSayisi(b)];
-  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
-  return false;
-}
 
 /**
  * Sunucu yeni sürümü bildirince 0–30 dakika rastgele beklenip indirilir; 10.000 programın aynı anda
  * indirmesi önlenir. Kurulum, bilgisayar boştayken ya da çıkışta yapılır.
  */
 let surumZamanlayici: NodeJS.Timeout | null = null;
-/** Bilinen yeni sürüm: ana pencerede "Şimdi güncelle" şeridi gösterilir. */
-let yeniSurum: string | null = null;
+/** Bilinen yeni sürüm: ana pencerede "Şimdi güncelle" (kurulamıyorsa "Yeniden dene") şeridi gösterilir. */
+let yeniSurum: YeniSurum | null = null;
 function yeniSurumBildir(surum: string) {
-  if (yeniSurum === surum) return;
-  yeniSurum = surum;
-  herkese({ t: 'yeni_surum', surum });
+  const kurulamadi = !!guncelleyici?.kurulamiyor;
+  if (yeniSurum?.surum === surum && yeniSurum.kurulamadi === kurulamadi) return;
+  yeniSurum = { surum, kurulamadi };
+  herkese({ t: 'yeni_surum', ...yeniSurum });
 }
+/** Çalışırken: yeni sürümü indirip hazır tutar; hazır olunca şerit gösterilir. */
+const arkaPlandaGuncelle = () => guncelleyici?.arkaPlandaDenetle().then(() => guncelleyici?.hazir && yeniSurumBildir(guncelleyici.hazir));
 cekirdek.on('surum', (surum) => {
   if (!guncelleyici || !dahaYeni(surum, app.getVersion())) return;
   yeniSurumBildir(surum);
-  if (surumZamanlayici || guncelleyici.hazir) return;
+  // Bu bilgisayarda kurulamıyorsa kendiliğinden indirilmez; kullanıcı "Yeniden dene" derse indirilir.
+  if (surumZamanlayici || guncelleyici.hazir || guncelleyici.kurulamiyor) return;
   const bekle = Math.floor(Math.random() * 30 * 60 * 1000);
   gunluk(`yeni sürüm bildirildi: ${surum}, ${Math.round(bekle / 60000)} dk sonra indirilecek`);
   surumZamanlayici = setTimeout(() => {
     surumZamanlayici = null;
-    void guncelleyici?.arkaPlandaDenetle();
+    void arkaPlandaGuncelle();
   }, bekle);
 });
 
@@ -1145,6 +1127,9 @@ app.whenReady().then(async () => {
   if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: true, name: 'SYDV Mesaj', args: ['--gizli'] });
 
   if (app.isPackaged) {
+    // Önceki çalışmada başlatılan kurulum sonuç verdiyse (program artık o sürümde ya da daha yenisinde) kaydı silinir.
+    const deneme = sonucsuz(ayar.guncelleme_denemesi, app.getVersion()) ? ayar.guncelleme_denemesi : undefined;
+    if (ayar.guncelleme_denemesi && !deneme) void ayarGuncelle({ guncelleme_denemesi: undefined }).catch(yutVeKaydet('kurulum denemesi kaydı'));
     guncelleyici = new Guncelleyici(
       process.env.SUNUCU_ADRESI ?? __SUNUCU__,
       gunluk,
@@ -1156,16 +1141,21 @@ app.whenReady().then(async () => {
         if (d.durum === 'indiriliyor' && denetim) anaPencereyiGoster();
       },
       () => (cikiliyor = true),
+      deneme,
+      (d) => ayarGuncelle({ guncelleme_denemesi: d }),
     );
     if (!gizli) anaPencereyiGoster();
-    await acilisGuncellemesi();
+    // Yeni sürüm kurulursa program burada kapanır; kurulmadıysa (yok, indirilemedi, bu bilgisayarda kurulamıyor)
+    // eski sürümle açılır: güncelleme mesajlaşmanın önünde durmaz.
+    await guncelleyici.acilistaDenetle();
     denetim = false;
-    // Çalışırken saatte bir denetlenir; indirilen sürüm bilgisayar 2 dakika boştayken kurulur.
+    if (guncelleyici.bilinen) yeniSurumBildir(guncelleyici.bilinen);
+    // Açılışta indirilemeyen güncelleme beş dakika sonra yeniden denenir; sonra saatte bir denetlenir. İndirilen
+    // sürüm bilgisayar 2 dakika boştayken kurulur.
+    if (sonGuncelleme?.durum === 'hata') setTimeout(() => void arkaPlandaGuncelle(), 5 * 60 * 1000);
+    setInterval(() => void arkaPlandaGuncelle(), 60 * 60 * 1000);
     setInterval(() => {
-      void guncelleyici!.arkaPlandaDenetle().then(() => guncelleyici?.hazir && yeniSurumBildir(guncelleyici.hazir));
-    }, 60 * 60 * 1000);
-    setInterval(() => {
-      if (guncelleyici?.hazir && powerMonitor.getSystemIdleTime() >= 120) guncelleyici.kur();
+      if (guncelleyici?.hazir && powerMonitor.getSystemIdleTime() >= 120) void guncelleyici.kur();
     }, 60 * 1000);
   }
 
