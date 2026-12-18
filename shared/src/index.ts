@@ -686,6 +686,13 @@ export type SunucuHataKodu = 'cihaz_eski' | 'engelli' | 'grup_disi' | 'yavas';
  */
 export const CIHAZ_IPTAL = 'cihaz_iptal';
 export const WS_CIHAZ_IPTAL = 4001;
+/**
+ * Bu cihazın oturumu uzun süre bağlanmadığı için kapandı (bakım temizliği, güvenlik iptali değil): istemci yalnızca
+ * oturumunu kapatır; yerel geçmişi ve hatırlatıcıları saklar, aynı kişi yeniden giriş yapınca geri açar. Bu kodları
+ * bilmeyen eski program (0.1.88 ve öncesi) hiçbir şey silmez, güncellenene dek bağlanamaz.
+ */
+export const CIHAZ_SURESI = 'cihaz_suresi';
+export const WS_CIHAZ_SURESI = 4002;
 /** Sunucu kapanırken (yeniden başlatma, güncelleme) açık bağlantıları bu kodla kapatır; program dönüşünü zamana yayar. */
 export const WS_SUNUCU_KAPANIYOR = 1001;
 /**

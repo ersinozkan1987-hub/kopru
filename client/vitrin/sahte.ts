@@ -348,6 +348,8 @@ export function sahteApi(q: URLSearchParams): Api {
     bekleme: async () => bekleme,
     basvurum: async () => null,
     vakifAra: async () => [DERINCE, KORFEZ, GEBZE].map((v) => ({ ...v, mudur_var: v.id !== 3 })),
+    // ?saklanan=1: oturumu uzun süre açılmadığı için kapanmış hesabın geçmişi bu bilgisayarda duruyor.
+    saklanan: async (sil) => !sil && q.has('saklanan'),
     ben: async () => ben,
     kisiler: async () => LISTE,
     // Kilit ekranında "3 yeni mesaj bekliyor" yazar.

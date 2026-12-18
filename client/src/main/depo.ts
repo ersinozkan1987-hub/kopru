@@ -99,17 +99,59 @@ export function kimlikYaz(k: Kimlik): Promise<void> {
   });
 }
 
-/** Kimliği, yerel mesaj geçmişini ve hatırlatıcıları siler (süren bir kimlik yazması varsa bitmesini bekler). */
+/**
+ * Kimliği ve Signal durumunu siler (süren bir kimlik yazması varsa bitmesini bekler); yerel anahtarla şifreli veri
+ * (mesaj geçmişi, hatırlatıcılar, saklı liste) de silinir. Emanet varsa o veri emanetindir, dokunulmaz.
+ */
 export function kimlikSil(): Promise<void> {
   return kimlikSirayla(async () => {
     await rm(kimlikYolu(), { force: true });
     await rm(signalYolu(), { force: true });
-    await rm(listeYolu(), { force: true });
-    await rm(hatirlaticiYolu(), { force: true });
-    // Çözülemediği için kenara alınmış eski dosya (bkz. Hatirlaticilar.oku).
-    await rm(`${hatirlaticiYolu()}.bozuk`, { force: true });
-    await rm(gecmisDizini(), { recursive: true, force: true });
+    if (!emanetVar()) await saklananlariSil();
   });
+}
+
+/** Yerel anahtarla şifreli veri: mesaj geçmişi, hatırlatıcılar ve saklı liste. */
+async function saklananlariSil(): Promise<void> {
+  await rm(listeYolu(), { force: true });
+  await rm(hatirlaticiYolu(), { force: true });
+  // Çözülemediği için kenara alınmış eski dosya (bkz. Hatirlaticilar.oku).
+  await rm(`${hatirlaticiYolu()}.bozuk`, { force: true });
+  await rm(gecmisDizini(), { recursive: true, force: true });
+}
+
+/**
+ * Emanet: oturumu uzun süre açılmadığı için kapanan hesabın (bkz. shared → CIHAZ_SURESI) yerel anahtarı. O hesabın
+ * mesaj geçmişi, hatırlatıcıları ve saklı listesi diskte şifreli durur; bu dosya olmadan açılamaz. Aynı kişi yeniden
+ * giriş yapıp onaylanınca verisi geri açılır; başka biri giriş yaparsa ya da kullanıcı isterse silinir (Cekirdek →
+ * emanetiSonuclandir, saklanan). Kimlik gibi Windows'un şifreli deposuyla yazılır.
+ */
+export interface Emanet {
+  kullanici_id: number;
+  yerel_anahtar: string;
+}
+const emanetYolu = () => join(kok(), 'emanet.bin');
+export const emanetVar = () => existsSync(emanetYolu());
+
+/** Okunamayan emanet yok sayılır: anahtarı olmayan veri açılamaz, sonuçlanırken silinir. */
+export async function emanetOku(): Promise<Emanet | null> {
+  if (!emanetVar()) return null;
+  try {
+    return JSON.parse((await safeStorage.decryptStringAsync(await readFile(emanetYolu()))).result) as Emanet;
+  } catch {
+    return null;
+  }
+}
+
+export async function emanetYaz(e: Emanet): Promise<void> {
+  if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error('Windows şifreli depolama kullanılamıyor');
+  await atomikYaz(emanetYolu(), await safeStorage.encryptStringAsync(JSON.stringify(e)));
+}
+
+/** Emaneti kapatır; `veriyle`: emanetin verisi de silinir (başkası giriş yaptı ya da kullanıcı istedi). Önce veri, sonra emanet: yarıda kalırsa yeniden denenir. */
+export async function emanetSil(veriyle: boolean): Promise<void> {
+  if (veriyle) await saklananlariSil();
+  await rm(emanetYolu(), { force: true });
 }
 
 export async function ayarOku(): Promise<Ayarlar> {

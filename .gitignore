@@ -15,3 +15,7 @@ coverage/
 .env.*
 *.pem
 *.key
+
+# Denetim: yük testi ham sonuçları ve ekran görüntüleri (rapor denetim/rapor-*.md içindedir)
+denetim/yuk-sonuc/
+denetim/gorsel/

@@ -128,6 +128,12 @@ export class KisiDeposu {
     this.okunmamis.set(id, (this.okunmamis.get(id) ?? 0) + 1);
   }
 
+  /** Sohbetin okunmamış sayısı geçmişten kurulur: oturum açılırken bir kez (bkz. Cekirdek.okunmamislariKur). */
+  okunmamisAyarla(id: number, sayi: number) {
+    if (sayi > 0) this.okunmamis.set(id, sayi);
+    else this.okunmamis.delete(id);
+  }
+
   okunmamisSayisi(id: number) {
     return this.okunmamis.get(id) ?? 0;
   }

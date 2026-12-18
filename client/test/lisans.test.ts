@@ -50,7 +50,8 @@ describe('lisans', () => {
   it.skipIf(!depoda)('depodaki her üst düzey yol ya kaynak arşivine girer ya da bilerek dışarıda tutulur', () => {
     // Yeni bir klasör eklenince karar verilsin: programı derlemek için gerekiyorsa arşive girmelidir.
     const arsivde = /^YOLLAR="([^"]+)"$/m.exec(oku('deploy', 'kaynak-arsivi.sh'))![1]!.split(' ');
-    const disarida = ['.github', 'README.md', 'deploy', 'hukuk', 'kilavuz', 'performance_audit.md', 'server'];
+    // denetim: denetim raporları güvenlik bulguları içerir; eslint/knip ayarları programı derlemek için gerekmez.
+    const disarida = ['.github', 'README.md', 'denetim', 'deploy', 'eslint.config.mjs', 'hukuk', 'kilavuz', 'knip.json', 'performance_audit.md', 'server'];
     const izlenen = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: KOK, encoding: 'utf8' });
     // .claude: Claude Code'un bu bilgisayardaki proje ayarları; depoya girmez.
     const ustDuzey = [...new Set(izlenen.split('\n').filter(Boolean).map((yol) => yol.split('/')[0]!))].filter((ad) => ad !== '.claude');

@@ -3,7 +3,7 @@ import { AYDINLATMA_ADRESI, KOSUL_ADRESI, MUDUR_UNVANI, tcGecerli, UNVANLAR, typ
 import type { Bekleme } from '../../ortak';
 import { api } from './api';
 import { Ikon, Logo, type IkonAdi } from './Ikon';
-import { HataKutusu, MetinBaglantisi } from './ortak';
+import { HataKutusu, MetinBaglantisi, Onay } from './ortak';
 import { KodAlani, kodTam, UnvanSecimi, VakifSecici } from './Uyelik';
 
 interface Kimlik {
@@ -52,6 +52,12 @@ const FAYDALAR: { ikon: IkonAdi; baslik: string; metin: string }[] = [
 ];
 
 function Karsilama({ devam, ekle }: { devam: () => void; ekle: () => void }) {
+  // Bu bilgisayarda oturumu uzun süre açılmadığı için kapanmış bir hesabın geçmişi saklanıyor: kişi neden giriş ekranını
+  // gördüğünü ve yazışmalarının durduğunu burada öğrenir.
+  const [saklanan, setSaklanan] = useState(false);
+  const [silOnayi, setSilOnayi] = useState(false);
+  useEffect(() => void api.saklanan().then(setSaklanan, () => {}), []);
+
   return (
     <div className="karsilama">
       <div className="karsilama-ust">
@@ -68,18 +74,46 @@ function Karsilama({ devam, ekle }: { devam: () => void; ekle: () => void }) {
       </div>
 
       <div className="faydalar">
-        {FAYDALAR.map((f) => (
-          <div key={f.baslik} className="fayda">
-            <span className="fayda-ikon">
-              <Ikon ad={f.ikon} boyut={20} />
-            </span>
+        {saklanan ? (
+          <div className="guven-kart yan">
+            <Ikon ad="bilgi" />
             <div>
-              <b>{f.baslik}</b>
-              <span>{f.metin}</span>
+              <b>Oturumunuz kapandı, yazışmalarınız duruyor</b>
+              <span>
+                Köprü bu bilgisayarda uzun süredir açılmadığı için oturumunuz kapatıldı. Yeniden giriş yapın: mesaj geçmişiniz ve hatırlatıcılarınız
+                girişiniz onaylanınca geri gelir. Bu bilgisayarda başka biri giriş yaparsa silinir.
+              </span>
+              <button type="button" className="baglanti-dugme saklanan-sil" onClick={() => setSilOnayi(true)}>
+                Saklananları sil
+              </button>
             </div>
           </div>
-        ))}
+        ) : (
+          FAYDALAR.map((f) => (
+            <div key={f.baslik} className="fayda">
+              <span className="fayda-ikon">
+                <Ikon ad={f.ikon} boyut={20} />
+              </span>
+              <div>
+                <b>{f.baslik}</b>
+                <span>{f.metin}</span>
+              </div>
+            </div>
+          ))
+        )}
       </div>
+      {silOnayi && (
+        <Onay
+          ikon="cop"
+          tehlike
+          baslik="Saklanan yazışmalar silinsin mi?"
+          onayMetni="Sil"
+          onayla={async () => setSaklanan(await api.saklanan(true))}
+          kapat={() => setSilOnayi(false)}
+        >
+          Bu bilgisayarda saklanan <b>mesaj geçmişi</b> ve hatırlatıcılar silinir. Silinenleri kurtaramazsınız; yeniden giriş yapsanız da geri gelmez.
+        </Onay>
+      )}
 
       <div className="karsilama-alt">
         <Adimlar hangisi={1} />

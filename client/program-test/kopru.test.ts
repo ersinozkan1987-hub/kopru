@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Locator, Page } from 'playwright-core';
 import type { Api } from '../src/ortak';
-import { DUYURU_GECIKME_UST } from '../src/renderer/src/duyuruYenileme';
+import { DUYURU_GECIKME_UST } from '../src/ortak';
 import { tc } from '../test/tc';
 import {
   durumSec,
@@ -329,6 +329,14 @@ describe('dosya gönderme', () => {
     await writeFile(join(dizin, 'ev.png'), PNG);
     await writeFile(join(dizin, 'not.txt'), 'toplantı notu');
     await writeFile(join(dizin, 'fazla.txt'), 'gitmeyecek');
+    // Dik fotoğraf (200×400, tek renk): programın kendi görüntü kitaplığıyla üretilir.
+    const dik = await ayse.app.evaluate(({ nativeImage }) =>
+      nativeImage
+        .createFromBitmap(Buffer.alloc(200 * 400 * 4, 150), { width: 200, height: 400 })
+        .toPNG()
+        .toString('base64'),
+    );
+    for (const ad of ['dik.png', 'dik-2.png']) await writeFile(join(dizin, ad), Buffer.from(dik, 'base64'));
   });
   afterAll(() => rm(dizin, { recursive: true, force: true }));
 
@@ -451,6 +459,51 @@ describe('dosya gönderme', () => {
     // Esc pencereyi kapatır; tuş komutu, sayfa o sırada kapandığı için hatayla dönebilir.
     await Promise.all([foto.waitForEvent('close'), foto.keyboard.press('Escape').catch(() => {})]);
     expect(fotoPencereleri()).toHaveLength(0);
+  });
+
+  /** Dik fotoğrafları (200×400) gönderir. Önizlemeleri 120×240 çizilir: yüklenince balon, yüklenmeden önceki halinden uzundur. */
+  const dikFotografGonder = async (adlar: string[]) => {
+    await ayseninSohbeti.locator('.yazma input[type=file]').setInputFiles(adlar.map((ad) => join(dizin, ad)));
+    await expect.poll(() => ayseninSohbeti.locator('.bekleyen .bekleyen-resim').count()).toBe(adlar.length);
+    await ayseninSohbeti.getByRole('button', { name: 'Gönder', exact: true }).click();
+    await ayseninSohbeti.locator('.bekleyen').waitFor({ state: 'detached' });
+    await expect.poll(() => ayseninSohbeti.locator('.balon.yukleme').count()).toBe(0);
+  };
+  /** Burak'ın penceresindeki son `n` fotoğrafın önizlemesi yüklendi mi (balonlar son boyunu aldı mı)? */
+  const onizlemelerYuklendi = (n: number) =>
+    expect
+      .poll(() => burakinSohbeti.locator('.balon.gelen .foto img').evaluateAll((r, n) => r.slice(-n).map((x) => x.clientHeight), n))
+      .toEqual(Array(n).fill(240));
+  const kutuyaGore = (secici: string) =>
+    burakinSohbeti.locator(secici).evaluate((e) => Math.round(e.getBoundingClientRect().top - e.closest('.mesajlar')!.getBoundingClientRect().top));
+
+  it('fotoğraflı sohbet açılınca en alttaki mesaj görünür: sonradan yüklenen önizleme alttaki mesajları görünümün dışına itmez', async () => {
+    await dikFotografGonder(['dik.png']);
+    await mesajYaz(ayseninSohbeti, 'Fotoğraftan sonra bir');
+    await mesajYaz(ayseninSohbeti, 'Fotoğraftan sonra iki');
+    await burakinSohbeti.locator('.balon.gelen', { hasText: 'Fotoğraftan sonra iki' }).waitFor();
+    // İlk açılış mesajları okur (pencere arkadayken geldilerse); ikincisi okunmamışı olmayan sohbeti açar.
+    for (let i = 0; i < 2; i++) {
+      await sohbetiKapat(burak, burakinSohbeti);
+      burakinSohbeti = await sohbetAc(burak, 'Ayşe DENEME');
+      await expect.poll(() => burak.anaBaslik()).toBe('Köprü');
+    }
+    expect(await burakinSohbeti.locator('.yeni-cizgi').count()).toBe(0);
+    await onizlemelerYuklendi(1);
+    const kutu = burakinSohbeti.locator('.mesajlar');
+    await expect.poll(() => kutu.evaluate((k) => k.scrollHeight - k.scrollTop - k.clientHeight)).toBeLessThan(2);
+  });
+
+  it('okunmamış fotoğraflarla açılan sohbette "Yeni mesajlar" çizgisi üstte kalır: önizlemeler yüklenince kutu ne olduğu yerde kalır ne en alta atlar', async () => {
+    await sohbetiKapat(burak, burakinSohbeti);
+    await dikFotografGonder(['dik.png', 'dik-2.png']);
+    await expect.poll(() => burak.anaBaslik()).toBe('(2) Köprü');
+    burakinSohbeti = await sohbetAc(burak, 'Ayşe DENEME');
+    await burakinSohbeti.locator('.yeni-cizgi').waitFor();
+    await onizlemelerYuklendi(2);
+    // İki fotoğraf bir ekrana sığmaz: çizgi kutunun en üstündedir, okumaya ilk okunmamıştan başlanır.
+    await expect.poll(() => kutuyaGore('.yeni-cizgi')).toBe(8);
+    await burakinSohbeti.locator('.mesajlar').evaluate((k) => void (k.scrollTop = k.scrollHeight));
   });
 });
 

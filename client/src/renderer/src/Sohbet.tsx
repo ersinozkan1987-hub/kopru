@@ -91,12 +91,14 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
   const kutu = useRef<HTMLDivElement>(null);
   /** Mesaj kutusu en altta (ya da ona yakın) mı; ilk açılışta ve kendi gönderimimde alta inilir. */
   const altta = useRef(true);
+  /** Kutunun son kaydırma konumu: kullanıcının yukarı kaydırması, içeriğin uzamasından bununla ayırt edilir. */
+  const sonKonum = useRef(0);
   /**
    * "Yeni mesajlar" çizgisinin üstünde durduğu mesaj: pencere açılırken okunmamış olanların ya da pencere arkadayken
    * gelenlerin ilki. Pencereden çıkılınca ve mesaj gönderilince kalkar.
    */
   const [cizgi, setCizgi] = useState<string | null>(null);
-  /** Çizgi pencere açılırken kondu: mesaj kutusu bir kez ona kaydırılır. */
+  /** Çizgi pencere açılırken kondu: mesaj kutusu ona kaydırılır (fotoğraf önizlemeleri yüklenene dek, bkz. yerles). */
   const cizgiyeGit = useRef(false);
   /** Kullanıcı yukarıda eski mesajları okurken gelen mesajların sayısı ("2 yeni mesaj" düğmesi). */
   const [asagida, setAsagida] = useState(0);
@@ -255,33 +257,44 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
   /** Sohbet başlığı (kişi ya da grup) geldi: mesaj kutusu ancak o zaman çizilir, ilk kaydırma da o zaman yapılır. */
   const yuklendi = grupta ? !!grup : !!kisi;
 
-  // Yalnızca mesaj kutusu kaydırılır; scrollIntoView bütün pencereyi kaydırıp içeriği gizleyebiliyordu.
-  useLayoutEffect(() => {
+  /**
+   * Mesaj kutusunu olması gereken yere getirir: okunmamışla açılan sohbette "Yeni mesajlar" çizgisine, en alttaki
+   * kullanıcıda en alta. Yalnızca kutu kaydırılır; scrollIntoView bütün pencereyi kaydırıp içeriği gizleyebiliyordu.
+   */
+  const yerles = useCallback(() => {
     const k = kutu.current;
     if (!k) return;
-    // Sohbet okunmamış mesajlarla açıldıysa bir kez "Yeni mesajlar" çizgisine gidilir: okunmamışlar bir ekrandan
-    // uzunsa çizgi üstte kalır, kısaysa kutu yine en alttadır.
+    // Okunmamışlar bir ekrandan uzunsa çizgi üstte kalır, kısaysa kutu yine en alttadır.
     const hedef = cizgiyeGit.current ? k.querySelector('.yeni-cizgi') : null;
     if (hedef) {
-      cizgiyeGit.current = false;
+      // Fotoğraf önizlemeleri ilk çizimden sonra yüklenir ve balonlarını uzatır: hepsi yüklenene dek çizgiye yeniden gidilir.
+      cizgiyeGit.current = [...k.querySelectorAll<HTMLImageElement>('.foto img')].some((r) => !r.complete);
       k.scrollTop += hedef.getBoundingClientRect().top - k.getBoundingClientRect().top - 8;
       altta.current = k.scrollHeight - k.scrollTop - k.clientHeight < 80;
       return;
     }
     // Kullanıcı yukarıda eski mesajları okuyorsa yeni mesaj ya da "yazıyor" onu alta çekmez.
     if (altta.current) k.scrollTop = k.scrollHeight;
-  }, [mesajlar.length, yaziyor, yuklendi, cizgi, yuklemeler.length]);
+  }, []);
 
-  // Mesaj kutusu küçülünce (altına şerit, yanıt ya da düzenleme gelince, pencere daralınca) en alttaki kullanıcı altta kalır.
+  useLayoutEffect(() => yerles(), [yerles, mesajlar.length, yaziyor, yuklendi, cizgi, yuklemeler.length]);
+
+  // Kutu küçülünce (altına şerit, yanıt ya da düzenleme gelince, pencere daralınca) ya da içindeki bir fotoğrafın
+  // önizlemesi yüklenip balonu uzayınca da yerleştirilir: en alttaki kullanıcı altta kalır.
   useEffect(() => {
     const k = kutu.current;
     if (!k) return;
-    const izle = new ResizeObserver(() => {
-      if (altta.current) k.scrollTop = k.scrollHeight;
-    });
+    const izle = new ResizeObserver(yerles);
     izle.observe(k);
-    return () => izle.disconnect();
-  }, [yuklendi]);
+    // "load" ve "error" (çözülemeyen önizleme) yukarı çıkmaz: yakalama aşamasında dinlenir.
+    k.addEventListener('load', yerles, true);
+    k.addEventListener('error', yerles, true);
+    return () => {
+      izle.disconnect();
+      k.removeEventListener('load', yerles, true);
+      k.removeEventListener('error', yerles, true);
+    };
+  }, [yuklendi, yerles]);
 
   // Yazı alanı içeriğe göre büyür (en çok 140 px).
   useLayoutEffect(() => {
@@ -722,7 +735,11 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
         ref={kutu}
         onScroll={(e) => {
           const k = e.currentTarget;
-          altta.current = k.scrollHeight - k.scrollTop - k.clientHeight < 80;
+          // Alttan ancak yukarı kaydırılarak ayrılınır: içerik uzadığı için (yüklenen fotoğraf önizlemesi) altta açılan
+          // boşluk kullanıcıyı "yukarıda" saydırmaz, yerles kutuyu yeniden alta indirir.
+          if (k.scrollHeight - k.scrollTop - k.clientHeight < 80) altta.current = true;
+          else if (k.scrollTop < sonKonum.current) altta.current = false;
+          sonKonum.current = k.scrollTop;
           if (altta.current) setAsagida(0);
         }}
       >

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CIHAZ_UST, DERECE, DURUM_ADI, DURUMLAR, KOSUL_SURUM, yetkiDerecesi, type Durum } from '@sydv/shared';
 import type { CihazIstegi, Duyuru, YonetimOzeti } from '@sydv/shared';
-import type { Ben, KisiListesi as Liste } from '../../ortak';
+import { DUYURU_GECIKME_UST, okunmamisDuyurular, okunmamisUygula, type Ben, type KisiListesi as Liste } from '../../ortak';
 import { vadesiGelenler, type Hatirlatici } from '../../hatirlatma';
 import { api, hataMetni } from './api';
 import { Ikon } from './Ikon';
@@ -13,7 +13,7 @@ import { Yonetici } from './Yonetici';
 import { KisiListesi } from './KisiListesi';
 import { Arama } from './Arama';
 import { Duyurular } from './Duyurular';
-import { DUYURU_GECIKME_UST, okunmamisDuyurular, okunmamisUygula, tekUcus } from './duyuruYenileme';
+import { tekUcus } from './duyuruYenileme';
 import { Yoneticiler } from './Yoneticiler';
 
 /** Listedeki eylemleri çalıştırır; hata olursa ana pencerenin üstünde gösterilir. */
@@ -423,7 +423,8 @@ function CihazIstegiOnayi({ istek, kapat }: { istek: CihazIstegi; kapat: () => v
       baslik="Yeni giriş isteği"
       not={
         <>
-          Bu girişi siz yapmadıysanız <b>Reddet</b>’e basın: biri TC numaranızla hesabınıza girmeye çalışıyor olabilir.
+          Bu girişi şu anda siz yapmıyorsanız <b>Reddet</b>’e basın: biri TC numaranızla hesabınıza girmeye çalışıyor olabilir. Köprü yönetimi dahil
+          hiç kimse sizden telefonla ya da mesajla bu onayı istemez.
         </>
       }
       notUyari

@@ -248,6 +248,26 @@ export interface KisiListesi {
  * Sessize alınmamış sohbetlerdeki okunmamış mesajların toplamı: görev çubuğundaki sayı, tepsi simgesindeki nokta,
  * ana pencerenin başlığı ve kilit ekranı bunu gösterir.
  */
+/**
+ * Yeniden bağlanınca duyuru listesi en çok bu kadar bekleyip istenir: sunucu yeniden başladığında bütün programlar
+ * listeyi aynı anda istemesin.
+ */
+export const DUYURU_GECIKME_UST = 10_000;
+
+/** Listedeki okunmamış duyuruların kimlikleri. */
+export const okunmamisDuyurular = (liste: Duyuru[]): ReadonlySet<number> => new Set(liste.filter((d) => !d.okundu).map((d) => d.id));
+
+/** Duyuru olayını okunmamışlara uygular; değişen bir şey yoksa aynı kümeyi döndürür (pencere boşuna yeniden çizilmesin). */
+export function okunmamisUygula(onceki: ReadonlySet<number>, d: DuyuruDegisimi): ReadonlySet<number> {
+  const eklenir = d.okunmamis !== undefined && !onceki.has(d.okunmamis);
+  const cikar = d.okunan?.some((id) => onceki.has(id)) ?? false;
+  if (!eklenir && !cikar) return onceki;
+  const yeni = new Set(onceki);
+  for (const id of d.okunan ?? []) yeni.delete(id);
+  if (d.okunmamis !== undefined) yeni.add(d.okunmamis);
+  return yeni;
+}
+
 export const okunmamisToplami = (l: Pick<KisiListesi, 'okunmamis' | 'sessiz'>) =>
   Object.entries(l.okunmamis).reduce((t, [id, n]) => (l.sessiz.includes(Number(id)) ? t : t + n), 0);
 
@@ -321,8 +341,11 @@ export type Olay =
   | { t: 'baglanti'; bagli: boolean }
   /** Köprü hesabın bu adlı başka bilgisayarında kullanılıyor (`null`: bu bilgisayarda). Kilit ekranına da gider. */
   | { t: 'etkin'; baska: string | null }
-  /** Kilit ekranının gösterdiği sayılardan biri değişti (yeni duyuru, hatırlatıcının zamanı geldi): yeniden sorulur. */
-  | { t: 'kilit' };
+  /**
+   * Kilit ekranının gösterdiği sayılardan biri değişti (yeni duyuru, hatırlatıcının zamanı geldi). Sayılar olayın
+   * içindedir: kilit ekranı sunucuya sormaz (herkese giden bir duyuruda kilitli bütün programlar aynı anda yüklenmesin).
+   */
+  | { t: 'kilit'; duyuru: number; hatirlatici: number };
 
 export interface Api {
   asama(): Promise<Asama>;
@@ -348,6 +371,11 @@ export interface Api {
   giris(istek: GirisIstegi): Promise<{ ok: true } | { ok: false; hata: string }>;
   /** Hesabım var, bu bilgisayarı ekle: yalnızca T.C. ile; giriş öteki bilgisayarımdan onay bekler. */
   bilgisayarEkle(tc: string): Promise<{ ok: true } | { ok: false; hata: string }>;
+  /**
+   * Bu bilgisayarda oturumu uzun süre açılmadığı için kapanmış bir hesabın mesaj geçmişi ve hatırlatıcıları saklanıyor mu:
+   * aynı kişi yeniden giriş yapınca geri gelir. `sil`: saklananları siler (geri alınamaz).
+   */
+  saklanan(sil?: boolean): Promise<boolean>;
   /** Giriş ekranında başvurulacak vakfı aramak için (oturumsuz). */
   vakifAra(q: string): Promise<VakifSecenegi[]>;
   kaldir(): Promise<void>;
@@ -533,7 +561,7 @@ export const KANALLAR = [
   'favoriCikar', 'engelle', 'engelKaldir', 'engellenenler', 'durumAyarla', 'sohbetAc', 'gecmis', 'mesajGonder',
   'yenidenGonder', 'dosyalariGonder', 'yuklemeler', 'yuklemeIptal', 'dosyaKaydet', 'dosyaAc', 'fotografAc', 'fotografOku', 'okundu', 'okunmamisSayisi', 'kilitBilgisi', 'foto', 'fotoDegistir', 'fotoKaldir', 'sohbetSil',
   'guvenlikNumarasi', 'bekleme', 'cihazIstekleri', 'cihazOnayla', 'cihazReddet', 'cihazlarim', 'yeniCihazlar', 'cihazlariTanidim', 'cihazKapat', 'gecmisAktar', 'ifadeBirak',
-  'mesajDuzenle', 'mesajSil', 'herkestenSil', 'mesajIlet', 'sessizeAl', 'vakifAra', 'kodKullan', 'vakifDegistir', 'basvurum', 'basvurudanVazgec', 'yonetim',
+  'mesajDuzenle', 'mesajSil', 'herkestenSil', 'mesajIlet', 'sessizeAl', 'vakifAra', 'saklanan', 'kodKullan', 'vakifDegistir', 'basvurum', 'basvurudanVazgec', 'yonetim',
   'basvuruOnayla', 'basvuruReddet', 'davetUret', 'davetIptal', 'uyeDuzelt', 'uyeCikar',
   'yoneticiVakiflar', 'mudurAyarla', 'grup', 'eskiGrup', 'grupOlustur', 'grupAdDegistir', 'grupUyeEkle', 'grupUyeCikar',
   'duyurular', 'duyuruYaz', 'duyuruOkundu', 'duyuruSil', 'duyuruDosyaSec', 'duyuruDosyaKaydet', 'duyuruOkudum', 'duyuruOy', 'duyuruSabitle', 'duyuruOkuma', 'duyuruDuzenle', 'baglantiAc',

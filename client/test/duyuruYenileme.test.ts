@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Duyuru } from '@sydv/shared';
-import { okunmamisDuyurular, okunmamisUygula, tekUcus } from '../src/renderer/src/duyuruYenileme';
+import { okunmamisDuyurular, okunmamisUygula } from '../src/ortak';
+import { tekUcus } from '../src/renderer/src/duyuruYenileme';
 
 const duyuru = (id: number, okundu: boolean) => ({ id, okundu }) as Duyuru;
 

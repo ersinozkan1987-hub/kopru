@@ -206,7 +206,9 @@ export function PinGir() {
     oku();
     const birak = api.olay((o) => {
       if (o.t === 'okunmamis') setBilgi((b) => b && { ...b, mesaj: o.sayi });
-      if (o.t === 'etkin' || o.t === 'kilit') oku();
+      // Sayılar olayın içindedir: kilit ekranı her duyuruda sunucuya sormaz.
+      if (o.t === 'kilit') setBilgi((b) => b && { ...b, duyuru: o.duyuru, hatirlatici: o.hatirlatici });
+      if (o.t === 'etkin') oku();
     });
     return () => {
       gecerli = false;

@@ -5,7 +5,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { app, net, session } from 'electron';
 import WebSocket from 'ws';
-import { CIHAZ_IPTAL, SURUM_BASLIGI, WS_CIHAZ_IPTAL, WS_SUNUCU_KAPANIYOR, type IstemciMesaj, type SunucuMesaj } from '@sydv/shared';
+import { CIHAZ_IPTAL, CIHAZ_SURESI, SURUM_BASLIGI, WS_CIHAZ_IPTAL, WS_CIHAZ_SURESI, WS_SUNUCU_KAPANIYOR, type IstemciMesaj, type SunucuMesaj } from '@sydv/shared';
 
 /** Yanıtı küçük olan isteklerin (JSON, fotoğraf) en uzun süresi; dosya yükleme ve indirme akışları bunun dışındadır. */
 const ISTEK_SURESI_MS = 30_000;
@@ -45,6 +45,8 @@ export class Ag extends EventEmitter<{
   bagli: [];
   koptu: [];
   oturum_gecersiz: [];
+  /** Oturum uzun süre açılmadığı için kapandı (yerel veri silinmez; bkz. shared → CIHAZ_SURESI). */
+  oturum_suresi: [];
 }> {
   private ws: WebSocket | null = null;
   private bekleme = 1000;
@@ -95,6 +97,8 @@ export class Ag extends EventEmitter<{
     const j = (await r.json().catch(() => ({}))) as T & { hata?: string; kod?: string };
     // Yerel veri yalnızca sunucu cihazın iptal edildiğini açıkça söylediğinde silinir; başka 401 yalnızca hatadır.
     if (r.status === 401 && j.kod === CIHAZ_IPTAL) this.emit('oturum_gecersiz');
+    // Oturum uzun süre açılmadığı için kapandı: yerel veri silinmez, yalnızca yeniden giriş gerekir.
+    if (r.status === 401 && j.kod === CIHAZ_SURESI) this.emit('oturum_suresi');
     if (!r.ok) throw new AgHatasi(j.hata ?? `Sunucu hatası (${r.status})`, r.status);
     return j;
   }
@@ -214,6 +218,7 @@ export class Ag extends EventEmitter<{
       this.ws = null;
       this.emit('koptu');
       if (kod === WS_CIHAZ_IPTAL) return this.emit('oturum_gecersiz');
+      if (kod === WS_CIHAZ_SURESI) return this.emit('oturum_suresi');
       if (this.kapali) return;
       this.zamanlayici = setTimeout(() => this.baglan(), yenidenBaglanmaSuresi(this.bekleme, Math.random(), kod === WS_SUNUCU_KAPANIYOR));
       this.bekleme = Math.min(this.bekleme * 2, 30_000);

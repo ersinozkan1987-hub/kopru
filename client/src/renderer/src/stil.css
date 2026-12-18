@@ -185,6 +185,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .guven-kart.yan > .ikon { color: var(--vurgu); margin-top: 1px; }
 .guven-kart.yan > div { display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.5; color: var(--yazi-2); }
 .guven-kart.yan b, .kart-baslik { font-size: 13.5px; color: var(--yazi); }
+.guven-kart .saklanan-sil { align-self: flex-start; margin: 0 0 -6px -12px; padding: 6px 12px; font-weight: 600; }
 /* Numaralı adımlar (başvurunca ne olur) ve başvurunun aşamaları (bekleme ekranı). */
 .sira { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
 .sira li { display: flex; gap: 12px; align-items: flex-start; }

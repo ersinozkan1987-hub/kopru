@@ -565,7 +565,7 @@ cekirdek.on('olay', (o) => {
   // kullanıldığı öteki bilgisayarın adını yazar.
   if (o.t === 'asama' || o.t === 'etkin' || cekirdek.asama !== 'kilitli') herkese(o);
   // Kilit ekranı yalnızca sayıları yeniden sorar.
-  else if (o.t === 'duyuru' || o.t === 'hatirlaticilar') herkese({ t: 'kilit' });
+  else if (o.t === 'duyuru' || o.t === 'hatirlaticilar') herkese({ t: 'kilit', duyuru: cekirdek.okunmamisDuyuru, hatirlatici: cekirdek.bekleyenHatirlatici });
   if (o.t === 'ben' || o.t === 'asama') tepsiMenusu();
   if (o.t === 'hatirlaticilar') hatirlatmaGuncelle();
   if (o.t === 'kisiler') okunmamisDegisti(o);
@@ -780,6 +780,7 @@ ipcMain.handle('bilgisayarEkle', async (e, tc: unknown) => {
   }
 });
 tut('vakifAra', (q: unknown) => cekirdek.vakifAra(metin(q).slice(0, 100)));
+tut('saklanan', (sil: unknown) => cekirdek.saklanan(sil === true));
 tut('bekleme', () => cekirdek.bekleme());
 tut('kodKullan', (kod: unknown) => cekirdek.kodKullan(metin(kod)));
 tut('vakifDegistir', (id: unknown, u: unknown) => cekirdek.sunucu.vakifDegistir(sayi(id), unvan(u)));
@@ -941,7 +942,7 @@ tut('yoneticiAyarla', (id: unknown, sablon: unknown, iller: unknown, pin: unknow
   const g = YoneticiAyarSema.parse({ sablon, iller });
   return cekirdek.yoneticiAyarla(sayi(id), g.sablon, g.iller ?? [], metin(pin));
 });
-tut('duyurular', () => cekirdek.sunucu.duyurular());
+tut('duyurular', () => cekirdek.duyurular());
 // Duyuruya eklenecek dosyalar: yalnızca seçme penceresinden gelen yollar yüklenir (arayüz keyfi bir yol veremez).
 const secilenDuyuruDosyalari = new Set<string>();
 tut('duyuruDosyaSec', async (): Promise<SecilenDosya[]> => {

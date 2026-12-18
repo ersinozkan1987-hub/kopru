@@ -8,8 +8,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import pg from 'pg';
 import { SILME_SURESI_MS } from '@sydv/shared';
 import { pgDb, pgliteDb, semaKur, type Db } from '../../server/src/db.js';
-import { davetOlustur, vakifOlustur } from '../../server/src/uyelik.js';
-import { uygulamaKur } from '../../server/src/uygulama.js';
+import { basvuruOnayla, davetOlustur, SUNUCU_KARARI, vakifOlustur } from '../../server/src/uyelik.js';
+import { CIHAZ_OMRU_GUN, eskileriTemizle, uygulamaKur } from '../../server/src/uygulama.js';
 import type { Olay } from '../src/ortak';
 import type { Cekirdek } from '../src/main/cekirdek';
 import { tc } from './tc';
@@ -30,6 +30,8 @@ const PG_URL = process.env.TEST_DATABASE_URL;
 let vtKapat: () => Promise<unknown>;
 let vakifId = 0;
 let kapat: () => Promise<unknown>;
+/** Sunucunun saatlik temizliği (testte elle çalıştırılır). */
+let temizle: () => Promise<void>;
 /** Testin kestiği istekler: doğru dönen adrese giden istek ağ hatası verir. */
 let agBozuk: (url: string) => boolean = () => false;
 /** Programların Chromium ağ katmanına verdiği istekler ve önbellek seçenekleri. */
@@ -195,10 +197,11 @@ beforeAll(async () => {
   // Cihaz kimlikleri canlıdaki gibi 127'yi geçmiş olsun: libsignal cihaz numarası olarak yalnızca 1–127'yi kabul eder.
   await db.query("SELECT setval('cihaz_id_seq', 1000)");
   const dizin = await geciciDizin();
-  const { app } = await uygulamaKur(db, { tcSirri: SIR, dosyaDizini: dizin, fotoDizini: join(dizin, 'fotolar'), kayitSiniri: 1000, basvuruSiniri: 1000 });
+  const { app, baglam } = await uygulamaKur(db, { tcSirri: SIR, dosyaDizini: dizin, fotoDizini: join(dizin, 'fotolar'), kayitSiniri: 1000, basvuruSiniri: 1000 });
   await app.listen({ host: '127.0.0.1', port: 0 });
   adres = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
   kapat = () => app.close();
+  temizle = () => eskileriTemizle(baglam);
   vakifId = await vakifOlustur(db, 'DENEME', 'Merkez', 'Ankara');
   a = await uye(1, 'Ayşe', true);
   b = await uye(2, 'Burak');
@@ -463,6 +466,54 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     b = b2;
   });
 
+  it('okunmamış sayısı program yeniden açılınca kaybolmaz; okununca sıfırlanır ve öyle kalır', async () => {
+    // Sayı yalnızca bellekte dururken her yeniden başlatmada (her güncellemede, bütün bilgisayarlarda) sıfırlanıyordu.
+    const [gonderen, alan] = [await uye(16, 'Gönderen'), await uye(17, 'Alan')];
+    const [gId, alanId] = [gonderen.c.ben!.id, alan.c.ben!.id];
+    await gonderen.c.mesaj.mesajGonder(alanId, 'bir');
+    await gonderen.c.mesaj.mesajGonder(alanId, 'iki');
+    await alan.olay('mesaj', (o) => o.kayit.metin === 'iki');
+    expect(alan.c.kisiListesi().okunmamis).toEqual({ [gId]: 2 });
+    alan.durdur();
+
+    // Program yeniden açılır: sayı PIN beklenirken de bilinir (kilit ekranı gösterir), PIN'den sonra da durur.
+    const alan2 = await istemci(alan.dizin);
+    expect(alan2.c.asama).toBe('kilitli');
+    expect(alan2.c.kisiListesi().okunmamis).toEqual({ [gId]: 2 });
+    expect((await alan2.c.kilitBilgisi(15)).mesaj).toBe(2);
+    expect(await alan2.c.pinGir(PIN)).toEqual({ ok: true });
+    await hazir(alan2);
+    expect(alan2.c.kisiListesi().okunmamis).toEqual({ [gId]: 2 });
+
+    // Okunan sohbetin sayısı sıfırlanır; yeniden açılınca geri gelmez.
+    await alan2.c.mesaj.okundu(gId);
+    expect(alan2.c.kisiListesi().okunmamis).toEqual({});
+    alan2.durdur();
+    const alan3 = await istemci(alan.dizin);
+    expect(alan3.c.kisiListesi().okunmamis).toEqual({});
+    alan3.durdur();
+    gonderen.durdur();
+  });
+
+  it('oturum açılırken gelen ikinci açma isteği aynı açılışı bekler: ikinci bağlantı kurulmaz', async () => {
+    // Program açılırken oturum arka planda açılır; kullanıcı o sırada PIN girerse ikinci bir oturum açılıyordu (denetim,
+    // T-ANA-02): iki bağlantı birbirini düşürüyor, iki Signal deposu aynı dosyaya yazıyordu.
+    const x = await uye(18, 'Acele');
+    const ic2 = x.c as unknown as { oturum: unknown; oturumuAc(): Promise<void> };
+    x.durdur();
+    ic2.oturum = null;
+    const kopmalar = () => x.olaylar.filter((o) => o.t === 'baglanti' && !o.bagli).length;
+    const once = kopmalar();
+    const [birinci, ikinci] = [ic2.oturumuAc(), ic2.oturumuAc()];
+    expect(ikinci).toBe(birinci);
+    await birinci;
+    await bekle(() => x.olaylar.filter((o) => o.t === 'baglanti' && o.bagli).length >= 2 || undefined, 'yeniden bağlandı');
+    // İkinci bir bağlantı olsaydı sunucu ilkini kapatır, program koptuğunu bildirirdi.
+    await new Promise((r) => setTimeout(r, 600));
+    expect(kopmalar()).toBe(once);
+    x.durdur();
+  });
+
   it('sunucuya ulaşılamadan açılınca profil, kişiler ve sohbetler saklı listeden gelir', async () => {
     const [aId, bId] = [a.c.ben!.id, b.c.ben!.id];
     await bekle(() => readFile(join(b.dizin, 'liste.bin')).catch(() => null), 'saklı liste');
@@ -706,6 +757,8 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
   it('birikmiş zarflar tek partide işlenir: sıra korunur, hepsi tek mesajla onaylanır, sohbet başına tek bildirim çıkar', async () => {
     const [aId, bId] = [a.c.ben!.id, b.c.ben!.id];
     const N = 12;
+    // Bildirimdeki sayı sohbetin okunmamışlarıdır; önceki testlerden kalan okunmamışlar yeniden açılışta da sayılır.
+    const onceki = b.c.kisiListesi().okunmamis[aId] ?? 0;
     b.durdur();
     const metinler = Array.from({ length: N }, (_, n) => `birikmiş ${n}`);
     for (const m of metinler) await a.c.mesaj.mesajGonder(bId, m);
@@ -726,8 +779,8 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     await bekle(async () => !(await zarfBekliyor(zarflar[0]!)), 'sunucu zarfları sildi');
     expect(b6.olaylar.flatMap((o) => (o.t === 'mesaj' && o.kayit.metin?.startsWith('birikmiş') ? [o.kayit.metin] : []))).toEqual(metinler);
     expect(b6.bildirimler.filter((x) => x === 'Ayşe DENEME')).toHaveLength(1);
-    expect(b6.bildirimMetinleri).toContain(`${N} yeni mesaj — birikmiş ${N - 1}`);
-    expect(b6.c.kisiListesi().okunmamis[aId]).toBeGreaterThanOrEqual(N);
+    expect(b6.bildirimMetinleri).toContain(`${onceki + N} yeni mesaj — birikmiş ${N - 1}`);
+    expect(b6.c.kisiListesi().okunmamis[aId]).toBeGreaterThanOrEqual(onceki + N);
     await hazir(b6);
     b = b6;
   });
@@ -789,7 +842,8 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     await a.c.mesaj.mesajGonder(bId, 'kilitliyken gizli');
     const gelen = await b8.olay('mesaj', (o) => o.kayit.metin === 'kilitliyken gizli');
     await a.olay('mesaj_durum', (o) => o.kisi_id === bId && o.mesaj_id === gelen.kayit.mesaj_id && o.durum === 'teslim');
-    await bekle(() => b8.bildirimMetinleri.includes('Yeni mesaj'), 'kilitliyken bildirim');
+    // Sohbette önceki testlerden okunmamış mesaj kaldıysa (yeniden açılışta da sayılır) bildirim sayıyı yazar.
+    await bekle(() => b8.bildirimMetinleri.some((m) => /^(Yeni mesaj|\d+ yeni mesaj)$/.test(m)), 'kilitliyken bildirim');
     expect(b8.bildirimler).toContain('Ayşe DENEME');
     expect(b8.bildirimMetinleri.join('|')).not.toContain('gizli');
     expect(b8.c.asama).toBe('kilitli');
@@ -895,6 +949,39 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     b.c.kilitle();
     expect((await b.c.kilitBilgisi(15)).neden).toBe('elle');
     expect(await b.c.pinGir(PIN)).toEqual({ ok: true });
+  });
+
+  it('kilitliyken duyuru sayısı olaydan güncellenir; duyuru listesi her olayda sunucudan istenmez', async () => {
+    // Herkese giden bir duyuruda kilitli bütün programlar listeyi aynı anda isterse sunucu yığılır (denetim, WS-02).
+    // Kilit açıkken pencere listeyi ister; okunmamışlar ana süreçte de yenilenir.
+    await b.c.duyurular();
+    const once = b.c.okunmamisDuyuru;
+    b.c.kilitle();
+    const istekler = vi.spyOn(b.c.sunucu, 'duyurular');
+    try {
+      const yeniOlay = (kosul: (o: Extract<Olay, { t: 'duyuru' }>) => boolean) => {
+        const bas = b.olaylar.length;
+        return bekle(() => b.olaylar.slice(bas).find((o): o is Extract<Olay, { t: 'duyuru' }> => o.t === 'duyuru' && kosul(o)), 'yeni duyuru olayı');
+      };
+      let bekleyen = yeniOlay((o) => o.okunmamis !== undefined);
+      await a.c.sunucu.duyuruYaz('vakif', 'Kilitliyken gelen duyuru');
+      const { okunmamis: id } = await bekleyen;
+      expect((await b.c.kilitBilgisi(15)).duyuru).toBe(once + 1);
+      // Duyuru kaldırılınca olay okunmamışlardan düşer; sayı yine olaydan güncellenir.
+      bekleyen = yeniOlay((o) => !!o.okunan?.includes(id!));
+      await a.c.sunucu.duyuruSil(id!);
+      await bekleyen;
+      expect((await b.c.kilitBilgisi(15)).duyuru).toBe(once);
+      expect(istekler).not.toHaveBeenCalled();
+      // Bağlantı yeniden kurulunca (kopukken olay kaçmış olabilir) sayı bir kez, rastgele bir gecikmeyle tazelenir.
+      const rastgele = vi.spyOn(Math, 'random').mockReturnValue(0);
+      ic(b).oturum.ag.emit('bagli');
+      rastgele.mockRestore();
+      await vi.waitFor(() => expect(istekler).toHaveBeenCalledTimes(1));
+    } finally {
+      istekler.mockRestore();
+      expect(await b.c.pinGir(PIN)).toEqual({ ok: true });
+    }
   });
 
   it('hatırlatıcı kilit açıkken başlığıyla, kilitliyken içeriksiz uyarır; kilit açılınca bekleyenler durur', async () => {
@@ -1042,6 +1129,87 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     // Kapatılan bilgisayar verisini silip girişe döner (olay, temizlik bitince gelir).
     await a3.olay('asama', (o) => o.asama === 'giris');
   });
+
+  it(
+    'uzun süre açılmayan bilgisayarın oturumu kapanınca geçmiş ve hatırlatıcılar silinmez: aynı kişi yeniden girince geri gelir, başkası girerse silinir',
+    { timeout: 60_000 },
+    async () => {
+      // Denetim, T-WS-02: sunucu `CIHAZ_OMRU_GUN` gün bağlanmayan bilgisayarın oturumunu kapatır. Program bunu "hesabım kaldırıldı"
+      // sayıp bütün geçmişi ve hatırlatıcıları habersizce siliyordu; sunucuda yedekleri yoktur.
+      const [uzakta, yazan] = [await uye(19, 'Uzakta'), await uye(20, 'Yazan')];
+      const [uId, yId] = [uzakta.c.ben!.id, yazan.c.ben!.id];
+      const kisi = { tc: tc(19), ad: 'Uzakta', soyad: 'Deneme', unvan: 'Büro Görevlisi' as const };
+      await yazan.c.mesaj.mesajGonder(uId, 'izinden önce');
+      await uzakta.olay('mesaj', (o) => o.kayit.metin === 'izinden önce');
+      await uzakta.c.hatirlatici.kaydet({ baslik: 'Dönünce bak', onem: 'normal', baslangic: Date.now() + 3_600_000 });
+      // Son görülme bağlantı koparken de yazılır: kopuş sunucuda işlenene dek yinelenir.
+      const sureyiDoldur = () =>
+        bekle(async () => {
+          await db.query(`UPDATE cihaz SET son_gorulme = now() - interval '${CIHAZ_OMRU_GUN + 1} days' WHERE kullanici_id = $1 AND iptal IS NULL`, [uId]);
+          await temizle();
+          return (await db.query('SELECT 1 FROM cihaz WHERE kullanici_id = $1 AND iptal IS NULL', [uId])).rows.length === 0;
+        }, 'oturumun süresi doldu');
+      uzakta.durdur();
+      await sureyiDoldur();
+
+      // Bilgisayar yeniden açılır: sunucu oturumun süresinin dolduğunu söyler. Program giriş ekranına döner, nedenini
+      // bildirir ama geçmişi silmez; yeniden başlasa da saklananlar durur.
+      const u2 = await istemci(uzakta.dizin);
+      await bekle(() => u2.c.asama === 'giris', 'oturum kapandı');
+      expect(u2.bildirimler).toContain('Oturumunuz kapandı');
+      expect(await u2.c.saklanan()).toBe(true);
+      const u3 = await istemci(uzakta.dizin);
+      expect(u3.c.asama).toBe('giris');
+      expect(await u3.c.saklanan()).toBe(true);
+      expect((await stat(join(u3.dizin, 'hatirlaticilar.bin'))).size).toBeGreaterThan(0);
+
+      // Onay beklerken vazgeçilen giriş saklananlara dokunmaz.
+      await u3.c.katil({ ...kisi, vakif_id: vakifId });
+      expect(u3.c.asama).toBe('onay_bekliyor');
+      await u3.c.kaldir();
+      expect(u3.c.asama).toBe('giris');
+      expect(await u3.c.saklanan()).toBe(true);
+
+      // Aynı kişi yeniden giriş yapar (çalışan bilgisayarı kalmayan hesabın girişini müdür onaylar): geçmişi ve
+      // hatırlatıcısı geri gelir, yeni mesajları da alır.
+      await u3.c.katil({ ...kisi, vakif_id: vakifId });
+      // Onaylanmamış giriş PIN belirleyip oturum açamaz: saklananlar ancak onaylanan girişe açılır.
+      await expect(u3.c.pinOlustur(PIN)).rejects.toThrow('henüz onaylanmadı');
+      const { rows } = await db.query<{ id: number }>('SELECT id FROM basvuru WHERE kullanici_id = $1', [uId]);
+      expect(await basvuruOnayla(db, rows[0]!.id, null, SUNUCU_KARARI)).toMatchObject({ kullaniciId: uId });
+      await bekle(() => u3.c.asama === 'pin_olustur', 'giriş onaylandı');
+      // Onay beklenirken saklananlar durur; oturum ilk açıldığında sahibine geri verilir.
+      expect(await u3.c.saklanan()).toBe(true);
+      await u3.c.pinOlustur(PIN);
+      await hazir(u3);
+      expect(u3.c.asama).toBe('hazir');
+      expect(u3.c.ben!.id).toBe(uId);
+      expect(await u3.c.saklanan()).toBe(false);
+      expect((await u3.c.mesaj.gecmis(yId)).map((m) => m.metin)).toEqual(['izinden önce']);
+      expect((await u3.c.hatirlatici.hepsi()).map((h) => h.baslik)).toEqual(['Dönünce bak']);
+      await yazan.c.mesaj.mesajGonder(uId, 'hoş geldin');
+      await u3.olay('mesaj', (o) => o.kayit.metin === 'hoş geldin');
+
+      // Oturum yeniden kapanır; bu kez bilgisayara başka biri giriş yapar: öncekinin verisi silinir.
+      u3.durdur();
+      await sureyiDoldur();
+      const u4 = await istemci(uzakta.dizin);
+      await bekle(() => u4.c.asama === 'giris', 'oturum yeniden kapandı');
+      expect(await u4.c.saklanan()).toBe(true);
+      await u4.c.katil({ tc: tc(21), ad: 'Başkası', soyad: 'Deneme', unvan: 'Büro Görevlisi', kod: await davet(false) });
+      expect(u4.c.asama).toBe('pin_olustur');
+      await u4.c.pinOlustur(PIN);
+      await hazir(u4);
+      expect(u4.c.asama).toBe('hazir');
+      expect(u4.c.ben!.id).not.toBe(uId);
+      expect(await u4.c.saklanan()).toBe(false);
+      expect(u4.c.kisiListesi().sohbetler).toEqual([]);
+      expect(await u4.c.mesaj.gecmis(yId)).toEqual([]);
+      expect(await u4.c.hatirlatici.hepsi()).toEqual([]);
+      u4.durdur();
+      yazan.durdur();
+    },
+  );
 
   it('kullanıcı kaldırılınca yerel kimlik ve önbellek silinir, giriş ekranına dönülür', async () => {
     const onceki = onbellekSilme;

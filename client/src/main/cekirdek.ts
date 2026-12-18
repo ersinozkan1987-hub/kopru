@@ -8,6 +8,7 @@ import {
   sohbetGrubu,
   type CihazIstegi,
   type Durum,
+  type Duyuru,
   KOSUL_SURUM,
   type Grup,
   type GrupAyrinti,
@@ -18,10 +19,10 @@ import {
   type YoneticiSablonu,
 } from '@sydv/shared';
 import type { Hatirlatici } from '../hatirlatma';
-import { okunmamisToplami, PIN_HAK, type Asama, type Bekleme, type Ben, type GirisIstegi, type KilitBilgisi, type KilitNedeni, type KisiListesi, type Olay, type PinSonucu } from '../ortak';
+import { DUYURU_GECIKME_UST, okunmamisDuyurular, okunmamisToplami, okunmamisUygula, PIN_HAK, type Asama, type Bekleme, type Ben, type GirisIstegi, type KilitBilgisi, type KilitNedeni, type KisiListesi, type Olay, type PinSonucu } from '../ortak';
 import { Ag, AgHatasi, onbellegiTemizle } from './ag';
 import { atomikYaz } from './atomik';
-import { anahtariHazirla, gecmisDizini, hatirlaticiYolu, kimlikOku, kimlikSil, kimlikYaz, listeYolu, signalYolu, type Kimlik } from './depo';
+import { anahtariHazirla, emanetOku, emanetSil, emanetVar, emanetYaz, gecmisDizini, hatirlaticiYolu, kimlikOku, kimlikSil, kimlikYaz, listeYolu, signalYolu, type Emanet, type Kimlik } from './depo';
 import { Gecmis, type DepoKayit } from './gecmis';
 import { Hatirlaticilar } from './hatirlatici';
 import { hazir, yerelAnahtarUret, yerelCoz, yerelSifrele } from './kripto';
@@ -238,13 +239,41 @@ export class Cekirdek extends EventEmitter<{
   private kilitAcik = false;
   /** Kilit ekranı yazar; program PIN'le açılırken 'acilis'. */
   private kilitNedeni: KilitNedeni = 'acilis';
-  /** Son bilinen okunmamış duyuru sayısı: kilitliyken sunucuya ulaşılamazsa kilit ekranı bunu gösterir. */
-  private okunmamisDuyuru = 0;
+  /**
+   * Okunmamış duyurular: liste her alındığında (bkz. duyurular) yenilenir, arada gelen duyuru olayları uygulanır (olay
+   * değişikliği taşır). Kilit ekranı sayıyı buradan gösterir; her olayda listeyi sunucudan istemez.
+   */
+  private okunmamisDuyuruKumesi: ReadonlySet<number> = new Set();
+  get okunmamisDuyuru(): number {
+    return this.okunmamisDuyuruKumesi.size;
+  }
+
+  /** Duyuru listesi; okunmamışlar buradan yenilenir. Pencereler listeyi bununla ister. */
+  async duyurular(): Promise<Duyuru[]> {
+    const liste = await this.sunucu.duyurular();
+    this.okunmamisDuyuruKumesi = okunmamisDuyurular(liste);
+    return liste;
+  }
+
+  private duyuruZamanlayici: NodeJS.Timeout | null = null;
+  /**
+   * Kilitliyken pencere duyuru listesini istemez (kilit ekranı yalnızca sayıyı gösterir). Bağlantı kurulunca, kopukken
+   * kaçan olaylar için sayı bir kez buradan tazelenir; sunucu yeniden başladığında kilitli bütün programlar aynı anda
+   * istemesin diye rastgele bir süre beklenir.
+   */
+  private kilitliykenDuyurulariTazele() {
+    if (this.asama !== 'kilitli' || this.duyuruZamanlayici) return;
+    this.duyuruZamanlayici = setTimeout(() => {
+      this.duyuruZamanlayici = null;
+      if (this.asama !== 'kilitli') return;
+      this.duyurular().then(() => this.yay({ t: 'duyuru' }), yutVeKaydet('duyuru sayısı'));
+    }, Math.random() * DUYURU_GECIKME_UST);
+  }
 
   /**
-   * Kilit ekranının gösterdikleri. Okunmamış duyuru sayısı ve hesabın öteki bilgisayarları sunucudan sorulur (bağlantı
-   * yoksa son bilinen sayı, bilgisayar bilinmiyor); ad, vakıf ve fotoğraf son bilinen profilden. Yalnızca sayılar
-   * gider: kimden geldiği, metni, hatırlatıcının başlığı PIN'den sonra görünür.
+   * Kilit ekranının gösterdikleri. Hesabın öteki bilgisayarları sunucudan sorulur (bağlantı yoksa bilinmiyor); okunmamış
+   * duyuru sayısı bellekteki sayıdır (bkz. okunmamisDuyuruKumesi); ad, vakıf ve fotoğraf son bilinen profilden. Yalnızca
+   * sayılar gider: kimden geldiği, metni, hatırlatıcının başlığı PIN'den sonra görünür.
    */
   async kilitBilgisi(bostaDk: number): Promise<KilitBilgisi> {
     const ben = this.ben;
@@ -256,12 +285,7 @@ export class Cekirdek extends EventEmitter<{
         return null;
       }
     };
-    const [duyurular, cihazlar, foto] = await Promise.all([
-      bagli ? dene(() => this.sunucu.duyurular()) : null,
-      bagli ? dene(() => this.sunucu.cihazlarim()) : null,
-      ben ? this.foto(ben.id, ben.foto) : null,
-    ]);
-    if (duyurular) this.okunmamisDuyuru = duyurular.filter((d) => !d.okundu).length;
+    const [cihazlar, foto] = await Promise.all([bagli ? dene(() => this.sunucu.cihazlarim()) : null, ben ? this.foto(ben.id, ben.foto) : null]);
     // Geçmiş, en son kullanılan öteki bilgisayardan gelir.
     const digerleri = (cihazlar ?? [])
       .filter((c) => !c.bu)
@@ -292,6 +316,8 @@ export class Cekirdek extends EventEmitter<{
   async pinOlustur(pin: string) {
     const kimlik = this.kimlik;
     if (!kimlik || kimlik.pin) throw new Error('PIN zaten belirlenmiş');
+    // Giriş onaylanmadan PIN belirlenmez: oturum (ve bu bilgisayarda saklanan geçmiş; bkz. emanetiSonuclandir) ancak onaydan sonra açılır.
+    if (kimlik.onay_bekliyor) throw new Error('Giriş henüz onaylanmadı');
     const hata = pinUygunsuz(pin);
     if (hata) throw new Error(hata);
     kimlik.pin = pinOzeti(pin);
@@ -343,6 +369,9 @@ export class Cekirdek extends EventEmitter<{
 
   private async kilidiAc() {
     this.kilitAcik = true;
+    // Kilit açılınca duyuru listesini pencere kendisi ister: kilitliyken kurulan tazeleme beklemez.
+    if (this.duyuruZamanlayici) clearTimeout(this.duyuruZamanlayici);
+    this.duyuruZamanlayici = null;
     try {
       if (!this.oturum) await this.oturumuAc();
     } catch (e) {
@@ -489,7 +518,10 @@ export class Cekirdek extends EventEmitter<{
       await hazir;
       // Az önce kaldırılan hesabın dosyaları silinirken yenisi yazılmasın.
       await this.temizlik;
-      const yerel_anahtar = yerelAnahtarUret();
+      // Bu bilgisayarda oturumu kapanmış bir hesabın geçmişi duruyorsa (emanet) onun anahtarı kullanılır: giriş yapan
+      // aynı kişiyse geçmişi bu anahtarla geri açılır. Kim olduğu ancak sunucunun yanıtıyla belli olur, karar giriş
+      // onaylanıp oturum ilk açıldığında verilir (bkz. emanetiSonuclandir).
+      const yerel_anahtar = (await emanetOku())?.yerel_anahtar ?? yerelAnahtarUret();
       // Signal kimliği bu cihazda üretilir; sunucuya yalnızca açık anahtarlar gider.
       const { paket } = await SignalDepo.yeni(signalYolu(), yerel_anahtar);
       const y = await Ag.acik<KayitYanit>(this.adres, yol, { ...istek, cihaz_adi: hostname().slice(0, 100), paket });
@@ -577,12 +609,13 @@ export class Cekirdek extends EventEmitter<{
    * Bu bilgisayardaki hesabı ve verisini siler. Kaldırma isteği sürerken sunucu soketi "cihaz iptal" koduyla kapatır:
    * iki yol da buraya gelir, hangisinin önce geleceği belli değildir. İkincisi yeni temizlik başlatmaz, süreni bekler.
    */
-  private yerelTemizle(): Promise<void> {
-    if (this.kimlik) this.temizlik = this.yereliSil();
+  private yerelTemizle(emanet?: Emanet): Promise<void> {
+    if (this.kimlik) this.temizlik = this.yereliSil(emanet);
     return this.temizlik;
   }
 
-  private async yereliSil() {
+  /** `emanet`: oturum süresi dolduğu için kapandı; geçmiş silinmez, anahtarı emanete yazılır (bkz. depo.ts → Emanet). */
+  private async yereliSil(emanet?: Emanet) {
     this.onayBeklemeyiBitir();
     const hatirlatici = this.oturum?.hatirlatici;
     this.oturum?.ag.kapat();
@@ -601,14 +634,55 @@ export class Cekirdek extends EventEmitter<{
     this.fotolar.clear();
     // Süren hatırlatıcı yazması biter, yenisi başlamaz: dosya silindikten sonra yeniden oluşmasın.
     await hatirlatici?.kapat();
+    // Emanet varken kimlikSil geçmişe, hatırlatıcılara ve saklı listeye dokunmaz. Önce emanet yazılır: yazılamazsa
+    // hiçbir şey silinmez, program yeniden açılınca aynı yanıtı alıp yeniden dener.
+    if (emanet) await emanetYaz(emanet);
     await kimlikSil();
     // Önbellekteki fotoğraflar da bu kullanıcının verisidir. Silinemezse kimlik yine silinmiş kalır.
     await onbellegiTemizle().catch(yutVeKaydet('önbellek temizliği'));
     this.yay({ t: 'asama', asama: this.asama });
   }
 
-  private async oturumuAc() {
+  /**
+   * Emanet (bkz. depo.ts → Emanet), girişten sonra oturum ilk açılırken sonuçlanır: giriş onaylanmış, hesabın kimin
+   * olduğu kesinleşmiştir. Aynı kişiyse geçmişi, hatırlatıcıları ve saklı listesi olduğu gibi kalır (anahtarı girişte
+   * alındı); başkasıysa önceki kişinin verisi silinir. Onay beklerken vazgeçilen ya da reddedilen giriş buraya gelmez:
+   * emanet durur, sahibi sonra yeniden giriş yapabilir. Dosyalar okunmadan önce çalışır: başkası öncekinin verisini açamaz.
+   */
+  private async emanetiSonuclandir(kimlik: Kimlik) {
+    if (!emanetVar()) return;
+    const e = await emanetOku();
+    await emanetSil(e?.kullanici_id !== kimlik.kullanici_id || e.yerel_anahtar !== kimlik.yerel_anahtar);
+  }
+
+  /**
+   * Bu bilgisayarda oturumu kapanmış bir hesabın saklanan geçmişi var mı (giriş ekranı haber verir). `sil`: kullanıcı
+   * yeniden giriş yapmayacak, saklananlar silinsin. Yalnızca bu bilgisayarda hesap yokken silinir.
+   */
+  async saklanan(sil?: boolean): Promise<boolean> {
+    // Oturum az önce kapandıysa emanet yazılırken sorulmuş olabilir: süren temizlik beklenir.
+    await this.temizlik;
+    if (sil) {
+      if (this.kimlik || this.girisSuruyor) throw new Error('Bu bilgisayarda zaten bir hesap var');
+      await emanetSil(true);
+    }
+    return emanetVar();
+  }
+
+  private oturumAcilisi: Promise<void> | null = null;
+  /**
+   * Oturumu açar; açılış sürerken gelen ikinci istek aynı açılışı bekler. Açılış birkaç saniye sürebilir (Signal durumu ve
+   * bütün sohbet dosyaları okunur) ve program açılırken başlar: kullanıcı o sırada PIN girerse ikinci bir oturum (ikinci
+   * bağlantı, ikinci Signal deposu, ikinci geçmiş önbelleği) açılırdı; iki bağlantı birbirini düşürür, iki depo aynı
+   * dosyalara yazardı.
+   */
+  private oturumuAc(): Promise<void> {
+    return (this.oturumAcilisi ??= this.oturumuKur().finally(() => (this.oturumAcilisi = null)));
+  }
+
+  private async oturumuKur(): Promise<void> {
     const kimlik = this.acikKimlik;
+    await this.emanetiSonuclandir(kimlik);
     const gecmis = new Gecmis(gecmisDizini(), kimlik.yerel_anahtar);
     let signal: SignalDepo;
     try {
@@ -656,11 +730,13 @@ export class Cekirdek extends EventEmitter<{
     hatirlatici.hazirla().then(() => this.hatirlaticiEsitle(true), yutVeKaydet('hatırlatıcılar'));
     // Sunucuya ulaşılamasa da sohbetler ve son bilinen kişiler görünür; bağlanınca liste sunucudan yenilenir.
     await this.sakliListeyiYukle().catch(yutVeKaydet('saklı liste'));
+    await this.okunmamislariKur().catch(yutVeKaydet('okunmamışlar'));
     ag.on('mesaj', (m) => this.sunucudanGeldi(mesaj, m));
     ag.on('bagli', () => {
       this.yay({ t: 'baglanti', bagli: true });
       this.yenile().catch(yutVeKaydet('liste yenileme'));
       mesaj.baglandi();
+      this.kilitliykenDuyurulariTazele();
       this.etkinBildir();
       this.hatirlaticiEsitle(true);
       // Yeni bağlantı sunucuda "kullanılıyor" sayılır; bu bilgisayar boştaysa yeniden bildirilir.
@@ -670,6 +746,18 @@ export class Cekirdek extends EventEmitter<{
     ag.on('koptu', () => {
       this.yay({ t: 'baglanti', bagli: false });
       this.baglantiAni(kimlik, null).catch(yutVeKaydet('bağlantı anı'));
+    });
+    ag.on('oturum_suresi', () => {
+      // Bu bilgisayar uzun süredir açılmadığı için sunucu oturumunu kapattı (bakım temizliği). Yeniden giriş gerekir ama
+      // buradaki geçmiş ve hatırlatıcılar silinmez: sunucuda yedekleri yoktur, tek bilgisayarı olan için geri gelmezdi.
+      if (this.ag !== ag) return;
+      this.genelBildirim(
+        'Oturumunuz kapandı',
+        'Bu bilgisayarda Köprü uzun süredir açılmadığı için oturumunuz kapandı. Yeniden giriş yapın; mesaj geçmişiniz ve hatırlatıcılarınız korunur.',
+        undefined,
+        true,
+      );
+      this.yerelTemizle({ kullanici_id: kimlik.kullanici_id, yerel_anahtar: kimlik.yerel_anahtar }).catch(yutVeKaydet('süresi dolan oturum'));
     });
     ag.on('oturum_gecersiz', () => {
       // Cihaz başka yerden kaldırıldı ya da kişi vakıftan çıkarıldı: yeniden giriş gerekir.
@@ -721,6 +809,20 @@ export class Cekirdek extends EventEmitter<{
       if (son) this.kisiler.ozetAyarla(id, son);
     }
     return sohbetler;
+  }
+
+  /**
+   * Okunmamış sayılarını geçmişten kurar: hangi mesajın okunduğu geçmişte yazılıdır. Sayı yalnızca bellekte dururken
+   * program her yeniden başladığında (her güncellemede, bütün bilgisayarlarda) "Okunmamış" işaretleri kayboluyordu.
+   * Oturum açılırken, bağlanmadan önce bir kez çalışır; oturum boyunca sayı canlı güncellenir (gelen mesaj artırır,
+   * okuma sıfırlar). Sonradan yeniden hesaplanmaz: süren bir okuma ya da o an gelen mesajla yarışırdı.
+   */
+  private async okunmamislariKur() {
+    for (const id of (await this.gecmis.sohbetIdleri()).slice(0, 200)) {
+      const okunmamis = await this.gecmis.okunmamislar(id).catch(yutVeKaydet(`geçmiş okunamadı (${id})`));
+      if (okunmamis) this.kisiler.okunmamisAyarla(id, okunmamis.length);
+    }
+    this.kisileriYay();
   }
 
   /** Son başarılı yenilemede saklanan profil ve kişiler; kimsenin durumu bilinmediği için herkes çevrimdışı görünür. */
@@ -887,6 +989,7 @@ export class Cekirdek extends EventEmitter<{
           const tur = yeni.hatirlatma ? 'Duyuru hatırlatması' : yeni.onemli ? 'Önemli duyuru' : 'Duyuru';
           this.genelBildirim(`${tur}: ${yeni.yazan}`, yeni.metin, 'Yeni duyuru');
         }
+        this.okunmamisDuyuruKumesi = okunmamisUygula(this.okunmamisDuyuruKumesi, degisim);
         return this.yay(degisim);
       }
       case 'grup_degisti':
