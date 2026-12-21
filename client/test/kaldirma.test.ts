@@ -50,6 +50,9 @@ describe('kaldirmaBilgisi', () => {
 
   it('müdürün ve yöneticinin girişine Köprü yönetimi, kurucununkine yalnızca sunucu karar verir', () => {
     expect(kaldirmaBilgisi(hesap({ mudur: true }), [BU], SIMDI)).toMatchObject({ karar: 'yonetim', yetki: null });
+    // Vakıf sorumlusunun başvurusuna da Köprü yönetimi karar verir; sorumluluk yeni bilgisayara geçmez.
+    expect(kaldirmaBilgisi(hesap({ vakif_sorumlusu: true }), [BU], SIMDI)).toMatchObject({ karar: 'yonetim', yetki: 'Vakıf sorumlusu' });
+    expect(kaldirmaBilgisi(hesap({ vakif_sorumlusu: true, yetki: GENEL }), [BU], SIMDI).yetki).toBe('Genel yönetici');
     const duyuru: Yetki = { kurucu: false, duyuru: true, uyelik: false, iller: null };
     expect(kaldirmaBilgisi(hesap({ yetki: duyuru }), [BU], SIMDI)).toMatchObject({ karar: 'yonetim', yetki: 'Duyuru sorumlusu' });
     // Deniz: Çayırova müdürü ve genel yönetici.

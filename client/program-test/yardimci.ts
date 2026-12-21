@@ -21,8 +21,10 @@ const ISTEMCI = resolve(import.meta.dirname, '..');
 
 export interface Sunucu {
   adres: string;
-  /** Deneme vakfına tek kullanımlık davet kodu. */
-  davet(mudur?: boolean): Promise<string>;
+  /**
+   * Tek kullanımlık davet kodu: Deneme vakfına ya da (`vakif: 'yenikent'`) aynı ildeki, müdürü olmayan Yenikent vakfına.
+   */
+  davet(mudur?: boolean, vakif?: 'deneme' | 'yenikent'): Promise<string>;
   /** Hesabı (ad, soyad büyük harfle) genel yönetici yapar; program yeni yetkiyi bir sonraki açılışında görür. */
   yoneticiYap(ad: string, soyad: string): Promise<void>;
   kapat(): Promise<void>;
@@ -38,9 +40,11 @@ export async function sunucuBaslat(): Promise<Sunucu> {
   const { app } = await uygulamaKur(db, { tcSirri: SIR, dosyaDizini: dizin, fotoDizini: join(dizin, 'fotolar'), kayitSiniri: 1000, basvuruSiniri: 1000 });
   await app.listen({ host: '127.0.0.1', port: 0 });
   const vakifId = await vakifOlustur(db, 'DENEME', 'Merkez', 'Ankara');
+  const yenikentId = await vakifOlustur(db, 'YENİKENT', 'Sincan', 'Ankara');
   return {
     adres: `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`,
-    davet: async (mudur = false) => (await davetOlustur(db, SIR, { vakifId, olusturanId: null, mudur })).kod,
+    davet: async (mudur = false, vakif = 'deneme') =>
+      (await davetOlustur(db, SIR, { vakifId: vakif === 'deneme' ? vakifId : yenikentId, olusturanId: null, mudur })).kod,
     yoneticiYap: async (ad, soyad) => {
       await db.query('UPDATE kullanici SET yonetici = true, y_duyuru = true, y_uyelik = true, y_iller = NULL WHERE ad = $1 AND soyad = $2', [ad, soyad]);
     },
@@ -224,7 +228,7 @@ export async function temizle() {
 /* ---------- Arayüz adımları ---------- */
 
 /** PIN'i ekrandaki tuş takımından yazar. */
-async function pinYaz(s: Page, pin: string) {
+export async function pinYaz(s: Page, pin = PIN) {
   for (const rakam of pin) await s.getByRole('button', { name: rakam, exact: true }).click();
 }
 

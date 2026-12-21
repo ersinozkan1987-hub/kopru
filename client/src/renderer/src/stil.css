@@ -899,6 +899,12 @@ select.girdi:invalid { color: var(--pasif); }
 .davet-satir, .uye-satir { background: var(--zemin); padding: 8px 8px 8px 12px; }
 .davet-satir code { font-family: ui-monospace, Consolas, monospace; font-size: 14px; font-weight: 600; letter-spacing: 0.06em; }
 .uye-satir .ikon-dugme:hover { background: var(--kart); }
+/* Vakıf yönetiminde üye satırı: düğmeler adın yanına sığmazsa adın altına iner; ad kırpılıp kaybolmaz. */
+.uye-kisi { flex-wrap: wrap; row-gap: 6px; }
+.uye-kisi > .satir-orta { flex: 1 1 150px; min-width: 150px; }
+.uye-islemleri { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
+.uye-islemleri:empty { display: none; }
+.sorumlu-isaret { color: var(--vurgu-koyu); font-weight: 600; }
 .davet-kodu { user-select: text; text-align: center; font-family: ui-monospace, Consolas, monospace; font-size: 28px; font-weight: 800; letter-spacing: 0.12em; padding: 14px 8px; border-radius: 14px; background: var(--vurgu-acik); color: var(--vurgu-koyu); }
 .yonetim-govde > * { flex-shrink: 0; }
 /* Köprü yönetimi: ilin sayfasının başı (geri, il adı, özet) ve katlanmış iller. */

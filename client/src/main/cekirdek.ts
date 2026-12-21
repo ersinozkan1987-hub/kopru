@@ -575,6 +575,14 @@ export class Cekirdek extends EventEmitter<{
     return { ok: true };
   }
 
+  /** Vakıf sorumlusu atar ya da sorumluluğu kaldırır. Önce PIN doğrulanır. */
+  async sorumluAyarla(uyeId: number, sorumlu: boolean, pin: string, vakifId?: number): Promise<PinSonucu> {
+    const r = await this.pinDenetle(pin);
+    if (!r.ok) return r;
+    await this.sunucu.sorumluAyarla(uyeId, sorumlu, vakifId);
+    return { ok: true };
+  }
+
   async kosulKabul() {
     await this.bagliAg.istek('/api/kosul', 'POST');
     await this.benYenile();

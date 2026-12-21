@@ -299,6 +299,11 @@ export interface Ben extends Kisi {
   durum_mesaji: string;
   /** Vakıf müdürü: başvuruları onaylar, davet kodu üretir, üyeleri yönetir. */
   mudur: boolean;
+  /**
+   * Vakıf sorumlusu: müdürü Köprü'de olmayan vakıfta Köprü yönetiminin atadığı personel; vakıf yönetimini müdür gibi
+   * kullanır, kendi ünvanıyla görünür. Bu alanı bilmeyen sunucu ve eski kayıtlı profil göndermez.
+   */
+  vakif_sorumlusu?: boolean;
   /** Herhangi bir yönetici yetkisi var (ayrıntısı `yetki`). */
   yonetici: boolean;
   /**
@@ -309,6 +314,9 @@ export interface Ben extends Kisi {
   /** Kabul ettiği metin sürümü (bkz. KOSUL_SURUM); bu alanı bilmeyen eski kayıtlı listede yoktur. */
   kosul?: number;
 }
+
+/** Vakfın yetkilisi: müdürü ya da vakıf sorumlusu; vakıf yönetimini açar, vakfına duyuru yazar. */
+export const vakifYetkilisi = (b: Pick<Ben, 'mudur' | 'vakif_sorumlusu'> | null | undefined) => !!(b?.mudur || b?.vakif_sorumlusu);
 
 export type Olay =
   | { t: 'asama'; asama: Asama }
@@ -417,6 +425,11 @@ export interface Api {
   yoneticiAyarla(id: number, sablon: YoneticiSablonu | null, iller: string[], pin: string): Promise<PinSonucu>;
   /** Üyeyi müdür yapar ya da müdürlüğünü alır (alırken yeni ünvanı verilir). */
   mudurAyarla(vakifId: number, uyeId: number, mudur: boolean, unvan?: Unvan): Promise<void>;
+  /**
+   * Vakıf sorumlusu atar (yönetici, müdürü olmayan vakıfta) ya da sorumluluğu kaldırır (yönetici ya da vakfın müdürü).
+   * PIN ister. `vakifId`: yönetici olarak seçilen vakıf; müdür kendi vakfı için vermez.
+   */
+  sorumluAyarla(uyeId: number, sorumlu: boolean, pin: string, vakifId?: number): Promise<PinSonucu>;
   /* Gruplar. Vakıf grubu yönetilmez; serbest grubu yöneticisi yönetir. */
   /** Üyesi değilsem null. */
   grup(grupId: number): Promise<GrupAyrinti | null>;
@@ -579,7 +592,7 @@ export const KANALLAR = [
   'guvenlikNumarasi', 'bekleme', 'cihazIstekleri', 'cihazOnayla', 'cihazReddet', 'cihazlarim', 'yeniCihazlar', 'cihazlariTanidim', 'cihazKapat', 'gecmisAktar', 'ifadeBirak',
   'mesajDuzenle', 'mesajSil', 'herkestenSil', 'mesajIlet', 'sessizeAl', 'vakifAra', 'saklanan', 'kodKullan', 'vakifDegistir', 'basvurum', 'basvurudanVazgec', 'yonetim',
   'basvuruOnayla', 'basvuruReddet', 'davetUret', 'davetIptal', 'uyeDuzelt', 'uyeCikar',
-  'yoneticiVakiflar', 'yoneticiOzet', 'mudurAyarla', 'grup', 'eskiGrup', 'grupOlustur', 'grupAdDegistir', 'grupUyeEkle', 'grupUyeCikar',
+  'yoneticiVakiflar', 'yoneticiOzet', 'mudurAyarla', 'sorumluAyarla', 'grup', 'eskiGrup', 'grupOlustur', 'grupAdDegistir', 'grupUyeEkle', 'grupUyeCikar',
   'duyurular', 'duyuruYaz', 'duyuruOkundu', 'duyuruSil', 'duyuruDosyaSec', 'duyuruDosyaKaydet', 'duyuruOkudum', 'duyuruOy', 'duyuruSabitle', 'duyuruOkuma', 'duyuruDuzenle', 'baglantiAc',
   'duyuruIller', 'duyuruKitle', 'duyuruBitis', 'duyuruHatirlat',
   'yoneticiler', 'yoneticiAyarla',

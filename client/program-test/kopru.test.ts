@@ -21,6 +21,7 @@ import {
   kisiSatiri,
   mesajYaz,
   pencereyiKapat,
+  pinYaz,
   programAc,
   sohbetAc,
   sunucuBaslat,
@@ -972,12 +973,12 @@ describe('kodsuz başvuru', () => {
     await s.getByPlaceholder('Vakıf, ilçe ya da il yazın').fill('deneme');
     await s.getByRole('option', { name: /Deneme SYDV/ }).click();
     // Başvurmadan önce başvurunun kime gideceği yazar.
-    await s.getByText('Başvurunuz müdürünüze gider').waitFor();
+    await s.getByText('Başvurunuz vakfınıza gider').waitFor();
     await s.getByRole('checkbox').check();
     await s.getByRole('button', { name: 'Başvur' }).click();
 
-    await s.getByRole('heading', { name: 'Başvurunuz müdür onayında' }).waitFor();
-    await s.getByRole('list', { name: 'Başvurunun aşamaları' }).locator('[aria-current="step"]', { hasText: 'Müdür onayı bekleniyor' }).waitFor();
+    await s.getByRole('heading', { name: 'Başvurunuz vakfınızın onayında' }).waitFor();
+    await s.getByRole('list', { name: 'Başvurunun aşamaları' }).locator('[aria-current="step"]', { hasText: 'Vakfınızın onayı bekleniyor' }).waitFor();
     // Vazgeçen kişi kayıt ekranının başına döner.
     await s.getByRole('button', { name: 'Vazgeç' }).click();
     await s.getByRole('button', { name: 'Başlayalım' }).waitFor();
@@ -1222,6 +1223,63 @@ describe('Köprü yönetimi', () => {
     await il.click();
     await vakif.click();
     await kerem.ana.getByRole('dialog', { name: 'Vakıf yönetimi' }).waitFor();
+  });
+
+  it('müdürü olmayan vakfa vakıf sorumlusu atanır; sorumlu vakfı yönetir, müdür katılınca sorumluluğu kaldırır', async () => {
+    const ali = await programAc(sunucu);
+    await kayitOl(ali, { tc: tc(11), ad: 'Ali', soyad: 'Deneme', kod: await sunucu.davet(false, 'yenikent') });
+
+    // Yönetici Yenikent'i arayıp açar: müdür yok, personeli sorumlu yapabilir.
+    const yonetim = kerem.ana.getByRole('dialog', { name: 'Vakıf yönetimi' });
+    await kerem.ana.keyboard.press('Escape');
+    await yonetim.waitFor({ state: 'detached' });
+    const panel = kerem.ana.getByRole('dialog', { name: 'Köprü yönetimi' });
+    await panel.getByPlaceholder('Vakıf, ilçe ya da il yazın').fill('yenikent');
+    await panel.getByRole('button', { name: /^Yenikent SYDV/ }).click();
+    await yonetim.getByText('Bu vakfın müdürü Köprü’de değil').waitFor();
+    const aliSatiri = yonetim.locator('.uye-satir', { hasText: 'Ali' });
+    await aliSatiri.getByRole('button', { name: 'Sorumlu yap' }).click();
+    await kerem.ana.getByRole('dialog', { name: 'PIN' }).waitFor();
+    await pinYaz(kerem.ana);
+    await aliSatiri.getByText('Vakıf sorumlusu', { exact: true }).waitFor();
+    // Kişi kendi ünvanıyla görünür.
+    expect(await aliSatiri.innerText()).toContain('Büro Görevlisi');
+    await deneGorseli(kerem.ana, 'vakif-sorumlusu-atama');
+
+    // Sorumlunun programına Vakıf yönetimi gelir; davet kodu üretir.
+    await ali.ana.getByRole('button', { name: 'Ayarlar', exact: true }).click();
+    await ali.ana.getByRole('button', { name: /Vakıf yönetimi/ }).click();
+    const aliYonetim = ali.ana.getByRole('dialog', { name: 'Vakıf yönetimi' });
+    await aliYonetim.getByText('başvuruları vakıf sorumlusu olarak onaylıyorsunuz').waitFor();
+    await aliYonetim.getByRole('button', { name: 'Yeni davet kodu' }).click();
+    await ali.ana.getByRole('dialog', { name: 'Yeni davet kodu' }).getByRole('button', { name: 'Tamam' }).click();
+    await deneGorseli(ali.ana, 'vakif-sorumlusu');
+    await ali.ana.keyboard.press('Escape');
+    await aliYonetim.waitFor({ state: 'detached' });
+
+    // Müdür katılır: sorumluyu listede görür ve sorumluluğunu kaldırır.
+    const nur = await programAc(sunucu);
+    await kayitOl(nur, { tc: tc(12), ad: 'Nur', soyad: 'Deneme', kod: await sunucu.davet(true, 'yenikent') });
+    await nur.ana.getByRole('button', { name: 'Ayarlar', exact: true }).click();
+    await nur.ana.getByRole('button', { name: /Vakıf yönetimi/ }).click();
+    const nurYonetim = nur.ana.getByRole('dialog', { name: 'Vakıf yönetimi' });
+    await nurYonetim.getByText('Köprü yönetiminin atadığı personeldir').waitFor();
+    const aliSatiriMudurde = nurYonetim.locator('.uye-satir', { hasText: 'Ali' });
+    await aliSatiriMudurde.getByText('Vakıf sorumlusu', { exact: true }).waitFor();
+    // Müdür, sorumlunun bilgisini düzeltemez ve onu çıkaramaz (önce sorumluluğu kaldırılır).
+    expect(await aliSatiriMudurde.getByRole('button', { name: /bilgilerini düzelt|vakıftan çıkar/ }).count()).toBe(0);
+    await deneGorseli(nur.ana, 'vakif-sorumlusu-mudur');
+    await aliSatiriMudurde.getByRole('button', { name: 'Sorumluluğu kaldır' }).click();
+    await nur.ana.getByRole('dialog', { name: 'PIN' }).waitFor();
+    await pinYaz(nur.ana);
+    await aliSatiriMudurde.getByText('Vakıf sorumlusu', { exact: true }).waitFor({ state: 'detached' });
+
+    // Sorumluluğu kalkan kişinin Ayarlar'ından Vakıf yönetimi kalkar.
+    const ayarlar = ali.ana.getByRole('dialog', { name: 'Ayarlar' });
+    if ((await ayarlar.count()) === 0) await ali.ana.getByRole('button', { name: 'Ayarlar', exact: true }).click();
+    await ayarlar.waitFor();
+    await expect.poll(() => ayarlar.getByRole('button', { name: /Vakıf yönetimi/ }).count()).toBe(0);
+    await Promise.all([ali.kapat(), nur.kapat()]);
   });
 
   afterAll(() => kerem?.kapat());

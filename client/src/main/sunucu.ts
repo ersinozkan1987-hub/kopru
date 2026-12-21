@@ -117,6 +117,10 @@ export class SunucuIstekleri {
     await this.ag().istek(this.yonetimYolu(`/api/uye/${uyeId}/mudur`, vakifId), 'POST', { mudur, unvan });
   }
 
+  async sorumluAyarla(uyeId: number, sorumlu: boolean, vakifId?: number) {
+    await this.ag().istek(this.yonetimYolu(`/api/uye/${uyeId}/sorumlu`, vakifId), 'PUT', { sorumlu });
+  }
+
   yoneticiVakiflar(q: string, il?: string) {
     const ilde = il === undefined ? '' : `&il=${encodeURIComponent(il)}`;
     return this.ag().istek<YoneticiOzeti>(`/api/yonetici/vakiflar?q=${encodeURIComponent(q)}${ilde}`);

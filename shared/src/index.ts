@@ -88,6 +88,13 @@ export type BasvuruBilgi = z.infer<typeof BasvuruBilgiSema>;
 export const MudurAyarSema = z
   .object({ mudur: z.boolean(), unvan: z.enum(UYE_UNVANLARI).optional() })
   .refine((g) => g.mudur || g.unvan !== undefined, 'Ünvan seçin');
+/**
+ * Vakıf sorumlusu atar (`true`) ya da sorumluluğu kaldırır. Atamayı Köprü yöneticisi müdürü Köprü'de olmayan vakıfta yapar;
+ * kaldırmayı yönetici ya da vakfın müdürü yapar.
+ */
+export const SorumluAyarSema = z.object({ sorumlu: z.boolean() });
+/** Vakıf sorumlusunun görünen adı (kişi kendi ünvanıyla görünür; bu ad yalnızca yetkisini anlatan etikettir). */
+export const SORUMLU_ADI = 'Vakıf sorumlusu';
 /** Yönetici: listede olmayan vakfı ekler. */
 export const VakifOlusturSema = z.object({ ad: adSema, ilce: adSema, il: adSema });
 
@@ -165,17 +172,23 @@ export interface KayitYanit {
   /**
    * Cihaz henüz kullanılamıyor: onaylanana kadar mesaj alamaz, anahtarları yayımlanmaz.
    * - cihaz: hesabın çalışan başka bir cihazı var; o cihazdan onaylanır. Kod iki ekranda gösterilir.
-   * - mudur: başvuru vakıf müdürünün onayını bekliyor.
+   * - mudur: başvuru vakıf müdürünün ya da vakıf sorumlusunun onayını bekliyor.
    */
   onay_bekliyor?: boolean;
-  /** mudur: vakfın müdürü onaylar; yonetici: müdürlük başvurusu ya da müdürü olmayan vakıf, Köprü yönetimi onaylar. */
+  /**
+   * mudur: vakfın müdürü ya da vakıf sorumlusu onaylar; yonetici: müdürlük başvurusu ya da ikisi de olmayan vakıf, Köprü
+   * yönetimi onaylar.
+   */
   bekleyen?: 'cihaz' | 'mudur' | 'yonetici';
   onay_kodu?: string;
 }
 
 /** Giriş ekranındaki vakıf araması (oturumsuz). */
 export interface VakifSecenegi extends Vakif {
-  /** Başvuruyu onaylayacak müdür var mı; yoksa başvuru yöneticiye düşer. */
+  /**
+   * Başvuruyu vakıf içinden onaylayan var mı: müdür ya da vakıf sorumlusu; yoksa başvuru yöneticiye düşer. Ad eski
+   * programlar için değişmedi.
+   */
   mudur_var: boolean;
 }
 
@@ -208,6 +221,8 @@ export interface Uye {
   soyad: string;
   unvan: string;
   mudur: boolean;
+  /** Vakıf sorumlusu (müdürü Köprü'de olmayan vakıfta müdürün işlerini yapar); 0.1.95 ve öncesinin sunucusu göndermez. */
+  sorumlu?: boolean;
 }
 
 export interface YonetimOzeti {
@@ -222,6 +237,8 @@ export interface YonetimOzeti {
 /** Köprü yöneticisinin gördüğü vakıf satırı. */
 export interface YoneticiVakif extends Vakif {
   mudur: number;
+  /** Vakıf sorumlusu sayısı (müdür yokken başvurulara onlar bakar). */
+  sorumlu?: number;
   uye: number;
   basvuru: number;
   /** Bu yöneticinin kararını bekleyen başvurular: müdürlük başvuruları, müdürü olmayan vakfın başvuruları, hesap devri ve yetkili hesap. */

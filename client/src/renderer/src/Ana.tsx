@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CIHAZ_UST, DERECE, DURUM_ADI, DURUMLAR, KOSUL_SURUM, yetkiDerecesi, type Durum } from '@sydv/shared';
 import type { CihazIstegi, Duyuru, YonetimOzeti } from '@sydv/shared';
-import { DUYURU_GECIKME_UST, okunmamisDuyurular, okunmamisUygula, type Ben, type KisiListesi as Liste, type YeniSurum } from '../../ortak';
+import { DUYURU_GECIKME_UST, okunmamisDuyurular, okunmamisUygula, vakifYetkilisi, type Ben, type KisiListesi as Liste, type YeniSurum } from '../../ortak';
 import { vadesiGelenler, type Hatirlatici } from '../../hatirlatma';
 import { api, hataMetni } from './api';
 import { Ikon } from './Ikon';
@@ -31,10 +31,10 @@ export function Ana() {
   // Hesaba başka yerden eklenen bilgisayarlar: kullanıcı "tanıyorum" diyene ya da oturumunu kapatana kadar uyarı durur.
   const [yeniCihazlar, setYeniCihazlar] = useState<number[]>([]);
   const [bilgisayarlar, setBilgisayarlar] = useState(false);
-  // Müdürde: vakıf yönetimi özeti (bekleyen başvuru sayısı ana ekranda da görünür).
+  // Müdürde ve vakıf sorumlusunda: vakıf yönetimi özeti (bekleyen başvuru sayısı ana ekranda da görünür).
   const [ozet, setOzet] = useState<YonetimOzeti | null>(null);
   const [yonetim, setYonetim] = useState(false);
-  const mudur = !!ben?.mudur;
+  const mudur = vakifYetkilisi(ben);
   const ozetYenile = useCallback(() => api.yonetim().then(setOzet), []);
   useEffect(() => {
     if (!mudur) return (setOzet(null), setYonetim(false));
@@ -270,7 +270,7 @@ export function Ana() {
       {yoneticilerPaneli && ben?.yetki && yetkiDerecesi(ben.yetki) >= DERECE.genel && (
         <Yoneticiler derece={yetkiDerecesi(ben.yetki)} kapat={() => setYoneticilerPaneli(false)} />
       )}
-      {yonetim && ozet && <Yonetim ozet={ozet} yenile={ozetYenile} kapat={() => setYonetim(false)} />}
+      {yonetim && ozet && <Yonetim ozet={ozet} yenile={ozetYenile} kapat={() => setYonetim(false)} benMudur={!!ben?.mudur} />}
       {duyuruPaneli && ben && <Duyurular ben={ben} liste={duyurular} yenile={duyuruYenile} kapat={() => setDuyuruPaneli(false)} />}
       {onay === 'kaldir' && <KaldirOnayi ben={ben} kapat={onayKapat} />}
       {ben?.kosul !== undefined && ben.kosul < KOSUL_SURUM && <MetinKabul />}

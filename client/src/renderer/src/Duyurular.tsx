@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import { DUYURU_EN_UZUN_GUN, DUYURU_HATIRLATMA_SAAT, DUYURU_UST, DUYURU_VARSAYILAN_GUN, type Duyuru, type DuyuruOkuma } from '@sydv/shared';
-import type { Ben } from '../../ortak';
+import { vakifYetkilisi, type Ben } from '../../ortak';
 import { api, hataMetni } from './api';
 import { baslikAyir, baslikliMetin, duyuruSonGunu, duzMetin, gunFarki, gunSonra, katla, tarihGirdisi, zamanEtiketi } from './bicim';
 import {
@@ -27,13 +27,13 @@ type Ekran = { t: 'liste' } | { t: 'detay'; id: number } | { t: 'okuma'; id: num
 type Suzgec = 'tumu' | 'okunmamis' | 'onay' | 'sabit';
 
 /**
- * Duyurular: Köprü yönetimi herkese, seçtiği ünvanlara ya da seçtiği vakfa (illerle sınırlayarak), müdür kendi vakfına
- * yazar; diğerleri yalnızca okur. Gelenler bir gelen kutusu gibidir: duyuru açılınca okundu sayılır ("okudum" onayı
- * istenen hariç, ona kişi kendisi basar). Yazan kişi "Gönderdiklerim"de kaçının okuduğunu görür; kimin okuduğuna bakar,
+ * Duyurular: Köprü yönetimi herkese, seçtiği ünvanlara ya da seçtiği vakfa (illerle sınırlayarak), müdür ve vakıf
+ * sorumlusu kendi vakfına yazar; diğerleri yalnızca okur. Gelenler bir gelen kutusu gibidir: duyuru açılınca okundu
+ * sayılır ("okudum" onayı istenen hariç, ona kişi kendisi basar). Yazan kişi "Gönderdiklerim"de kaçının okuduğunu görür; kimin okuduğuna bakar,
  * okumayanlara hatırlatır, süreyi değiştirir, düzenler, sabitler ya da kaldırır.
  */
 export function Duyurular({ ben, liste, yenile, kapat }: { ben: Ben; liste: Duyuru[]; yenile: () => Promise<unknown>; kapat: () => void }) {
-  const yazar = !!(ben.yetki?.duyuru || ben.mudur);
+  const yazar = !!ben.yetki?.duyuru || vakifYetkilisi(ben);
   const [ekran, setEkran] = useState<Ekran>({ t: 'liste' });
   const [sekme, setSekme] = useState<'gelen' | 'giden'>('gelen');
   const [suzgec, setSuzgec] = useState<Suzgec>('tumu');

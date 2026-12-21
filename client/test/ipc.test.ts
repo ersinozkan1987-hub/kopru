@@ -22,7 +22,7 @@ const ISLETIM_SISTEMI = ['dosyaKaydet', 'dosyaAc', 'fotografAc', 'baglantiAc', '
 const HESAP_DEGISTIRIR = [
   'kaldir', 'hesapSil', 'pinDegistir', 'pinOlustur', 'cihazOnayla', 'cihazReddet', 'cihazKapat', 'cihazlariTanidim', 'gecmisAktar',
   'kodKullan', 'vakifDegistir', 'basvuruOnayla', 'basvuruReddet', 'davetUret', 'davetIptal', 'uyeDuzelt', 'uyeCikar', 'mudurAyarla',
-  'yoneticiAyarla', 'fotoDegistir', 'fotoKaldir', 'kosulKabul',
+  'sorumluAyarla', 'yoneticiAyarla', 'fotoDegistir', 'fotoKaldir', 'kosulKabul',
 ];
 
 describe('IPC pencere izinleri', () => {

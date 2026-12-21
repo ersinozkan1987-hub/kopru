@@ -296,7 +296,8 @@ const YONETIM: YonetimOzeti = {
   uyeler: [
     { id: 1, ad: 'Ali', soyad: 'YILMAZ', unvan: 'Vakıf Müdürü', mudur: true },
     { id: 3, ad: 'Mehmet', soyad: 'KAYA', unvan: 'Büro Görevlisi', mudur: false },
-    { id: 7, ad: 'Selin', soyad: 'AYDIN', unvan: 'Sosyal Yardım ve İnceleme Görevlisi', mudur: false },
+    // Müdür katılmadan önce Köprü yönetiminin atadığı vakıf sorumlusu: kılavuzda müdürün "Sorumluluğu kaldır"ı görünür.
+    { id: 7, ad: 'Selin', soyad: 'AYDIN', unvan: 'Sosyal Yardım ve İnceleme Görevlisi', mudur: false, sorumlu: true },
   ],
   mudur_atar: true,
 };

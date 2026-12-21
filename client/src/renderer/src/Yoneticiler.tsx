@@ -28,6 +28,8 @@ const ISLEM_ADI: Record<string, string> = {
   yetki_alindi: 'Yetkiyi kaldırdı',
   mudur_yapildi: 'Müdür yaptı',
   mudurluk_alindi: 'Müdürlüğü aldı',
+  sorumlu_yapildi: 'Vakıf sorumlusu yaptı',
+  sorumluluk_alindi: 'Vakıf sorumluluğunu kaldırdı',
   mudur_daveti: 'Müdür daveti üretti',
   basvuru_onay: 'Başvuruyu onayladı',
   basvuru_ret: 'Başvuruyu reddetti',

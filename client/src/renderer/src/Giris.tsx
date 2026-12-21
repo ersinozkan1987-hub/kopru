@@ -372,8 +372,8 @@ function BasvuruAdimlari({ mudur, yonetim }: { mudur: boolean; yonetim: boolean 
   const adimlar = [
     yonetim
       ? { baslik: 'Başvurunuz Köprü yönetimine gider', metin: mudur ? 'Müdürlük başvurularını Köprü yönetimi onaylar.' : 'Vakfınızın müdürü henüz Köprü’de değil; onay gecikebilir.' }
-      : { baslik: 'Başvurunuz müdürünüze gider', metin: 'Köprü’de Vakıf yönetimi bölümünde görür.' },
-    { baslik: `${yonetim ? 'Köprü yönetimi' : 'Müdürünüz'} bilgilerinizi onaylar`, metin: 'Başvurunuz 14 gün bekler.' },
+      : { baslik: 'Başvurunuz vakfınıza gider', metin: 'Vakıf müdürünüz ya da vakıf sorumlusu Köprü’de Vakıf yönetimi bölümünde görür.' },
+    { baslik: `${yonetim ? 'Köprü yönetimi' : 'Vakfınız'} bilgilerinizi onaylar`, metin: 'Başvurunuz 14 gün bekler.' },
     { baslik: 'PIN belirler, kullanmaya başlarsınız', metin: 'Bu pencere kendiliğinden devam eder.' },
   ];
   return (
@@ -503,7 +503,7 @@ function VakifAdimi({
 
 /**
  * Giriş onay bekliyor. Hesabın çalışan başka bir cihazı varsa oradan onaylanır (TC'sini bilen biri başkasının
- * hesabına cihaz ekleyemesin diye; kod iki ekranda da görünür). Yoksa vakıf müdürü onaylar.
+ * hesabına cihaz ekleyemesin diye; kod iki ekranda da görünür). Yoksa vakıf müdürü ya da vakıf sorumlusu onaylar.
  */
 export function OnayBekleniyor() {
   const [bekleme, setBekleme] = useState<Bekleme | null>(null);
@@ -520,12 +520,12 @@ export function OnayBekleniyor() {
       </span>
       <div>
         <h2 style={{ margin: 0, fontSize: 20 }}>
-          {cihaz ? 'Diğer bilgisayarınızdan onaylayın' : yonetici ? 'Başvurunuz Köprü yönetiminde' : 'Başvurunuz müdür onayında'}
+          {cihaz ? 'Diğer bilgisayarınızdan onaylayın' : yonetici ? 'Başvurunuz Köprü yönetiminde' : 'Başvurunuz vakfınızın onayında'}
         </h2>
         <p className="not" style={{ marginTop: 6 }}>
           {cihaz
             ? 'Hesabınız başka bir bilgisayarda açık. Güvenliğiniz için bu girişi oradaki Köprü’den onaylamanız gerekiyor.'
-            : `${yonetici ? 'Köprü yönetimi' : 'Vakıf müdürünüz'} başvurunuzu onayladığında bu ekran kendiliğinden devam eder ve PIN belirlersiniz.`}
+            : `${yonetici ? 'Köprü yönetimi' : 'Vakıf müdürünüz ya da vakıf sorumlusu'} başvurunuzu onayladığında bu ekran kendiliğinden devam eder ve PIN belirlersiniz.`}
         </p>
       </div>
       {bekleme.kod && (
@@ -544,7 +544,7 @@ export function OnayBekleniyor() {
           </li>
           <li className="simdi" aria-current="step">
             <span className="asama-isaret" />
-            {yonetici ? 'Köprü yönetiminin onayı bekleniyor' : 'Müdür onayı bekleniyor'}
+            {yonetici ? 'Köprü yönetiminin onayı bekleniyor' : 'Vakfınızın onayı bekleniyor'}
           </li>
           <li>
             <span className="asama-isaret" />
@@ -561,12 +561,12 @@ export function OnayBekleniyor() {
           </span>
         ) : yonetici ? (
           <span>
-            Müdürlük başvurularını ve müdürü henüz Köprü’de olmayan vakıfların başvurularını <b>Köprü yönetimi</b> onaylar. Bu pencereyi
+            Müdürlük başvurularını ve müdürü ya da vakıf sorumlusu henüz Köprü’de olmayan vakıfların başvurularını <b>Köprü yönetimi</b> onaylar. Bu pencereyi
             kapatabilirsiniz; başvurunuz 14 gün bekler.
           </span>
         ) : (
           <span>
-            Müdürünüze haber verin: Köprü’de <b>Vakıf yönetimi</b> bölümünden onaylar. Bu pencereyi kapatabilirsiniz; başvurunuz 14 gün bekler.
+            Müdürünüze ya da vakıf sorumlusuna haber verin: Köprü’de <b>Vakıf yönetimi</b> bölümünden onaylar. Bu pencereyi kapatabilirsiniz; başvurunuz 14 gün bekler.
           </span>
         )}
       </div>

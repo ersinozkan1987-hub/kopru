@@ -2,6 +2,7 @@ import { useCallback, useState, type FormEvent } from 'react';
 import {
   kodGoster,
   MUDUR_UNVANI,
+  SORUMLU_ADI,
   UNVANLAR,
   UYE_UNVANLARI,
   type Basvuru,
@@ -15,6 +16,7 @@ import { api, hataMetni } from './api';
 import { gunAyYaz } from './bicim';
 import { Ikon } from './Ikon';
 import { HataKutusu, Onay, PanelBasligi, Pencerecik, tamAd, useEsc, useGonderim } from './ortak';
+import { PinPenceresi } from './Pin';
 import { UnvanSecimi, vakifYazi } from './Uyelik';
 
 type UyeUnvani = (typeof UYE_UNVANLARI)[number];
@@ -22,19 +24,38 @@ const gun = (z: string) => gunAyYaz(new Date(z));
 /** Yönetim panelinin alt pencereleri; aynı anda yalnızca biri açık olabilir. */
 type AltPencere =
   | { t: 'onayla' | 'reddet'; basvuru: Basvuru }
-  | { t: 'duzelt' | 'cikar' | 'mudurYap' | 'mudurlukAl'; uye: Uye }
+  | { t: 'duzelt' | 'cikar' | 'mudurYap' | 'mudurlukAl' | 'sorumluYap' | 'sorumlulukAl'; uye: Uye }
   | { t: 'kod'; kod: string; mudur: boolean };
 const uyeUnvani = (u: string): UyeUnvani | '' => ((UYE_UNVANLARI as readonly string[]).includes(u) ? (u as UyeUnvani) : '');
 
 /**
- * Vakıf yönetimi (yalnızca müdür): üyelik başvuruları, davet kodları ve üyeler. Özet ana pencerede tutulur
+ * Vakıf yönetimi (müdür ve vakıf sorumlusu): üyelik başvuruları, davet kodları ve üyeler. Özet ana pencerede tutulur
  * (bekleyen başvuru sayısı orada da gösterilir); her işlemden sonra `yenile` ile tazelenir.
  * `vakifId` verilirse paneli Köprü yöneticisi kullanıyordur: işlemler o vakıf için yapılır, ayrıca müdür
- * belirleyebilir ve müdür daveti üretebilir (il merkezinde yalnızca genel yönetici ve kurucu, bkz. `mudur_atar`).
+ * belirleyebilir ve müdür daveti üretebilir (il merkezinde yalnızca genel yönetici ve kurucu, bkz. `mudur_atar`);
+ * müdürü Köprü'de olmayan vakfa vakıf sorumlusu atar. Vakıf sorumluluğunu yönetici ya da vakfın müdürü (`benMudur`)
+ * kaldırır; sorumlunun bilgisini düzeltmek ve onu çıkarmak yalnızca yöneticinindir (müdürle aynı derecededir).
  */
-export function Yonetim({ ozet, yenile, kapat, vakifId }: { ozet: YonetimOzeti; yenile: () => Promise<void>; kapat: () => void; vakifId?: number }) {
+export function Yonetim({
+  ozet,
+  yenile,
+  kapat,
+  vakifId,
+  benMudur = false,
+}: {
+  ozet: YonetimOzeti;
+  yenile: () => Promise<void>;
+  kapat: () => void;
+  vakifId?: number;
+  benMudur?: boolean;
+}) {
   const yonetici = vakifId !== undefined;
   const mudurAtar = yonetici && ozet.mudur_atar;
+  const mudurlu = ozet.uyeler.some((u) => u.mudur);
+  const sorumluVar = ozet.uyeler.some((u) => u.sorumlu);
+  /** Vakıf sorumlusu yalnızca müdürü Köprü'de olmayan vakfa atanır. */
+  const sorumluAtar = yonetici && !mudurlu;
+  const sorumlulukAlir = yonetici || benMudur;
   const [hata, setHata] = useState('');
   const [bekle, setBekle] = useState(false);
   /** Panelin üstünde açık olan tek alt pencere. */
@@ -144,46 +165,82 @@ export function Yonetim({ ozet, yenile, kapat, vakifId }: { ozet: YonetimOzeti; 
             Üyeler
             <span className="etiket">{ozet.uyeler.length}</span>
           </h4>
+          {!mudurlu && yonetici && (
+            <p className="not">
+              Bu vakfın müdürü Köprü’de değil. Personelden birini <b>vakıf sorumlusu</b> yaparsanız başvuruları müdür gibi o onaylar,
+              davet kodu üretir; kendi ünvanıyla görünür. Müdür katılınca birlikte yönetirler, müdür isterse sorumluluğu kaldırır.
+            </p>
+          )}
+          {!mudurlu && !yonetici && <p className="not">Bu vakfın müdürü Köprü’de değil; başvuruları vakıf sorumlusu olarak onaylıyorsunuz.</p>}
+          {mudurlu && benMudur && sorumluVar && (
+            <p className="not">
+              Vakıf sorumlusu, siz katılmadan önce Köprü yönetiminin atadığı personeldir; sizinle birlikte başvurulara bakar. İsterseniz
+              sorumluluğunu kaldırabilirsiniz.
+            </p>
+          )}
           {ozet.uyeler.map((u) => (
-            <div key={u.id} className="satir uye-satir">
+            <div key={u.id} className="satir uye-satir uye-kisi">
               <div className="satir-orta">
                 <div className="satir-ad">{tamAd(u)}</div>
-                <div className="alt-yazi">{u.unvan}</div>
+                {/* Sorumlu kendi ünvanıyla görünür; rolü ünvanın önünde yazar (dar panelde düğmelere yer kalsın). */}
+                <div className="alt-yazi">
+                  {u.sorumlu && <span className="sorumlu-isaret">{SORUMLU_ADI}</span>}
+                  {u.sorumlu && ' · '}
+                  {u.unvan}
+                </div>
               </div>
-              {u.mudur ? (
-                <>
-                  <span className="etiket">Müdür</span>
-                  {mudurAtar && (
-                    <button className="dugme ikincil kucuk" onClick={() => setPencere({ t: 'mudurlukAl', uye: u })}>
-                      Müdürlüğü al
-                    </button>
-                  )}
-                </>
-              ) : (
-                <>
-                  {mudurAtar && (
-                    <button className="dugme ikincil kucuk" onClick={() => setPencere({ t: 'mudurYap', uye: u })}>
-                      Müdür yap
-                    </button>
-                  )}
-                  <button
-                    className="ikon-dugme kucuk"
-                    aria-label={`${tamAd(u)} bilgilerini düzelt`}
-                    title="Bilgileri düzelt"
-                    onClick={() => setPencere({ t: 'duzelt', uye: u })}
-                  >
-                    <Ikon ad="kalem" boyut={16} />
-                  </button>
-                  <button
-                    className="ikon-dugme kucuk"
-                    aria-label={`${tamAd(u)} vakıftan çıkar`}
-                    title="Vakıftan çıkar"
-                    onClick={() => setPencere({ t: 'cikar', uye: u })}
-                  >
-                    <Ikon ad="kullaniciSil" boyut={16} />
-                  </button>
-                </>
-              )}
+              <div className="uye-islemleri">
+                {u.mudur ? (
+                  <>
+                    <span className="etiket">Müdür</span>
+                    {mudurAtar && (
+                      <button className="dugme ikincil kucuk" onClick={() => setPencere({ t: 'mudurlukAl', uye: u })}>
+                        Müdürlüğü al
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {mudurAtar && (
+                      <button className="dugme ikincil kucuk" onClick={() => setPencere({ t: 'mudurYap', uye: u })}>
+                        Müdür yap
+                      </button>
+                    )}
+                    {u.sorumlu
+                      ? sorumlulukAlir && (
+                          <button className="dugme ikincil kucuk" onClick={() => setPencere({ t: 'sorumlulukAl', uye: u })}>
+                            Sorumluluğu kaldır
+                          </button>
+                        )
+                      : sorumluAtar && (
+                          <button className="dugme ikincil kucuk" onClick={() => setPencere({ t: 'sorumluYap', uye: u })}>
+                            Sorumlu yap
+                          </button>
+                        )}
+                    {/* Vakıf sorumlusu müdürle aynı derecededir: bilgisini düzeltmek ve onu çıkarmak yöneticinin işidir. */}
+                    {(!u.sorumlu || yonetici) && (
+                      <>
+                        <button
+                          className="ikon-dugme kucuk"
+                          aria-label={`${tamAd(u)} bilgilerini düzelt`}
+                          title="Bilgileri düzelt"
+                          onClick={() => setPencere({ t: 'duzelt', uye: u })}
+                        >
+                          <Ikon ad="kalem" boyut={16} />
+                        </button>
+                        <button
+                          className="ikon-dugme kucuk"
+                          aria-label={`${tamAd(u)} vakıftan çıkar`}
+                          title="Vakıftan çıkar"
+                          onClick={() => setPencere({ t: 'cikar', uye: u })}
+                        >
+                          <Ikon ad="kullaniciSil" boyut={16} />
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
             </div>
           ))}
         </div>
@@ -265,6 +322,31 @@ export function Yonetim({ ozet, yenile, kapat, vakifId }: { ozet: YonetimOzeti; 
         >
           <b>{tamAd(pencere.uye)}</b> {vakifYazi(ozet.vakif)} müdürü olur; ünvanı “Vakıf Müdürü” olarak görünür.
         </Onay>
+      )}
+      {(pencere?.t === 'sorumluYap' || pencere?.t === 'sorumlulukAl') && (
+        <PinPenceresi
+          baslik={pencere.t === 'sorumluYap' ? 'Vakıf sorumlusu yapmak için PIN' : 'Sorumluluğu kaldırmak için PIN'}
+          ozet={
+            <p className="not">
+              {pencere.t === 'sorumluYap' ? (
+                <>
+                  <b>{tamAd(pencere.uye)}</b> müdür gelene kadar başvuruları onaylar, davet kodu üretir, personelin bilgisini düzeltir ve
+                  çıkarabilir. Ünvanı değişmez. Müdür katılınca birlikte yönetirler.
+                </>
+              ) : (
+                <>
+                  <b>{tamAd(pencere.uye)}</b> vakfın üyesi olarak kalır ama artık başvuru onaylayamaz, davet kodu üretemez.
+                </>
+              )}
+            </p>
+          }
+          islem={async (pin) => {
+            const r = await api.sorumluAyarla(pencere.uye.id, pencere.t === 'sorumluYap', pin, vakifId);
+            if (r.ok) await yenile().catch(() => {});
+            return r;
+          }}
+          kapat={pencereKapat}
+        />
       )}
     </div>
   );

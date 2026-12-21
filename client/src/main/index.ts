@@ -808,6 +808,9 @@ tut('yoneticiOzet', () => cekirdek.sunucu.yoneticiOzet());
 tut('mudurAyarla', (v: unknown, uye: unknown, mudur: unknown, unvan: unknown) =>
   cekirdek.sunucu.mudurAyarla(sayi(v), sayi(uye), mudur === true, mudur === true ? undefined : uyeUnvani(unvan)),
 );
+tut('sorumluAyarla', (uye: unknown, sorumlu: unknown, pin: unknown, v: unknown) =>
+  cekirdek.sorumluAyarla(sayi(uye), sorumlu === true, metin(pin), vakifNo(v)),
+);
 // Onay arayüzde sorulur (KaldirOnayi).
 tut('kaldir', () => cekirdek.kaldir());
 tut('kosulKabul', () => cekirdek.kosulKabul());

@@ -126,7 +126,7 @@ export function VakifSecici({ secili, setSecili }: { secili: VakifSecenegi | nul
   );
 }
 
-/** Seçilen vakfın müdürü yoksa başvuru yöneticiye düşer; kişi beklemesi gerektiğini bilsin. */
+/** Seçilen vakfın müdürü ve vakıf sorumlusu yoksa başvuru yöneticiye düşer; kişi beklemesi gerektiğini bilsin. */
 function MudursuzUyarisi({ vakif }: { vakif: VakifSecenegi | null }) {
   if (!vakif || vakif.mudur_var) return null;
   return (
@@ -214,7 +214,7 @@ export function VakifDegistir({ ben, kapat }: { ben: Ben; kapat: () => void }) {
               <b>
                 {vakifYazi(basvurum.vakif)} · {basvurum.unvan}
               </b>{' '}
-              başvurunuz {basvurum.onaylayan === 'yonetici' ? 'Köprü yönetiminin' : 'vakıf müdürünün'} onayını bekliyor. Onaylanana kadar şimdiki
+              başvurunuz {basvurum.onaylayan === 'yonetici' ? 'Köprü yönetiminin' : 'vakıf müdürünün ya da vakıf sorumlusunun'} onayını bekliyor. Onaylanana kadar şimdiki
               vakfınız ve ünvanınızla görünürsünüz.
             </span>
           </div>

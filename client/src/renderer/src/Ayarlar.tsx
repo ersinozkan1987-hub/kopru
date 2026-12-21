@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AYDINLATMA_ADRESI, CIHAZ_UST, DERECE, yetkiDerecesi, type Cihazim, type ListeKisi } from '@sydv/shared';
-import type { Ben } from '../../ortak';
+import { vakifYetkilisi, type Ben } from '../../ortak';
 import { api, hataMetni } from './api';
 import { FotoKirp } from './FotoKirp';
 import { Ikon, type IkonAdi } from './Ikon';
@@ -82,7 +82,7 @@ export function Ayarlar({
   if (uyelik === 'kod') return <KodGir kapat={() => setUyelik(null)} />;
   if (uyelik === 'vakif') return <VakifDegistir ben={ben} kapat={() => setUyelik(null)} />;
 
-  const yonetimVar = !!(ben.yetki?.kurucu || ben.yetki?.uyelik || ben.mudur);
+  const yonetimVar = !!(ben.yetki?.kurucu || ben.yetki?.uyelik || vakifYetkilisi(ben));
   return (
     <div className="perde alt" onClick={kapat}>
       <div className="panel ayarlar" role="dialog" aria-label="Ayarlar" onClick={(e) => e.stopPropagation()}>
@@ -142,7 +142,7 @@ export function Ayarlar({
                 Köprü yönetimi
               </AyarSatiri>
             )}
-            {ben.mudur && (
+            {vakifYetkilisi(ben) && (
               <AyarSatiri ikon="bina" ton="vurgu" deger="Başvurular, davet kodları" rozet={basvuruSayisi} onClick={yonetimiAc}>
                 Vakıf yönetimi
               </AyarSatiri>
@@ -427,6 +427,9 @@ function HesapSil({ ben, kapat }: { ben: Ben; kapat: () => void }) {
         çıkmak istiyorsanız <b>Hesabımı bu bilgisayardan kaldır</b>’ı kullanın.
       </p>
       {ben.mudur && <HataKutusu metin="Vakfınızın müdürüsünüz. Hesabınızı silerseniz vakfınız müdürsüz kalır; başvuruları Köprü yönetimi onaylar." />}
+      {!ben.mudur && ben.vakif_sorumlusu && (
+        <HataKutusu metin="Vakfınızın sorumlusunuz. Hesabınızı silerseniz bu görev biter; başka sorumlu yoksa başvuruları Köprü yönetimi onaylar." />
+      )}
       {ben.yetki?.kurucu && <HataKutusu metin="Kurucu hesabı silinemez." />}
       <div className="dugmeler">
         <button className="dugme ikincil kucuk" onClick={kapat}>

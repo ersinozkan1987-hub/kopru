@@ -377,7 +377,7 @@ function KaldirmaSonuclari({ k }: { k: KaldirmaBilgisi }) {
         <li className="uyari">
           <Ikon ad="kalkan" boyut={18} />
           <span>
-            Yönetici yetkiniz (<b>{k.yetki}</b>) yeni bilgisayara geçmez; {k.karar === 'sunucu' ? 'sunucudan yeniden verilmesi' : 'Köprü yönetiminin yeniden vermesi'}{' '}
+            Yetkiniz (<b>{k.yetki}</b>) yeni bilgisayara geçmez; {k.karar === 'sunucu' ? 'sunucudan yeniden verilmesi' : 'Köprü yönetiminin yeniden vermesi'}{' '}
             gerekir.
           </span>
         </li>

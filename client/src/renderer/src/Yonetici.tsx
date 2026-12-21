@@ -246,7 +246,12 @@ function VakifSatiri({ v, ac }: { v: YoneticiVakif; ac: () => void }) {
         <div className="alt-yazi">{[...new Set([yerAdi(v.ilce), yerAdi(v.il)]), katildi ? `${v.uye} üye` : 'Henüz üye yok'].join(' · ')}</div>
       </div>
       {v.bekleyen > 0 && <span className="rozet">{v.bekleyen}</span>}
-      {katildi && <span className={`etiket${v.mudur === 0 ? ' uyari' : ''}`}>{v.mudur === 0 ? 'Müdür yok' : 'Müdür var'}</span>}
+      {katildi && (
+        // Müdürü olmayan vakfın sorumlusu varsa başvurularına o bakar: uyarı rengi kalkar.
+        <span className={`etiket${v.mudur === 0 && !v.sorumlu ? ' uyari' : ''}`}>
+          {v.mudur > 0 ? 'Müdür var' : v.sorumlu ? 'Sorumlu var' : 'Müdür yok'}
+        </span>
+      )}
       <Ikon ad="sag" boyut={15} />
     </button>
   );
