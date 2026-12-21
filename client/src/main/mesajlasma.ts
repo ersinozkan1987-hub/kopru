@@ -247,11 +247,28 @@ export class Mesajlasma {
     this.hat.hepsiniDene();
   }
 
-  /** Birinin cihaz listesi değişti: anahtarları yenilenir; onun giriş yapmasını bekleyen mesajlar gönderilir. */
+  /**
+   * Birinin cihaz listesi değişti: anahtarları yenilenir; onun giriş yapmasını bekleyen mesajlar gönderilir. Açık
+   * sohbeti "bilgisayarı yok" şeridini günceller (bkz. bilgisayariVar).
+   */
   async cihazlarDegisti(kullaniciId: number) {
     this.anahtarlar.grupUnut();
-    await this.anahtarlar.getir(kullaniciId);
+    const liste = await this.anahtarlar.getir(kullaniciId);
+    this.b.yay({ t: 'bilgisayar', kisi_id: kullaniciId, var: liste.length > 0 });
     this.alicilariDene();
+  }
+
+  /**
+   * Kişinin Köprü'ye girmiş bilgisayarı var mı: sohbet açılınca, yazmadan önce sorulur (liste sunucudan alınır; değişince
+   * cihazlarDegisti olayla bildirir). Grup sohbetinde ya da sorulamazsa (bağlantı yok, kişi engelledi) null.
+   */
+  async bilgisayariVar(sohbetId: number): Promise<boolean | null> {
+    if (grupMu(sohbetId)) return null;
+    try {
+      return (await this.anahtarlar.getir(sohbetId)).length > 0;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -711,7 +728,12 @@ export class Mesajlasma {
     // Yeni onaylanan cihazın anahtarı henüz bilinmiyor olabilir.
     const cihazlar = await this.anahtarlar.getir(ben.kullanici_id);
     if (!cihazlar.some((c) => c.cihaz_id === cihazId)) throw new Error('Bu bilgisayar hesabınızda onaylı değil');
-    await this.hat.gonder(ben.kullanici_id, this.icerikOlustur(ben.kullanici_id, { tur: 'gecmis', hedef_cihaz_id: cihazId, dosya: { dosya_id, anahtar }, ...(s.tasinma && { tasinma: true }) }));
+    const icerik = this.icerikOlustur(ben.kullanici_id, { tur: 'gecmis', hedef_cihaz_id: cihazId, dosya: { dosya_id, anahtar }, ...(s.tasinma && { tasinma: true }) });
+    // Paket yalnızca bellekteki kuyrukta yeniden denenir: gitmediyse Ayarlar "gönderildi" dememeli. Ham dosya hatası
+    // pencereye gitmez (günlüğe yazıldı). Alan bilgisayar aynı mesajı iki kez kaydetmez; yeniden göndermek zararsızdır.
+    await this.hat.gonder(ben.kullanici_id, icerik, { hatayiDondur: true }).catch((e: unknown) => {
+      throw new Error('Geçmiş şu an gönderilemedi; Köprü yarım dakika sonra yeniden deneyecek', { cause: e });
+    });
     return sayi;
   }
 

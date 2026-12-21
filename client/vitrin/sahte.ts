@@ -4,6 +4,7 @@ import type { Cihazim, Duyuru, Grup, GrupAyrinti, ListeKisi, Vakif, Yetki, Yonet
 import { KOSUL_SURUM } from '@sydv/shared';
 import { okunmamisToplami, type Api, type Asama, type Bekleme, type Ben, type GecmisKayit, type KilitNedeni, type KisiListesi, type Olay } from '../src/ortak';
 import { ilkZaman, type Hatirlatici, type HatirlaticiGirdi } from '../src/hatirlatma';
+import { kaldirmaBilgisi } from '../src/kaldirma';
 
 const DERINCE: Vakif = { id: 1, ad: 'DERİNCE', ilce: 'DERİNCE', il: 'KOCAELİ' };
 const KORFEZ: Vakif = { id: 2, ad: 'KÖRFEZ', ilce: 'KÖRFEZ', il: 'KOCAELİ' };
@@ -43,19 +44,21 @@ const YETKILER: Record<string, Yetki> = {
   uye: { kurucu: false, duyuru: false, uyelik: false, iller: null },
   mudur: { kurucu: false, duyuru: false, uyelik: false, iller: null },
   kurucu: { kurucu: true, duyuru: true, uyelik: true, iller: null },
+  // Hem vakıf müdürü hem genel yönetici (kaldırma penceresinde düşecek yetki).
+  genel: { kurucu: false, duyuru: true, uyelik: true, iller: null },
 };
 
 const benKim = (rol: string): Ben => ({
   id: 1,
   ad: 'Ali',
   soyad: 'YILMAZ',
-  unvan: rol === 'mudur' ? 'Vakıf Müdürü' : 'Sosyal Yardım ve İnceleme Görevlisi',
+  unvan: rol === 'mudur' || rol === 'genel' ? 'Vakıf Müdürü' : 'Sosyal Yardım ve İnceleme Görevlisi',
   vakif: DERINCE,
   foto: 0,
   durum: 'cevrimici',
   durum_mesaji: 'Masamdayım',
-  mudur: rol === 'mudur',
-  yonetici: rol === 'kurucu',
+  mudur: rol === 'mudur' || rol === 'genel',
+  yonetici: rol === 'kurucu' || rol === 'genel',
   yetki: YETKILER[rol] ?? YETKILER.uye!,
 });
 
@@ -334,6 +337,7 @@ export function sahteApi(q: URLSearchParams): Api {
   const rol = q.get('rol') ?? 'uye';
   // ?kabul=bekliyor: metinleri henüz kabul etmemiş üye (kabul penceresi görünür).
   const ben: Ben = { ...benKim(rol), kosul: q.get('kabul') === 'bekliyor' ? 0 : KOSUL_SURUM };
+  const cihazlar = q.get('diger') === 'yok' ? CIHAZLAR.filter((c) => c.bu) : CIHAZLAR;
   const asama: Asama = sahne === 'giris' ? 'giris' : sahne === 'bekleme' ? 'onay_bekliyor' : sahne === 'pin' ? 'kilitli' : sahne === 'pin_olustur' ? 'pin_olustur' : 'hazir';
   const dinleyenler = new Set<(o: Olay) => void>();
   // ?bekleme=mudur: kodsuz başvurunun müdür onayını beklediği ekran; yoksa ikinci bilgisayarın onay kodu.
@@ -356,7 +360,8 @@ export function sahteApi(q: URLSearchParams): Api {
     // Kilit ekranında "3 yeni mesaj bekliyor" yazar.
     okunmamisSayisi: async () => okunmamisToplami(LISTE),
     // Kilit ekranı: ?neden=bosta|ekran|elle (yoksa açılış), ?hak=1..5 (kalan yanlış PIN hakkı), ?etkin=EV-DIZUSTU (Köprü
-    // öteki bilgisayarda kullanılıyor), ?diger=yok (PIN'imi unuttum: öteki bilgisayar bilinmiyor).
+    // öteki bilgisayarda kullanılıyor), ?diger=yok (son bilgisayar), ?diger=bilinmiyor (bağlantı yok: öteki bilgisayarlar
+    // sorulamadı). Bu sorgular "Hesabımı bu bilgisayardan kaldır" penceresine de uyar (bkz. cihazlarim).
     kilitBilgisi: async () => ({
       ben: { ad: ben.ad, soyad: ben.soyad, vakif: ben.vakif.ad, foto: null },
       neden: (q.get('neden') as KilitNedeni | null) ?? 'acilis',
@@ -366,9 +371,11 @@ export function sahteApi(q: URLSearchParams): Api {
       hatirlatici: 2,
       kalanHak: Number(q.get('hak')) || 5,
       baska: q.get('etkin'),
-      diger: q.get('diger') === 'yok' ? null : 'EV-DIZUSTU',
+      kaldirma: kaldirmaBilgisi(ben, q.get('diger') === 'bilinmiyor' ? null : cihazlar),
     }),
     kisi: async (id) => KISILER.find((k) => k.id === id) ?? null,
+    // ?bilgisayar=yok: sohbetteki kişinin Köprü'ye girmiş bilgisayarı yok (açılışta "bilgisayarı yok" şeridi).
+    bilgisayariVar: async () => q.get('bilgisayar') !== 'yok',
     ara: async () => ({ kisiler: [ZEYNEP, ELIF], vakiflar: [{ ...KORFEZ, personel_sayisi: 3 }] }),
     vakifPersonel: async () => [
       { unvan: 'Büro Görevlisi', kisiler: [ELIF, MURAT] },
@@ -386,7 +393,10 @@ export function sahteApi(q: URLSearchParams): Api {
     duyuruKitle: async (_hedef, ek) => (ek?.iller?.length ? 48 * ek.iller.length : ek?.vakif_id || !ben.yetki.duyuru ? 14 : 2_480),
     hatirlaticilar: async () => HATIRLATICILAR,
     cihazIstekleri: async () => [],
-    cihazlarim: async () => CIHAZLAR,
+    cihazlarim: async () => {
+      if (q.get('diger') === 'bilinmiyor') throw new Error('Sunucuya bağlanılamadı');
+      return cihazlar;
+    },
     // ?uyari=cihaz: hesaba başka yerden bir bilgisayar eklenmiş (ana ekranda şerit, Bilgisayarlarım'da işaret).
     yeniCihazlar: async () => (q.get('uyari') === 'cihaz' ? [2] : []),
     cihazlariTanidim: async () => {},

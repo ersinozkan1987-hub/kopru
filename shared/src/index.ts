@@ -248,6 +248,12 @@ export interface Basvurum {
  * süredir bağlanmayan oturum kapanır (onaylayan ve yeni bilgisayar kapanmaz).
  */
 export const CIHAZ_UST = 3;
+/**
+ * Hesabın yeni bilgisayarını onaylayabilen bilgisayar: şu an bağlı ya da son bu kadar gün içinde görülmüş. Böyle bir
+ * bilgisayar yoksa yeni giriş başvuru olur (müdür ya da Köprü yönetimi onaylar). Program, hesabı bir bilgisayardan
+ * kaldırmadan önce bunu söyler (bkz. client/src/ortak.ts → kaldirmaBilgisi).
+ */
+export const ONAYCI_GUN = 14;
 
 /** Onaylı cihazda gösterilen giriş isteği. */
 export interface CihazIstegi {

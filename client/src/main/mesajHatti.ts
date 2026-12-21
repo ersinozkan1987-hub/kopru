@@ -66,10 +66,14 @@ export class MesajHatti {
     this.bekleyen.set(icerik.mesaj_id, { sohbetId, icerik, deneme: 0 });
   }
 
-  /** Kuyruğa ekleyip hemen göndermeyi dener. */
-  gonder(sohbetId: number, icerik: Icerik): Promise<void> {
+  /**
+   * Kuyruğa ekleyip hemen göndermeyi dener. `hatayiDondur`: deneme beklenmedik bir hatayla yarıda kalırsa hata çağırana
+   * da döner (içerik yine kuyrukta kalır ve yeniden denenir). Gidip gitmediğini kullanıcıya söyleyen çağıran içindir
+   * (geçmiş aktarımı); mesajın durumu zaten balonda görünür.
+   */
+  gonder(sohbetId: number, icerik: Icerik, s: { hatayiDondur?: boolean } = {}): Promise<void> {
     this.ekle(sohbetId, icerik);
-    return this.dene(icerik.mesaj_id);
+    return this.dene(icerik.mesaj_id, undefined, s.hatayiDondur);
   }
 
   /** Bağlantı kurulunca: bekleyen her şey yeniden denenir. */
@@ -189,13 +193,14 @@ export class MesajHatti {
    * denenir. Alıcının hiç cihazı yoksa mesaj alıcıyı bekler (bkz. aliciyiBekle); alıcı kendi hesabımsa beklemez,
    * "gönderilemedi" olur. `sorulan`: bu toplu denemede cihaz listesi yeniden sorulmuş sohbetler.
    */
-  dene(mesajId: string, sorulan = new Set<number>()): Promise<void> {
+  dene(mesajId: string, sorulan = new Set<number>(), hatayiDondur = false): Promise<void> {
     return this.b.sirala('gönderim', () =>
-      this.gondermeyiDene(mesajId, sorulan).catch((e) => {
-        // Hata çağırana dönmez: mesaj kaybolmadı, kuyrukta. Yeniden deneme planlanmazsa bağlantı yenilenene ya da
-        // program yeniden açılana dek "gönderiliyor"da kalırdı.
+      this.gondermeyiDene(mesajId, sorulan).catch((e: unknown) => {
+        // Mesaj kaybolmadı, kuyrukta. Yeniden deneme planlanmazsa bağlantı yenilenene ya da program yeniden açılana dek
+        // "gönderiliyor"da kalırdı. Hata yalnızca isteyene döner (bkz. gonder).
         yutVeKaydet('mesaj gönderilemedi, yeniden denenecek')(e);
         this.sonraDene();
+        if (hatayiDondur) throw e;
       }),
     );
   }

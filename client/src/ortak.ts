@@ -26,6 +26,7 @@ import type {
   YonetimOzeti,
 } from '@sydv/shared';
 import type { Hatirlatici, HatirlaticiGirdi } from './hatirlatma';
+import type { KaldirmaBilgisi } from './kaldirma';
 
 /** Ana süreç ile pencereler arasındaki tipler. */
 
@@ -215,8 +216,8 @@ export interface KilitBilgisi {
   kalanHak: number;
   /** Köprü'nün şu an kullanıldığı başka bilgisayarın adı; bu bilgisayar etkinse null. */
   baska: string | null;
-  /** Hesabın açık olduğu öteki bilgisayarlardan biri (PIN unutulunca geçmiş oradan gelir); bilinmiyorsa null. */
-  diger: string | null;
+  /** "PIN'imi unuttum" denirse ne olur: girişi onaylayacak bilgisayar, geçmişin geri gelip gelmeyeceği, yetki. */
+  kaldirma: KaldirmaBilgisi;
 }
 
 export interface SohbetOzeti {
@@ -340,6 +341,8 @@ export type Olay =
   | { t: 'yuklemeler'; kisi_id: number; liste: Yukleme[] }
   /** Grubun adı ya da üyeleri değişti; açık grup penceresi yeniler. */
   | { t: 'grup'; grup_id: number }
+  /** Kişinin Köprü'ye girmiş bilgisayarı kalmadı ya da yeniden oldu (bkz. Api.bilgisayariVar); açık sohbeti şeridi günceller. */
+  | { t: 'bilgisayar'; kisi_id: number; var: boolean }
   /** Duyurular değişti; olay okunmamışlara etkisini taşır. Liste yalnızca duyuru paneli açıkken yeniden alınır. */
   | ({ t: 'duyuru' } & DuyuruDegisimi)
   /** Hatırlatıcılar değişti ya da birinin zamanı geldi; liste yeniden alınır. */
@@ -485,6 +488,11 @@ export interface Api {
   engellenenler(): Promise<ListeKisi[]>;
   durumAyarla(durum: Durum, mesaj: string): Promise<void>;
   sohbetAc(id: number): Promise<void>;
+  /**
+   * Kişinin Köprü'ye girmiş bilgisayarı var mı (sunucuya sorulur): sohbet açılınca, yazmadan önce "bilgisayarı yok"
+   * şeridi için. Grup sohbetinde ya da sorulamazsa (bağlantı yok, kişi engelledi) null.
+   */
+  bilgisayariVar(id: number): Promise<boolean | null>;
   gecmis(id: number): Promise<GecmisKayit[]>;
   /** yanitId: yanıtlanan mesaj. */
   mesajGonder(id: number, metin: string, yanitId?: string): Promise<void>;
@@ -562,7 +570,7 @@ export interface Api {
 export const KANALLAR = [
   'asama', 'surum', 'cikis', 'yeniSurum', 'simdiGuncelle', 'bildirimSesi', 'guncellemeDurumu',
   'pinOlustur', 'pinGir', 'pinDegistir', 'kilitle', 'bagli', 'kaldir', 'kosulKabul', 'hesapSil', 'ben', 'kisiler', 'kisi', 'ara', 'vakifPersonel', 'favoriEkle',
-  'favoriCikar', 'engelle', 'engelKaldir', 'engellenenler', 'durumAyarla', 'sohbetAc', 'gecmis', 'mesajGonder',
+  'favoriCikar', 'engelle', 'engelKaldir', 'engellenenler', 'durumAyarla', 'sohbetAc', 'bilgisayariVar', 'gecmis', 'mesajGonder',
   'yenidenGonder', 'dosyalariGonder', 'yuklemeler', 'yuklemeIptal', 'dosyaKaydet', 'dosyaAc', 'fotografAc', 'fotografOku', 'okundu', 'okunmamisSayisi', 'kilitBilgisi', 'foto', 'fotoDegistir', 'fotoKaldir', 'sohbetSil',
   'guvenlikNumarasi', 'bekleme', 'cihazIstekleri', 'cihazOnayla', 'cihazReddet', 'cihazlarim', 'yeniCihazlar', 'cihazlariTanidim', 'cihazKapat', 'gecmisAktar', 'ifadeBirak',
   'mesajDuzenle', 'mesajSil', 'herkestenSil', 'mesajIlet', 'sessizeAl', 'vakifAra', 'saklanan', 'kodKullan', 'vakifDegistir', 'basvurum', 'basvurudanVazgec', 'yonetim',
@@ -586,7 +594,7 @@ const _KANALLAR_TAM: [Eksik] extends [never] ? true : Eksik = true;
  * `grupOlustur` kişisel sohbetin "Kişi ekle" düğmesi içindir: karşıdaki kişi ve seçilenlerle çoklu sohbet açar.
  */
 export const SOHBET_KANALLARI = [
-  'asama', 'kisi', 'kisiler', 'sohbetAc', 'gecmis', 'mesajGonder', 'yenidenGonder', 'dosyalariGonder', 'yuklemeler', 'yuklemeIptal', 'dosyaKaydet',
+  'asama', 'kisi', 'kisiler', 'sohbetAc', 'bilgisayariVar', 'gecmis', 'mesajGonder', 'yenidenGonder', 'dosyalariGonder', 'yuklemeler', 'yuklemeIptal', 'dosyaKaydet',
   'fotografAc', 'okundu', 'foto',
   'guvenlikNumarasi', 'favoriEkle', 'favoriCikar', 'engelle', 'engelKaldir', 'ifadeBirak',
   'mesajDuzenle', 'mesajSil', 'herkestenSil', 'mesajIlet', 'sessizeAl', 'ben', 'ara', 'grup', 'eskiGrup', 'grupOlustur', 'grupAdDegistir', 'grupUyeEkle', 'grupUyeCikar',

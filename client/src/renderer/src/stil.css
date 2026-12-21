@@ -526,11 +526,13 @@ html:has(.karsilama), body:has(.karsilama), html:has(.giris-adim), body:has(.gir
 .pin-ozet b.kod { font-size: 16px; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
 .pin-vazgec { align-self: stretch; height: 42px; }
 /* "PIN'imi unuttum" onayı: ne kalır, ne geri gelir, ne gerekir. */
-.unuttum-liste { margin: 0; padding: 0; width: 100%; list-style: none; display: flex; flex-direction: column; gap: 9px; font-size: 13px; line-height: 1.45; color: var(--yazi-2); text-align: left; }
-.unuttum-liste li { display: flex; gap: 10px; align-items: flex-start; }
-.unuttum-liste li > svg { flex: none; margin-top: 1px; color: var(--vurgu); }
-.unuttum-liste li.gri > svg { color: var(--soluk); }
-.unuttum-liste b { color: var(--yazi); }
+.kaldirma-liste { margin: 0; padding: 0; width: 100%; list-style: none; display: flex; flex-direction: column; gap: 9px; font-size: 13px; line-height: 1.45; color: var(--yazi-2); text-align: left; }
+.kaldirma-liste li { display: flex; gap: 10px; align-items: flex-start; }
+.kaldirma-liste li > svg { flex: none; margin-top: 1px; color: var(--vurgu); }
+.kaldirma-liste li.gri > svg { color: var(--soluk); }
+.kaldirma-liste li.uyari > svg { color: var(--kirmizi-koyu); }
+.kaldirma-liste b { color: var(--yazi); }
+.kaldirma-bekle { margin: 0; font-size: 13px; color: var(--soluk); }
 .dugmeler { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 
 /* Profil fotoğrafı kadrajı: kare tuvalin üstünde yuvarlak çerçeve; dışı soluk görünür. */

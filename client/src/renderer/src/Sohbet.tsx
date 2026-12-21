@@ -243,6 +243,28 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
     document.title = ad ? `${ad} — Köprü` : 'Köprü';
   }, [kisi, grup]);
 
+  // Kişinin Köprü'ye girmiş bilgisayarı yoksa şerit sohbet açılınca çıkar: yazan, mesajı göndermeden önce bilir.
+  // Bilinemiyorsa (bağlantı yok, kişi engelledi) şerit çıkmaz; bağlantı gelince yeniden sorulur.
+  const [bilgisayarYok, setBilgisayarYok] = useState(false);
+  useEffect(() => {
+    if (grupta) return;
+    let gecerli = true;
+    const sor = () =>
+      void api.bilgisayariVar(sohbetId).then(
+        (v) => gecerli && setBilgisayarYok(v === false),
+        () => {},
+      );
+    sor();
+    const birak = api.olay((o) => {
+      if (o.t === 'bilgisayar' && o.kisi_id === sohbetId) setBilgisayarYok(!o.var);
+      if (o.t === 'baglanti' && o.bagli) sor();
+    });
+    return () => {
+      gecerli = false;
+      birak();
+    };
+  }, [sohbetId, grupta]);
+
   // Silinen mesaj yanıtlanmaz ve düzenlenmez: ona açık yanıt ya da düzenleme kapanır.
   useEffect(() => {
     const gitti = (x: GecmisKayit | null) => !!x && !mesajlar.some((m) => m.mesaj_id === x.mesaj_id && !m.silindi);
@@ -801,13 +823,15 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
           {hata}
         </div>
       )}
-      {aliciBekleniyor && (
+      {(aliciBekleniyor || (!grupta && bilgisayarYok)) && (
         <div className="serit uyari" role="status">
           <Ikon ad="saat" boyut={15} />
           <span className="serit-metin">
             {grupta
               ? `Bu sohbette Köprü’ye girmiş bilgisayarı olan başka üye yok. Saat işaretli mesajlarınız bu bilgisayarda bekliyor; biri giriş yapınca kendiliğinden gönderilir. ${ALICI_BEKLEME_GUN} gün içinde giren olmazsa gönderilmez.`
-              : `Bu kişinin Köprü’ye girmiş bilgisayarı yok. Saat işaretli mesajlarınız bu bilgisayarda bekliyor; kişi giriş yapınca kendiliğinden gönderilir. ${ALICI_BEKLEME_GUN} gün içinde giriş yapmazsa gönderilmez.`}
+              : aliciBekleniyor
+                ? `Bu kişinin Köprü’ye girmiş bilgisayarı yok. Saat işaretli mesajlarınız bu bilgisayarda bekliyor; kişi giriş yapınca kendiliğinden gönderilir. ${ALICI_BEKLEME_GUN} gün içinde giriş yapmazsa gönderilmez.`
+                : `Bu kişinin Köprü’ye girmiş bilgisayarı yok. Yazdıklarınız bu bilgisayarda bekler; kişi giriş yapınca kendiliğinden gönderilir. ${ALICI_BEKLEME_GUN} gün içinde giriş yapmazsa gönderilmez.`}
           </span>
         </div>
       )}

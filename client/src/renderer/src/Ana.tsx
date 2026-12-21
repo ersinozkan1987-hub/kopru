@@ -5,7 +5,7 @@ import { DUYURU_GECIKME_UST, okunmamisDuyurular, okunmamisUygula, type Ben, type
 import { vadesiGelenler, type Hatirlatici } from '../../hatirlatma';
 import { api, hataMetni } from './api';
 import { Ikon } from './Ikon';
-import { Avatar, BenimVakfim, KaldirOnayi, KapatOnayi, MetinKabul, Onay, tamAd, vakifSatiri } from './ortak';
+import { Avatar, KaldirOnayi, KapatOnayi, MetinKabul, Onay, tamAd, vakifSatiri } from './ortak';
 import { PinPenceresi } from './Pin';
 import { Ayarlar, Bilgisayarlarim, YARDIM_ADRESI } from './Ayarlar';
 import { Yonetim } from './Yonetim';
@@ -239,13 +239,11 @@ export function Ana() {
       )}
 
       <div className="liste">
-        <BenimVakfim.Provider value={ben?.vakif ?? null}>
-          {q.trim().length >= 2 ? (
-            <Arama q={q} islem={islem} benId={ben?.id ?? 0} ozetler={liste.ozetler} sohbetler={liste.sohbetler} />
-          ) : (
-            <KisiListesi liste={liste} islem={islem} benId={ben?.id ?? 0} />
-          )}
-        </BenimVakfim.Provider>
+        {q.trim().length >= 2 ? (
+          <Arama q={q} islem={islem} benId={ben?.id ?? 0} ozetler={liste.ozetler} sohbetler={liste.sohbetler} />
+        ) : (
+          <KisiListesi liste={liste} islem={islem} benId={ben?.id ?? 0} />
+        )}
       </div>
 
       <div className="alt-bilgi">
@@ -274,7 +272,7 @@ export function Ana() {
       )}
       {yonetim && ozet && <Yonetim ozet={ozet} yenile={ozetYenile} kapat={() => setYonetim(false)} />}
       {duyuruPaneli && ben && <Duyurular ben={ben} liste={duyurular} yenile={duyuruYenile} kapat={() => setDuyuruPaneli(false)} />}
-      {onay === 'kaldir' && <KaldirOnayi kapat={onayKapat} />}
+      {onay === 'kaldir' && <KaldirOnayi ben={ben} kapat={onayKapat} />}
       {ben?.kosul !== undefined && ben.kosul < KOSUL_SURUM && <MetinKabul />}
       {istekler[0] && <CihazIstegiOnayi key={istekler[0].id} istek={istekler[0]} kapat={() => setIstekler((l) => l.filter((x) => x.id !== istekler[0]!.id))} />}
       {onay === 'kapat' && <KapatOnayi kapat={onayKapat} />}

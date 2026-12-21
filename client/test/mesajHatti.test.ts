@@ -348,6 +348,18 @@ describe('MesajHatti (giden kuyruk)', () => {
     expect(d.giden[0]!.mesaj_id).toBe(i.mesaj_id);
   });
 
+  it('hatayı isteyen çağırana (geçmiş aktarımı) hata döner; içerik yine kuyrukta kalır ve yeniden denenir', async () => {
+    const { d, hat } = sahte();
+    const hata = new Error("EPERM: operation not permitted, rename 'signal.bin.yeni'");
+    d.yazmaHatasi = hata;
+    const i = metin();
+    // Ayarlar "N mesaj gönderildi" dememeli: paket gitmedi.
+    await expect(hat.gonder(KARSI, i, { hatayiDondur: true })).rejects.toBe(hata);
+    expect(d.giden).toHaveLength(0);
+    expect(hat.bekliyorMu(i.mesaj_id)).toBe(true);
+    expect(d.zamanlayicilar).toHaveLength(1);
+  });
+
   it('bağlanınca toplu denemede biri hata verirse ötekiler yine gider; hata veren sonra yeniden denenir', async () => {
     const { d, hat, bekle } = sahte();
     d.bagli = false;

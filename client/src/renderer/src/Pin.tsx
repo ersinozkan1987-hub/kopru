@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { kaldirmaBilgisi, type KaldirmaBilgisi } from '../../kaldirma';
 import { PIN_HAK, pinUygunsuz, type KilitBilgisi, type PinSonucu } from '../../ortak';
 import { api, hataMetni } from './api';
 import { Ikon, Logo, type IkonAdi } from './Ikon';
-import { HataKutusu, sydv, useEsc } from './ortak';
+import { bilgisayarAdi, KaldirmaPenceresi, sydv } from './ortak';
 
 /**
  * PIN alanı: dört nokta ve rakam tuşları. Klavyeyle de yazılır (gizli alan odakta kalır); 4 rakam dolunca tamam()
@@ -105,9 +105,6 @@ function HakCubugu({ kalan }: { kalan: number }) {
     </div>
   );
 }
-
-/** Bilgisayar adı satır sonunda tireden bölünmesin ("EV-DIZUSTU"): bölünmez tire. */
-const bilgisayarAdi = (ad: string) => ad.replace(/-/g, '\u2011');
 
 /** Günün saatine göre karşılama: "Günaydın, Ali". */
 function selamla(ad?: string, saat = new Date().getHours()) {
@@ -263,7 +260,9 @@ export function PinGir() {
           <div>
             <h2>Son hakkınız</h2>
             <p>
-              Bir kez daha yanlış girilirse Köprü hesabınızı bu bilgisayardan kaldırır. Emin değilseniz <b>PIN’imi unuttum</b>’a bakın.
+              Bir kez daha yanlış girilirse Köprü hesabınızı bu bilgisayardan kaldırır.
+              {bilgi?.kaldirma.son && ' Hesabınızın açık olduğu son bilgisayar bu: mesaj geçmişiniz geri gelmez.'} Emin değilseniz <b>PIN’imi unuttum</b>’a
+              bakın.
             </p>
           </div>
         </div>
@@ -297,89 +296,27 @@ export function PinGir() {
       <button className={sonHak ? 'dugme ikincil kucuk kilit-unuttum' : 'baglanti-dugme kilit-unuttum'} onClick={() => setUnuttum(true)}>
         PIN’imi unuttum
       </button>
-      {unuttum && <UnuttumOnayi diger={bilgi?.diger ?? null} kapat={unuttumKapat} />}
+      {unuttum && <UnuttumOnayi bilgi={bilgi?.kaldirma ?? kaldirmaBilgisi(null, null)} kapat={unuttumKapat} />}
     </main>
   );
 }
 
 /**
  * "PIN'imi unuttum": PIN yalnızca bu bilgisayardadır, sıfırlanamaz; hesap bu bilgisayardan kaldırılıp yeniden girilir.
- * Neyin kalacağını, neyin öteki bilgisayardan geri geleceğini ve neyin gerekeceğini söyler.
+ * Kilit ekranının bilgisi alınamadıysa öteki bilgisayarlar bilinmiyor sayılır: pencere yine açılır.
  */
-function UnuttumOnayi({ diger, kapat }: { diger: string | null; kapat: () => void }) {
-  const [bekle, setBekle] = useState(false);
-  const [hata, setHata] = useState('');
-  useEsc(kapat);
-  async function kaldir() {
-    setBekle(true);
-    setHata('');
-    try {
-      await api.kaldir();
-      kapat();
-    } catch (e) {
-      setHata(hataMetni(e));
-    } finally {
-      setBekle(false);
-    }
-  }
-  return createPortal(
-    <div className="perde" onClick={(e) => (e.stopPropagation(), !bekle && kapat())}>
-      <div className="onay" role="alertdialog" aria-modal="true" aria-label="PIN’inizi mi unuttunuz?" onClick={(e) => e.stopPropagation()}>
-        <span className="onay-ikon tehlike">
-          <Ikon ad="anahtar" boyut={24} />
-        </span>
-        <div className="onay-metin">
-          <h2>PIN’inizi mi unuttunuz?</h2>
-          <p>PIN yalnızca bu bilgisayarda durur; Köprü onu göremez, sıfırlayamaz. Hesabınızı bu bilgisayardan kaldırıp yeniden giriş yaparsınız.</p>
-        </div>
-        <ul className="unuttum-liste">
-          <li>
-            <Ikon ad="onay" boyut={18} />
-            <span>Hesabınız, kişileriniz ve gruplarınız durur.</span>
-          </li>
-          <li>
-            <Ikon ad="tekrar" boyut={18} />
-            <span>
-              {diger ? (
-                <>
-                  Yazışmalarınız ve hatırlatıcılarınız <b>{bilgisayarAdi(diger)}</b> bilgisayarınızdan yeniden gelir.
-                </>
-              ) : (
-                'Köprü başka bir bilgisayarınızda açıksa yazışmalarınız ve hatırlatıcılarınız oradan yeniden gelir.'
-              )}
-            </span>
-          </li>
-          <li className="gri">
-            <Ikon ad="kimlik" boyut={18} />
-            <span>
-              {diger ? (
-                <>
-                  Yeniden girmek için T.C. kimlik numaranız ve <b>{bilgisayarAdi(diger)}</b> bilgisayarınızdan onay gerekir.
-                </>
-              ) : (
-                'Yeniden girmek için T.C. kimlik numaranız ve onay gerekir: başka bilgisayarınızdan ya da vakıf müdürünüzden.'
-              )}
-            </span>
-          </li>
-        </ul>
-        {!diger && (
-          <div className="onay-not uyari">
-            <Ikon ad="bilgi" boyut={15} />
-            <span>Başka bilgisayarınızda Köprü açık değilse buradaki mesaj geçmişi ve hatırlatıcılarınız silinir; kurtarılamaz.</span>
-          </div>
-        )}
-        {hata && <HataKutusu metin={hata} />}
-        <div className="onay-dugmeler alt-alta">
-          <button className="dugme kirmizi" onClick={() => void kaldir()} disabled={bekle}>
-            Hesabı bu bilgisayardan kaldır
-          </button>
-          <button className="dugme ikincil" onClick={kapat} disabled={bekle} autoFocus>
-            Vazgeç, PIN’i yeniden deneyeyim
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body,
+function UnuttumOnayi({ bilgi, kapat }: { bilgi: KaldirmaBilgisi; kapat: () => void }) {
+  return (
+    <KaldirmaPenceresi
+      ikon="anahtar"
+      baslik="PIN’inizi mi unuttunuz?"
+      aciklama="PIN yalnızca bu bilgisayarda durur; Köprü onu göremez, sıfırlayamaz. Hesabınızı bu bilgisayardan kaldırıp yeniden giriş yaparsınız."
+      bilgi={bilgi}
+      onayMetni="Hesabı bu bilgisayardan kaldır"
+      vazgecMetni="Vazgeç, PIN’i yeniden deneyeyim"
+      altAlta
+      kapat={kapat}
+    />
   );
 }
 

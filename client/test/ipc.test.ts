@@ -12,7 +12,7 @@ import { FOTO_KANALLARI, HATIRLATICI_KANALLARI, HATIRLATMA_KANALLARI, KANALLAR, 
 
 /** Kişinin yazışmalarını, kişilerini ya da duyurularını okuyan kanallar: kilitliyken hiçbiri çağrılamaz. */
 const ICERIK_OKUR = [
-  'ben', 'kisiler', 'kisi', 'ara', 'vakifPersonel', 'engellenenler', 'gecmis', 'yuklemeler', 'fotografOku', 'foto',
+  'ben', 'kisiler', 'kisi', 'bilgisayariVar', 'ara', 'vakifPersonel', 'engellenenler', 'gecmis', 'yuklemeler', 'fotografOku', 'foto',
   'guvenlikNumarasi', 'cihazIstekleri', 'cihazlarim', 'yeniCihazlar', 'basvurum', 'yonetim', 'yoneticiVakiflar', 'grup', 'eskiGrup',
   'duyurular', 'duyuruOkuma', 'duyuruIller', 'duyuruKitle', 'yoneticiler', 'hatirlaticilar',
 ];
@@ -36,7 +36,9 @@ describe('IPC pencere izinleri', () => {
       ['asama', 'hatirlaticilar', 'hatirlaticiKaydet', 'hatirlaticiSil', 'hatirlaticiTamamla', 'hatirlaticiErtele'].sort(),
     );
     expect([...FOTO_KANALLARI].sort()).toEqual(['asama', 'gecmis', 'fotografOku', 'dosyaKaydet', 'dosyaAc'].sort());
-    expect(SOHBET_KANALLARI).toHaveLength(34);
+    // 35.: bilgisayariVar (2026-12-21). Sohbet, yazmadan önce kişinin Köprü'ye girmiş bilgisayarı olmadığını söyler;
+    // kanal yalnızca evet / hayır döndürür, bilgisayarların adını ya da sayısını vermez.
+    expect(SOHBET_KANALLARI).toHaveLength(35);
   });
 
   it('kilitliyken içerik okuyan hiçbir kanal çağrılamaz', () => {

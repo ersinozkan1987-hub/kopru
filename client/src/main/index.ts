@@ -836,6 +836,7 @@ tut('sohbetAc', (id: unknown) => {
   if (sohbetNo(id) !== cekirdek.ben?.id) sohbetAc(sohbetNo(id));
 });
 tut('gecmis', (id: unknown) => cekirdek.mesaj.gecmis(sohbetNo(id)));
+tut('bilgisayariVar', (id: unknown) => cekirdek.mesaj.bilgisayariVar(sohbetNo(id)));
 tut('mesajGonder', (id: unknown, m: unknown, yanit: unknown) =>
   cekirdek.mesaj.mesajGonder(sohbetNo(id), metin(m), yanit === undefined || yanit === null ? undefined : metin(yanit)),
 );

@@ -1,4 +1,4 @@
-import { useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { DURUM_ADI, grupSohbeti, type Durum, type Grup as GrupBilgi, type ListeKisi } from '@sydv/shared';
 import type { KisiListesi as Liste, SohbetOzeti } from '../../ortak';
 import { api } from './api';
@@ -6,7 +6,6 @@ import { Ikon } from './Ikon';
 import {
   Avatar,
   BaglamMenusu,
-  BenimVakfim,
   DurumEtiketi,
   kimlikSatiri,
   Onay,
@@ -395,7 +394,6 @@ export function KisiSatiri({
   const kapat = useCallback(() => setMenu(null), []);
   const [silSor, setSilSor] = useState(false);
   const silKapat = useCallback(() => setSilSor(false), []);
-  const benimVakfim = useContext(BenimVakfim);
   const durumAdi = kisi.durum === 'cevrimdisi' ? sonGorulmeYaz(kisi.son_gorulme) : DURUM_ADI[kisi.durum];
   const durumMetni = `${durumAdi}${kisi.durum_mesaji ? ` · ${kisi.durum_mesaji}` : ''}`;
 
@@ -433,7 +431,7 @@ export function KisiSatiri({
           <span className="satir-ad">{tamAd(kisi)}</span>
           {!kisi.engelli && <span className={`satir-zaman ${ozet ? '' : `durum-${kisi.durum}`}`}>{sagUst}</span>}
         </div>
-        <span className="satir-bilgi">{kimlikSatiri(kisi, benimVakfim)}</span>
+        <span className="satir-bilgi">{kimlikSatiri(kisi)}</span>
         {!kisi.engelli && <DurumEtiketi kisi={kisi} />}
         {ozet && (
           <div className="satir-alt">

@@ -1,6 +1,8 @@
-import { createContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { AYDINLATMA_ADRESI, DURUM_ADI, KOSUL_ADRESI, type Durum, type Kisi, type ListeKisi, type Vakif } from '@sydv/shared';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { AYDINLATMA_ADRESI, DURUM_ADI, KOSUL_ADRESI, ONAYCI_GUN, type Durum, type Kisi, type ListeKisi, type Vakif } from '@sydv/shared';
 import { createPortal } from 'react-dom';
+import { kaldirmaBilgisi, type KaldirmaBilgisi } from '../../kaldirma';
+import { ALICI_BEKLEME_GUN, type Ben } from '../../ortak';
 import { api, hataMetni } from './api';
 import { gunAyYaz, gunKisaAyYaz, haftaGunuYaz, saatYaz } from './bicim';
 import { Ikon, type IkonAdi } from './Ikon';
@@ -90,20 +92,12 @@ export const vakifAdi = (k: Kisi) => `${yerAdi(k.vakif.ad)}${ilAyri(k.vakif) ? `
 /** Vakıf ve il: "Derince SYDV · Kocaeli". */
 export const vakifSatiri = (k: Kisi) => `${sydv(k.vakif.ad)}${ilAyri(k.vakif) ? ` · ${yerAdi(k.vakif.il)}` : ''}`;
 
-/** Ana penceredeki kullanıcının vakfı: listedeki kimlik satırı kendi vakfını ve ilini yinelemez. */
-export const BenimVakfim = createContext<Vakif | null>(null);
-
 /**
- * Liste satırındaki kimlik: "Körfez · Büro Görevlisi", başka ildeyse "Sapanca, Sakarya · Vakıf Müdürü". Kendi vakfından
- * olanda yalnızca ünvan yazılır. Vakıf önde durur ki uzun ünvan kesildiğinde vakıf görünür kalsın (grup mesajında
- * yazanın satırıyla aynı kural).
+ * Liste satırındaki kimlik, herkes için aynı: "Körfez, Kocaeli · Büro Görevlisi" (il merkezi vakfında "Sakarya · Vakıf
+ * Müdürü"). Kendi vakfı ve ili de yazılır ki boşluk "bilgi eksik" sanılmasın. Vakıf önde durur ki uzun ünvan
+ * kesildiğinde vakıf görünür kalsın.
  */
-export function kimlikSatiri(k: Kisi, ben: Vakif | null): string {
-  if (!ben) return `${k.unvan} · ${vakifSatiri(k)}`;
-  if (k.vakif.id === ben.id) return k.unvan;
-  const il = ilAyri(k.vakif) && k.vakif.il.toLocaleUpperCase('tr-TR') !== ben.il.toLocaleUpperCase('tr-TR') ? `, ${yerAdi(k.vakif.il)}` : '';
-  return `${yerAdi(k.vakif.ad)}${il} · ${k.unvan}`;
-}
+export const kimlikSatiri = (k: Kisi) => `${yerAdi(k.vakif.ad)}${ilAyri(k.vakif) ? `, ${yerAdi(k.vakif.il)}` : ''} · ${k.unvan}`;
 
 /** Kişinin durum mesajı: durum renginde küçük etiket. Mesaj yoksa hiçbir şey çizilmez. */
 export function DurumEtiketi({ kisi }: { kisi: Pick<ListeKisi, 'durum' | 'durum_mesaji'> }) {
@@ -321,25 +315,197 @@ export function Onay({
   );
 }
 
-/** "Hesabımı bu bilgisayardan kaldır" ve "PIN'imi unuttum" onayı. */
-export function KaldirOnayi({ kapat }: { kapat: () => void }) {
+/** Bilgisayar adı satır sonunda tireden bölünmesin ("EV-DIZUSTU"): bölünmez tire. */
+export const bilgisayarAdi = (ad: string) => ad.replace(/-/g, '\u2011');
+
+/** Hesabı bu bilgisayardan kaldırınca ne olur (bkz. kaldirmaBilgisi). Öteki bilgisayarlar sorulamadıysa koşullu yazılır. */
+function KaldirmaSonuclari({ k }: { k: KaldirmaBilgisi }) {
+  const kimden = { mudur: 'vakıf müdürünüzün onayı gerekir.', yonetim: 'Köprü yönetiminin onayı gerekir.', sunucu: 'Köprü sunucusundan onay gerekir; Köprü’de buna kimse karar veremez.' }[k.karar];
+  const giris = k.onayci ? (
+    <>
+      Yeniden girmek için T.C. kimlik numaranız ve <b>{bilgisayarAdi(k.onayci)}</b> bilgisayarınızdan onay gerekir.
+    </>
+  ) : (
+    `${k.son || k.bilinmiyor ? '' : `Öteki bilgisayarınızda Köprü’yü ${ONAYCI_GUN} günden uzun süredir açmadığınız için girişinizi oradan onaylayamazsınız. `}Yeniden girmek için T.C. kimlik numaranız ve ${kimden}`
+  );
   return (
-    <Onay
+    <ul className="kaldirma-liste">
+      {k.son && (
+        <li className="uyari">
+          <Ikon ad="uyari" boyut={18} />
+          <span>
+            <b>Hesabınızın açık olduğu son bilgisayar bu.</b>
+          </span>
+        </li>
+      )}
+      {k.bilinmiyor && (
+        <li className="gri">
+          <Ikon ad="bilgi" boyut={18} />
+          <span>Bağlantı olmadığı için öteki bilgisayarlarınıza bakılamadı. Köprü’yü başka bir bilgisayarda kullanıyorsanız yazışmalarınız oradan gelir; kullanmıyorsanız aşağıdakiler geçerlidir.</span>
+        </li>
+      )}
+      <li>
+        <Ikon ad="onay" boyut={18} />
+        <span>Hesabınız, kişileriniz ve gruplarınız durur.</span>
+      </li>
+      {k.onayci ? (
+        <li>
+          <Ikon ad="tekrar" boyut={18} />
+          <span>
+            Yazışmalarınız ve hatırlatıcılarınız <b>{bilgisayarAdi(k.onayci)}</b> bilgisayarınızdan yeniden gelir.
+          </span>
+        </li>
+      ) : (
+        <li className="uyari">
+          <Ikon ad="cop" boyut={18} />
+          <span>
+            {k.son || k.bilinmiyor ? (
+              <>
+                Mesaj geçmişiniz ve hatırlatıcılarınız <b>kalıcı olarak silinir</b>; hiçbir yerden geri gelmez.
+              </>
+            ) : (
+              'Bu bilgisayardaki mesaj geçmişiniz ve hatırlatıcılarınız silinir.'
+            )}
+          </span>
+        </li>
+      )}
+      <li className="gri">
+        <Ikon ad="kimlik" boyut={18} />
+        <span>{giris}</span>
+      </li>
+      {!k.onayci && k.yetki && (
+        <li className="uyari">
+          <Ikon ad="kalkan" boyut={18} />
+          <span>
+            Yönetici yetkiniz (<b>{k.yetki}</b>) yeni bilgisayara geçmez; {k.karar === 'sunucu' ? 'sunucudan yeniden verilmesi' : 'Köprü yönetiminin yeniden vermesi'}{' '}
+            gerekir.
+          </span>
+        </li>
+      )}
+      {(k.son || k.bilinmiyor) && (
+        <li className="gri">
+          <Ikon ad="saat" boyut={18} />
+          <span>Siz yeniden girene dek size yazılan mesajlar en çok {ALICI_BEKLEME_GUN} gün gönderenlerin bilgisayarında bekler.</span>
+        </li>
+      )}
+    </ul>
+  );
+}
+
+/**
+ * Hesabı bu bilgisayardan kaldırma penceresi: "Hesabımı bu bilgisayardan kaldır" ve "PIN'imi unuttum". Neyin kalacağını,
+ * yazışmaların geri gelip gelmeyeceğini, yeniden girişe kimin karar vereceğini ve yeni bilgisayara geçmeyen yetkiyi
+ * yazar. `bilgi` gelene dek kaldırma düğmesi kapalıdır.
+ */
+export function KaldirmaPenceresi({
+  ikon,
+  baslik,
+  aciklama,
+  bilgi,
+  not,
+  onayMetni,
+  vazgecMetni = 'Vazgeç',
+  altAlta = false,
+  kapat,
+}: {
+  ikon: IkonAdi;
+  baslik: string;
+  aciklama: ReactNode;
+  bilgi: KaldirmaBilgisi | null;
+  not?: ReactNode;
+  onayMetni: string;
+  vazgecMetni?: string;
+  /** Uzun düğme metinleri: düğmeler alt alta, kaldırma üstte. */
+  altAlta?: boolean;
+  kapat: () => void;
+}) {
+  const [bekle, setBekle] = useState(false);
+  const [hata, setHata] = useState('');
+  useEsc(kapat);
+  async function kaldir() {
+    setBekle(true);
+    setHata('');
+    try {
+      await api.kaldir();
+      kapat();
+    } catch (e) {
+      setHata(hataMetni(e));
+    } finally {
+      setBekle(false);
+    }
+  }
+  const vazgecDugmesi = (
+    <button className="dugme ikincil" onClick={kapat} disabled={bekle} autoFocus>
+      {vazgecMetni}
+    </button>
+  );
+  const kaldirDugmesi = (
+    <button className="dugme kirmizi" onClick={() => void kaldir()} disabled={bekle || !bilgi}>
+      {onayMetni}
+    </button>
+  );
+  return createPortal(
+    <div className="perde" onClick={(e) => (e.stopPropagation(), !bekle && kapat())}>
+      <div className="onay" role="alertdialog" aria-modal="true" aria-label={baslik} onClick={(e) => e.stopPropagation()}>
+        <span className="onay-ikon tehlike">
+          <Ikon ad={ikon} boyut={24} />
+        </span>
+        <div className="onay-metin">
+          <h2>{baslik}</h2>
+          <p>{aciklama}</p>
+        </div>
+        {bilgi ? <KaldirmaSonuclari k={bilgi} /> : <p className="kaldirma-bekle">Bilgisayarlarınıza bakılıyor…</p>}
+        {not && (
+          <div className="onay-not">
+            <Ikon ad="bilgi" boyut={15} />
+            <span>{not}</span>
+          </div>
+        )}
+        {hata && <HataKutusu metin={hata} />}
+        {altAlta ? (
+          <div className="onay-dugmeler alt-alta">
+            {kaldirDugmesi}
+            {vazgecDugmesi}
+          </div>
+        ) : (
+          <div className="onay-dugmeler">
+            {vazgecDugmesi}
+            {kaldirDugmesi}
+          </div>
+        )}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/** Ayarlardaki "Hesabımı bu bilgisayardan kaldır" onayı: hesabın öteki bilgisayarları pencere açılınca sorulur. */
+export function KaldirOnayi({ ben, kapat }: { ben: Ben | null; kapat: () => void }) {
+  const [bilgi, setBilgi] = useState<KaldirmaBilgisi | null>(null);
+  useEffect(() => {
+    let gecerli = true;
+    void api.cihazlarim().then(
+      (l) => gecerli && setBilgi(kaldirmaBilgisi(ben, l)),
+      () => gecerli && setBilgi(kaldirmaBilgisi(ben, null)),
+    );
+    return () => {
+      gecerli = false;
+    };
+  }, [ben]);
+  return (
+    <KaldirmaPenceresi
       ikon="kullaniciSil"
-      tehlike
       baslik="Hesabınız bu bilgisayardan kaldırılsın mı?"
+      aciklama="Köprü bu bilgisayardaki oturumunuzu kapatır."
+      bilgi={bilgi}
       not={
         <>
-          Yeniden kullanmak için T.C. numaranızla giriş, vakıf müdürünüzün onayı ve yeni PIN gerekir. Yalnızca kapatmak istiyorsanız <b>Programı kapat</b>’ı seçin.
+          Yalnızca kapatmak istiyorsanız <b>Programı kapat</b>’ı seçin.
         </>
       }
-      notUyari
       onayMetni="Kaldır"
-      onayla={() => api.kaldir()}
       kapat={kapat}
-    >
-      Köprü bu bilgisayardaki oturumunuzu kapatır, <b>bütün mesaj geçmişinizi</b> ve hatırlatıcılarınızı siler. Silinenleri kurtaramazsınız; hesabınız durur.
-    </Onay>
+    />
   );
 }
 

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import pg from 'pg';
-import { SILME_SURESI_MS } from '@sydv/shared';
+import { grupSohbeti, SILME_SURESI_MS } from '@sydv/shared';
 import { pgDb, pgliteDb, semaKur, type Db } from '../../server/src/db.js';
 import { basvuruOnayla, davetOlustur, SUNUCU_KARARI, vakifOlustur } from '../../server/src/uyelik.js';
 import { CIHAZ_OMRU_GUN, eskileriTemizle, uygulamaKur } from '../../server/src/uygulama.js';
@@ -929,7 +929,8 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
       bostaDk: 15,
       kalanHak: 5,
       baska: null,
-      diger: null,
+      // Tek bilgisayarı var: "PIN'imi unuttum" bunun son bilgisayar olduğunu yazar.
+      kaldirma: { bilinmiyor: false, onayci: null, son: true },
     });
     // Kilitliyken gelen mesaj sayıya eklenir; kimden geldiği ve metni kilit bilgisinde yoktur.
     const once = (await b.c.kilitBilgisi(15)).mesaj;
@@ -1253,9 +1254,13 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
       };
       await a.c.mesaj.mesajGonder(gId, 'giderken');
       await g.olay('mesaj', (o) => o.kayit.metin === 'giderken');
+      expect(await a.c.mesaj.bilgisayariVar(gId)).toBe(true);
 
-      // Gül hesabını tek bilgisayarından kaldırır: mesajı şifreleyecek cihaz kalmaz.
+      // Gül hesabını tek bilgisayarından kaldırır: mesajı şifreleyecek cihaz kalmaz. Ayşe'nin açık sohbeti bunu yazmadan
+      // önce de bilir (sohbet açılınca sorar; açıkken olay gelir).
       await g.c.kaldir();
+      expect(await a.c.mesaj.bilgisayariVar(gId)).toBe(false);
+      await a.olay('bilgisayar', (o) => o.kisi_id === gId && !o.var);
       await a.c.mesaj.mesajGonder(gId, 'yokken yazdm');
       const ilk = await mesajKimligi(a, gId, 'yokken yazdm');
       await a.olay('mesaj_durum', (o) => o.mesaj_id === ilk && o.durum === 'bekliyor');
@@ -1268,6 +1273,9 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
       await bekle(async () => (await durum(a, ilk)) === 'teslim', 'bekleyen mesaj teslim edildi');
       // Yeni bilgisayar eski yazışmayı bilmez: yalnızca bekleyen mesaj gelir.
       expect((await g2.c.mesaj.gecmis(aId)).filter((m) => m.yon === 'gelen').map((m) => m.metin)).toEqual(['yokken yazdım']);
+      expect(await a.c.mesaj.bilgisayariVar(gId)).toBe(true);
+      // Grup sohbetinde sorulmaz.
+      expect(await a.c.mesaj.bilgisayariVar(grupSohbeti(1))).toBeNull();
 
       // Bekleyen mesaj program kapanıp açılınca da bekler ve alıcı girince gider.
       await g2.c.kaldir();

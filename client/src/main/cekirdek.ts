@@ -19,6 +19,7 @@ import {
   type YoneticiSablonu,
 } from '@sydv/shared';
 import type { Hatirlatici } from '../hatirlatma';
+import { kaldirmaBilgisi } from '../kaldirma';
 import { DUYURU_GECIKME_UST, okunmamisDuyurular, okunmamisToplami, okunmamisUygula, PIN_HAK, type Asama, type Bekleme, type Ben, type GirisIstegi, type KilitBilgisi, type KilitNedeni, type KisiListesi, type Olay, type PinSonucu } from '../ortak';
 import { Ag, AgHatasi, onbellegiTemizle } from './ag';
 import { atomikYaz } from './atomik';
@@ -285,10 +286,6 @@ export class Cekirdek extends EventEmitter<{
       }
     };
     const [cihazlar, foto] = await Promise.all([bagli ? dene(() => this.sunucu.cihazlarim()) : null, ben ? this.foto(ben.id, ben.foto) : null]);
-    // Geçmiş, en son kullanılan öteki bilgisayardan gelir.
-    const digerleri = (cihazlar ?? [])
-      .filter((c) => !c.bu)
-      .sort((a, b) => Number(b.etkin) - Number(a.etkin) || (b.son_gorulme ?? '').localeCompare(a.son_gorulme ?? ''));
     return {
       ben: ben ? { ad: ben.ad, soyad: ben.soyad, vakif: ben.vakif.ad, foto } : null,
       neden: this.kilitNedeni,
@@ -298,7 +295,7 @@ export class Cekirdek extends EventEmitter<{
       hatirlatici: this.bekleyenHatirlatici,
       kalanHak: Math.max(0, PIN_HAK - (this.kimlik?.pin_hata ?? 0)),
       baska: this.etkinBaska,
-      diger: digerleri[0]?.ad ?? null,
+      kaldirma: kaldirmaBilgisi(ben, cihazlar),
     };
   }
 
