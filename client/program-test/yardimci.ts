@@ -16,7 +16,7 @@ import { uygulamaKur } from '../../server/src/uygulama.js';
  */
 
 const SIR = 'test-sirri-test-sirri-test-sirri-123';
-const PIN = '2580';
+export const PIN = '2580';
 const ISTEMCI = resolve(import.meta.dirname, '..');
 
 export interface Sunucu {

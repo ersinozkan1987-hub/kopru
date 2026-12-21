@@ -185,6 +185,14 @@ const YOLLAR = {
     </>
   ),
   liste: <path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01" />,
+  klavye: (
+    <>
+      <rect x="2" y="6" width="20" height="12" rx="2" />
+      <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" />
+    </>
+  ),
+  // Tıklayan imleç: "pencereye tıklayın".
+  imlec: <path d="m9 9 5 12 1.8-5.2L21 14zM7.2 2.2 8 5.1M5.1 8l-2.9-.8M14 4.1 12 6M6 12l-1.9 2" />,
 } as const;
 
 export type IkonAdi = keyof typeof YOLLAR;

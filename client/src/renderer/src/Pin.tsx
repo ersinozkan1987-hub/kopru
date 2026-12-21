@@ -5,9 +5,32 @@ import { api, hataMetni } from './api';
 import { Ikon, Logo, type IkonAdi } from './Ikon';
 import { bilgisayarAdi, KaldirmaPenceresi, sydv } from './ortak';
 
+/** Num Lock kapalıyken sayı tuş takımı rakam yerine ok, Home, End… gönderir; tuşun yeri (code) yine rakamdır. */
+function basilanRakam(e: KeyboardEvent): string | null {
+  const m = /^Numpad(\d)$/.exec(e.code);
+  if (m) return m[1];
+  return /^\d$/.test(e.key) ? e.key : null;
+}
+
+/** Başka bir yazı alanına yazılan rakam PIN'e gitmez. */
+const yaziAlani = (el: Element) => el instanceof HTMLElement && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
+
+/** Bu PIN alanı önde mi: sonra açılmış (üstte duran) başka bir pencerecik onu örtmüyorsa. */
+function onde(alan: HTMLElement | null) {
+  if (!alan?.isConnected) return false;
+  const pencerecikler = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
+  const ust = pencerecikler[pencerecikler.length - 1];
+  return !ust || ust.contains(alan);
+}
+
 /**
- * PIN alanı: dört nokta ve rakam tuşları. Klavyeyle de yazılır (gizli alan odakta kalır); 4 rakam dolunca tamam()
- * çağrılır. `etiket` noktaların üstündedir; `hata` iken kırmızıdır ve noktalar sallanır. `ek`: noktalarla tuşlar arası.
+ * PIN alanı: dört nokta ve rakam tuşları. 4 rakam dolunca tamam() çağrılır. `etiket` noktaların üstündedir; `hata` iken
+ * kırmızıdır ve noktalar sallanır. `ek`: noktalarla tuşlar arası (yoksa orada "klavyeden de yazabilirsiniz" yazar).
+ *
+ * Klavye pencerenin her yerinden yazar: boş bir yere tıklanıp gizli alan odaktan çıksa da rakamlar PIN'e gider (yalnız
+ * yuvarlaklara tıklayınca yazılıyordu). Üst sıradaki rakamlar ve sayı tuş takımı (Num Lock kapalı da olsa) çalışır,
+ * Backspace siler; basılan tuş ekranda kısa süre yanar. Pencere arkadayken Windows tuşları öteki programa verir: etiket
+ * bunu söyler.
  */
 function PinGirisi({
   deger,
@@ -32,6 +55,11 @@ function PinGirisi({
   const ref = useRef<HTMLInputElement>(null);
   const id = useId();
   useEffect(() => ref.current?.focus(), [kapali]);
+  const [odakta, setOdakta] = useState(() => document.hasFocus());
+  /** Klavyeden basılan tuş ('sil' ya da rakam): ekrandaki karşılığı kısa süre yanar. */
+  const [yanan, setYanan] = useState<string | null>(null);
+  const sondur = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(sondur.current), []);
 
   const yaz = (v: string) => {
     v = v.replace(/\D/g, '').slice(0, 4);
@@ -40,14 +68,56 @@ function PinGirisi({
     ref.current?.focus();
   };
 
+  useEffect(() => {
+    const ac = () => {
+      setOdakta(true);
+      // Pencere öne gelince PIN alanı seçilir (ekran okuyucu onu okur); başka bir yer seçiliyse dokunulmaz.
+      if ((!document.activeElement || document.activeElement === document.body) && onde(ref.current)) ref.current?.focus();
+    };
+    const kapa = () => setOdakta(false);
+    window.addEventListener('focus', ac);
+    window.addEventListener('blur', kapa);
+    return () => {
+      window.removeEventListener('focus', ac);
+      window.removeEventListener('blur', kapa);
+    };
+  }, []);
+
+  // Her çizimde yeniden kurulur: içindeki `deger` hep son yazılandır.
+  useEffect(() => {
+    if (kapali) return;
+    const bas = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.target instanceof Element && e.target !== ref.current && yaziAlani(e.target)) return;
+      if (!onde(ref.current)) return;
+      const r = basilanRakam(e);
+      if (r === null && e.key !== 'Backspace') return;
+      e.preventDefault();
+      // Dört rakam dolunca deneme sürerken gelen tuş ikinci kez denetletmesin.
+      if (r !== null && deger.length >= 4) return;
+      yaz(r === null ? deger.slice(0, -1) : deger + r);
+      setYanan(r ?? 'sil');
+      clearTimeout(sondur.current);
+      sondur.current = setTimeout(() => setYanan(null), 160);
+    };
+    document.addEventListener('keydown', bas);
+    return () => document.removeEventListener('keydown', bas);
+  });
+
+  const dinliyor = odakta && !kapali;
+  const arkada = !odakta && !kapali && !hata && !uyari;
+  const ipucu = dinliyor && !deger && !hata && !uyari;
+  const tusSinifi = (t: string, sade = false) => `tus${sade ? ' sade' : ''}${yanan === t ? ' yanik' : ''}`;
+
   return (
     <>
       <div className="pin-alani">
         <label htmlFor={id} className={`pin-etiket ${hata || uyari ? 'hata' : ''}`} aria-live="polite">
           {(hata || uyari) && <Ikon ad="uyari" boyut={15} />}
-          {etiket}
+          {arkada && <Ikon ad="imlec" boyut={15} />}
+          {arkada ? 'Yazmak için pencereye tıklayın' : etiket}
         </label>
-        <div className={`pin-noktalar ${hata ? 'hatali' : ''}`} onClick={() => ref.current?.focus()}>
+        <div className={`pin-noktalar${hata ? ' hatali' : ''}${dinliyor ? ' dinliyor' : ''}`} onClick={() => ref.current?.focus()}>
           <input
             ref={ref}
             id={id}
@@ -64,19 +134,28 @@ function PinGirisi({
             <span key={i} className={`pin-nokta ${i < deger.length ? 'dolu' : ''}`} />
           ))}
         </div>
-        {ek}
+        {ek || (
+          <p className="pin-ipucu">
+            {ipucu && (
+              <>
+                <Ikon ad="klavye" boyut={16} />
+                Klavyeden de yazabilirsiniz
+              </>
+            )}
+          </p>
+        )}
       </div>
       <div className="tus-takimi">
         {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((r) => (
-          <button key={r} type="button" className="tus" disabled={kapali} onClick={() => yaz(deger + r)}>
+          <button key={r} type="button" className={tusSinifi(r)} disabled={kapali} onClick={() => yaz(deger + r)}>
             {r}
           </button>
         ))}
         <span />
-        <button type="button" className="tus" disabled={kapali} onClick={() => yaz(deger + '0')}>
+        <button type="button" className={tusSinifi('0')} disabled={kapali} onClick={() => yaz(deger + '0')}>
           0
         </button>
-        <button type="button" className="tus sade" aria-label="Sil" disabled={kapali} onClick={() => yaz(deger.slice(0, -1))}>
+        <button type="button" className={tusSinifi('sil', true)} aria-label="Sil" disabled={kapali} onClick={() => yaz(deger.slice(0, -1))}>
           <Ikon ad="silTus" boyut={22} />
         </button>
       </div>

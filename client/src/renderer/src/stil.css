@@ -338,10 +338,12 @@ html:has(.karsilama), body:has(.karsilama), html:has(.giris-adim), body:has(.gir
 .pin-gizli { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: text; }
 .pin-nokta {
   width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--pasif);
-  transition: background 0.12s, border-color 0.12s;
+  transition: background 0.12s, border-color 0.12s, box-shadow 0.12s;
 }
 .pin-nokta.dolu { background: var(--vurgu); border-color: var(--vurgu); }
-.pin-noktalar:focus-within :is(.pin-gizli, .pin-nokta.dolu) + .pin-nokta:not(.dolu) { border-color: var(--vurgu); }
+/* Klavye dinliyor (pencere önde): sıradaki yuvarlak halkalı. Gizli alan odakta olmasa da yazılır (PinGirisi). */
+.pin-noktalar.dinliyor :is(.pin-gizli, .pin-nokta.dolu) + .pin-nokta:not(.dolu) { border-color: var(--vurgu); box-shadow: 0 0 0 4px var(--vurgu-golge); }
+.pin-ipucu { margin: 0; height: 16px; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; color: var(--soluk); }
 .pin-noktalar.hatali { animation: salla 0.35s; }
 .pin-noktalar.hatali .pin-nokta { border-color: var(--kirmizi); }
 @keyframes salla { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
@@ -360,6 +362,8 @@ html:has(.karsilama), body:has(.karsilama), html:has(.giris-adim), body:has(.gir
 .tus:active:not(:disabled) { transform: scale(0.97); }
 .tus:disabled { opacity: 0.5; cursor: default; }
 .tus.sade { background: transparent; box-shadow: none; color: var(--yazi-2); }
+/* Klavyeden basılan tuşun ekrandaki karşılığı kısa süre yanar. */
+.tus.yanik, .tus.sade.yanik { background: var(--vurgu-acik); color: var(--vurgu-koyu); box-shadow: inset 0 0 0 2px var(--vurgu); }
 .baglanti-dugme { background: none; border: 0; color: var(--vurgu); font-size: 13px; padding: 10px 12px; border-radius: 10px; cursor: pointer; }
 .baglanti-dugme:hover { background: var(--vurgu-acik); }
 .ilerleme { width: 100%; max-width: 260px; height: 8px; background: var(--cizgi); border-radius: 4px; overflow: hidden; }

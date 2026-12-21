@@ -21,6 +21,7 @@ import {
   kisiSatiri,
   mesajYaz,
   pencereyiKapat,
+  PIN,
   pinYaz,
   programAc,
   sohbetAc,
@@ -540,6 +541,46 @@ describe('durum ve kilit', () => {
     await kendiDurumu(ayse, 'mesgul');
     await durumSec(ayse, 'cevrimici');
     await kisiDurumu(burak, 'Ayşe DENEME', 'cevrimici');
+  });
+
+  it('kilit ekranında PIN klavyeden yazılır: boş bir yere tıklanınca da, sayı tuş takımıyla (Num Lock kapalı) da; üstte pencere varken yazılmaz', async () => {
+    await ayse.ekraniKilitle();
+    const ekran = kilitEkrani(ayse);
+    await ekran.waitFor();
+    const dolu = ekran.locator('.pin-nokta.dolu');
+    await deneGorseli(ayse.ana, 'kilit-klavye-hazir');
+    // Pencere arkadayken Windows tuşları öteki programa verir: ekran bunu söyler, pencere öne gelince eski etikete döner.
+    await ayse.ana.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await ekran.getByText('Yazmak için pencereye tıklayın').waitFor();
+    await deneGorseli(ayse.ana, 'kilit-klavye-arkada');
+    await ayse.ana.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await ekran.getByText('PIN’inizi girin').waitFor();
+    // "PIN'imi unuttum" penceresi açıkken basılan rakam arkadaki PIN'e gitmez.
+    await ekran.getByRole('button', { name: 'PIN’imi unuttum' }).click();
+    const unuttum = ayse.ana.getByRole('alertdialog', { name: 'PIN’inizi mi unuttunuz?' });
+    await unuttum.waitFor();
+    await ayse.ana.keyboard.press('7');
+    await unuttum.getByRole('button', { name: 'Vazgeç, PIN’i yeniden deneyeyim' }).click();
+    await unuttum.waitFor({ state: 'detached' });
+    expect(await dolu.count()).toBe(0);
+    // Yuvarlaklara değil başlığa tıklanır: gizli PIN alanı odakta değildir, klavye yine PIN'e yazar.
+    await ekran.getByRole('heading').first().click();
+    expect(await ayse.ana.evaluate(() => document.activeElement === document.body)).toBe(true);
+    await ayse.ana.keyboard.press(PIN[0]);
+    await ayse.ana.keyboard.press('9');
+    await ayse.ana.keyboard.press('Backspace');
+    await expect.poll(() => dolu.count()).toBe(1);
+    await ayse.ana.keyboard.press(PIN[1]);
+    await expect.poll(() => dolu.count()).toBe(2);
+    await deneGorseli(ayse.ana, 'kilit-klavye-yaziyor');
+    // Num Lock kapalıyken sayı tuş takımı rakam yerine Clear, End, ok… gönderir; tuşun yeri (code) yine rakamdır.
+    for (const r of PIN.slice(2))
+      await ayse.ana.evaluate(
+        (r) => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Clear', code: `Numpad${r}`, bubbles: true, cancelable: true })),
+        r,
+      );
+    await ayse.ana.getByPlaceholder('Kişi ya da vakıf ara').waitFor();
+    await kendiDurumu(ayse, 'cevrimici');
   });
 
   it('kilitliyken gelen mesajın bildirimi içeriği göstermez; PIN girilince mesaj okunur', async () => {
