@@ -7,6 +7,7 @@ import type { Api } from '../src/ortak';
 import { DUYURU_GECIKME_UST } from '../src/ortak';
 import { tc } from '../test/tc';
 import {
+  deneGorseli,
   durumSec,
   grupSohbetiAc,
   hatirlatmaAcik,
@@ -1056,6 +1057,22 @@ describe('ikinci bilgisayar', () => {
     await kisiDurumu(burak, 'Ayşe DENEME', 'cevrimici', 40_000);
   });
 
+  it('"Hesabımı bu bilgisayardan kaldır" öteki bilgisayarı söyler: yazışmalar oradan gelir, giriş oradan onaylanır; Vazgeç bir şey silmez', async () => {
+    await ayse.ana.getByRole('button', { name: 'Ayarlar', exact: true }).click();
+    await ayse.ana.getByRole('button', { name: 'Hesabımı bu bilgisayardan kaldır' }).click();
+    const pencere = ayse.ana.getByRole('alertdialog', { name: 'Hesabınız bu bilgisayardan kaldırılsın mı?' });
+    await pencere.getByText('bilgisayarınızdan yeniden gelir', { exact: false }).waitFor();
+    const metin = await pencere.innerText();
+    expect(metin).toContain('bilgisayarınızdan onay gerekir');
+    expect(metin).not.toContain('son bilgisayar');
+    await deneGorseli(ayse.ana, 'kaldir-iki-bilgisayar');
+    await pencere.getByRole('button', { name: 'Vazgeç' }).click();
+    await pencere.waitFor({ state: 'detached' });
+    // Hesap bu bilgisayarda duruyor: ana ekran yerinde, giriş ekranına dönülmedi.
+    await ayse.ana.getByPlaceholder('Kişi ya da vakıf ara').waitFor();
+    expect(await ayse.ana.getByRole('button', { name: 'Başlayalım' }).count()).toBe(0);
+  });
+
   afterAll(() => ayse2?.kapat());
 });
 
@@ -1066,31 +1083,43 @@ describe('bilgisayarı kalmayan kişi', () => {
   it('hesabını bilgisayarından kaldıran kişiye yazılan mesaj saat işaretiyle bekler ve nedeni yazar; kişi yeniden girince kendiliğinden gider', async () => {
     gul = await programAc(sunucu);
     await kayitOl(gul, { ...GUL, kod: await sunucu.davet() });
-    const sohbet = await sohbetAc(burak, 'Gül DENEME');
+    let sohbet = await sohbetAc(burak, 'Gül DENEME');
     const balon = (metin: string) => sohbet.locator('.balon.giden', { hasText: metin });
-    const serit = sohbet.locator('.serit.uyari', { hasText: 'Köprü’ye girmiş bilgisayarı yok' });
+    const serit = () => sohbet.locator('.serit.uyari', { hasText: 'Köprü’ye girmiş bilgisayarı yok' });
     await mesajYaz(sohbet, 'Buradayken yazdım');
     await balon('Buradayken yazdım').locator('.isaret.teslim').waitFor();
-    expect(await serit.count()).toBe(0);
+    expect(await serit().count()).toBe(0);
 
-    // Gül: Ayarlar → Hesabımı bu bilgisayardan kaldır. Mesajı şifreleyecek bilgisayarı kalmaz.
+    // Gül: Ayarlar → Hesabımı bu bilgisayardan kaldır. Tek bilgisayarı bu: pencere bunu ve sonuçlarını yazar.
     await gul.ana.getByRole('button', { name: 'Ayarlar', exact: true }).click();
     await gul.ana.getByRole('button', { name: 'Hesabımı bu bilgisayardan kaldır' }).click();
-    await gul.ana.getByRole('button', { name: 'Kaldır', exact: true }).click();
+    const kaldirma = gul.ana.getByRole('alertdialog', { name: 'Hesabınız bu bilgisayardan kaldırılsın mı?' });
+    await kaldirma.getByText('Hesabınızın açık olduğu son bilgisayar bu.').waitFor();
+    expect(await kaldirma.innerText()).toMatch(/hiçbir yerden geri gelmez[\s\S]*vakıf müdürünüzün onayı[\s\S]*en çok 7 gün/);
+    await deneGorseli(gul.ana, 'kaldir-son-bilgisayar');
+    await kaldirma.getByRole('button', { name: 'Kaldır', exact: true }).click();
     await gul.ana.getByRole('button', { name: 'Başlayalım' }).waitFor();
+
+    // Burak'ın açık sohbeti bunu yazmadan önce bilir: şerit kendiliğinden çıkar; sohbet yeniden açılınca açılışta durur.
+    await serit().waitFor();
+    expect(await serit().innerText()).toContain('Yazdıklarınız bu bilgisayarda bekler');
+    await sohbetiKapat(burak, sohbet);
+    sohbet = await sohbetAc(burak, 'Gül DENEME');
+    await serit().waitFor();
+    await deneGorseli(sohbet, 'sohbet-bilgisayar-yok');
 
     // Mesaj "gönderilemedi" olmaz: saat işaretiyle bekler, yazma alanının üstünde nedeni ve süresi yazar.
     await mesajYaz(sohbet, 'Yokken yazdım');
     await balon('Yokken yazdım').locator('.isaret.bekliyor').waitFor();
-    await serit.waitFor();
-    expect(await serit.innerText()).toContain('7 gün içinde giriş yapmazsa gönderilmez');
+    await serit().waitFor();
+    expect(await serit().innerText()).toContain('7 gün içinde giriş yapmazsa gönderilmez');
     expect(await sohbet.getByRole('button', { name: 'Yeniden dene' }).count()).toBe(0);
 
     // Gül aynı bilgisayarda yeniden girer: Burak hiçbir şey yapmadan mesaj gider, şerit kalkar.
     await kayitOl(gul, { ...GUL, kod: await sunucu.davet(true) });
     await kisiSatiri(gul, 'Burak DENEME').locator('.alt-yazi', { hasText: 'Yokken yazdım' }).waitFor();
     await balon('Yokken yazdım').locator('.isaret.teslim').waitFor();
-    await serit.waitFor({ state: 'detached' });
+    await serit().waitFor({ state: 'detached' });
     await sohbetiKapat(burak, sohbet);
   });
 
@@ -1155,4 +1184,45 @@ describe('yeniden başlatma', () => {
     // Kendiliğinden Dışarıda hesaba kaydedilmez: yeni bağlantı boşta sayılmaz, kişi seçtiği durumla görünür.
     await kisiDurumu(burak, 'Ayşe DENEME', 'cevrimici', 5_000);
   });
+});
+
+describe('Köprü yönetimi', () => {
+  let kerem: Program;
+  const KEREM = { tc: tc(9), ad: 'Kerem', soyad: 'Deneme' };
+
+  it('açılışta iller ve katılım; ile tıklayınca ilin vakıfları, vakfa tıklayınca o vakfın yönetim paneli', async () => {
+    kerem = await programAc(sunucu);
+    await kayitOl(kerem, { ...KEREM, kod: await sunucu.davet() });
+    // Genel yönetici yapılır; program yetkiyi yeniden açılınca alır.
+    await sunucu.yoneticiYap('Kerem', 'DENEME');
+    await kerem.kapat();
+    kerem = await programAc(sunucu, kerem.dizin);
+    await kilidiAc(kerem);
+
+    await kerem.ana.getByRole('button', { name: 'Ayarlar', exact: true }).click();
+    await kerem.ana.getByRole('button', { name: /Köprü yönetimi/ }).click();
+    const panel = kerem.ana.getByRole('dialog', { name: 'Köprü yönetimi' });
+    // Genel yönetici bütün illeri görür: katılımı olan il üstte, ötekiler katlanmış başlığın altında.
+    const il = panel.getByRole('button', { name: /^Ankara.*katıldı/ });
+    await il.waitFor();
+    expect(await il.innerText()).toMatch(/vakıftan \d+ katıldı · \d+ üye/);
+    await panel.getByText(/Henüz katılım olmayan \d+ il/).waitFor();
+    await deneGorseli(kerem.ana, 'kopru-yonetimi');
+
+    // İlin sayfası: katılan vakıflar; geri düğmesi il listesine döner.
+    await il.click();
+    await panel.getByRole('heading', { name: 'Katılan vakıflar' }).waitFor();
+    const vakif = panel.getByRole('button', { name: /^Deneme SYDV/ });
+    await vakif.waitFor();
+    await deneGorseli(kerem.ana, 'kopru-yonetimi-il');
+    await panel.getByRole('button', { name: 'İller' }).click();
+    await il.waitFor();
+
+    // Vakfa tıklayınca o vakfın yönetim paneli açılır.
+    await il.click();
+    await vakif.click();
+    await kerem.ana.getByRole('dialog', { name: 'Vakıf yönetimi' }).waitFor();
+  });
+
+  afterAll(() => kerem?.kapat());
 });

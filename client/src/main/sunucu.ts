@@ -15,6 +15,7 @@ import type {
   ListeKisi,
   Unvan,
   UnvanGrubu,
+  KopruYonetimOzeti,
   YoneticiOzeti,
   YoneticilerOzeti,
   YonetimOzeti,
@@ -116,8 +117,13 @@ export class SunucuIstekleri {
     await this.ag().istek(this.yonetimYolu(`/api/uye/${uyeId}/mudur`, vakifId), 'POST', { mudur, unvan });
   }
 
-  yoneticiVakiflar(q: string) {
-    return this.ag().istek<YoneticiOzeti>(`/api/yonetici/vakiflar?q=${encodeURIComponent(q)}`);
+  yoneticiVakiflar(q: string, il?: string) {
+    const ilde = il === undefined ? '' : `&il=${encodeURIComponent(il)}`;
+    return this.ag().istek<YoneticiOzeti>(`/api/yonetici/vakiflar?q=${encodeURIComponent(q)}${ilde}`);
+  }
+
+  yoneticiOzet() {
+    return this.ag().istek<KopruYonetimOzeti>('/api/yonetici/ozet');
   }
 
   /** Kurucu: yöneticiler ve işlem kaydı. */

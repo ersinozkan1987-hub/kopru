@@ -801,7 +801,10 @@ tut('davetUret', (v: unknown, mudur: unknown) => cekirdek.sunucu.davetUret(vakif
 tut('davetIptal', (id: unknown, v: unknown) => cekirdek.sunucu.davetIptal(sayi(id), vakifNo(v)));
 tut('uyeDuzelt', (id: unknown, bilgi: unknown, v: unknown) => cekirdek.sunucu.uyeDuzelt(sayi(id), kisiBilgi(bilgi), vakifNo(v)));
 tut('uyeCikar', (id: unknown, v: unknown) => cekirdek.sunucu.uyeCikar(sayi(id), vakifNo(v)));
-tut('yoneticiVakiflar', (q: unknown) => cekirdek.sunucu.yoneticiVakiflar(metin(q).slice(0, 100)));
+tut('yoneticiVakiflar', (q: unknown, il: unknown) =>
+  cekirdek.sunucu.yoneticiVakiflar(metin(q).slice(0, 100), il === undefined || il === null ? undefined : metin(il).slice(0, 40)),
+);
+tut('yoneticiOzet', () => cekirdek.sunucu.yoneticiOzet());
 tut('mudurAyarla', (v: unknown, uye: unknown, mudur: unknown, unvan: unknown) =>
   cekirdek.sunucu.mudurAyarla(sayi(v), sayi(uye), mudur === true, mudur === true ? undefined : uyeUnvani(unvan)),
 );

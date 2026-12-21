@@ -23,6 +23,8 @@ export interface Sunucu {
   adres: string;
   /** Deneme vakfına tek kullanımlık davet kodu. */
   davet(mudur?: boolean): Promise<string>;
+  /** Hesabı (ad, soyad büyük harfle) genel yönetici yapar; program yeni yetkiyi bir sonraki açılışında görür. */
+  yoneticiYap(ad: string, soyad: string): Promise<void>;
   kapat(): Promise<void>;
 }
 
@@ -39,6 +41,9 @@ export async function sunucuBaslat(): Promise<Sunucu> {
   return {
     adres: `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`,
     davet: async (mudur = false) => (await davetOlustur(db, SIR, { vakifId, olusturanId: null, mudur })).kod,
+    yoneticiYap: async (ad, soyad) => {
+      await db.query('UPDATE kullanici SET yonetici = true, y_duyuru = true, y_uyelik = true, y_iller = NULL WHERE ad = $1 AND soyad = $2', [ad, soyad]);
+    },
     kapat: async () => {
       await app.close();
       await lite.close();
@@ -330,6 +335,17 @@ export async function grupSohbetiAc(p: Program, ad: string, eski = false): Promi
  */
 export async function pencereyiKapat(p: Program, s: Page) {
   await p.app.evaluate(({ BrowserWindow }, adres) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === adres)?.close(), s.url());
+}
+
+/**
+ * Elle bakmak için: KOPRU_GORSEL bir klasörse pencerenin o anki görüntüsünü oraya `<ad>.png` olarak yazar
+ * (`KOPRU_GORSEL=<klasör> npm run test:program`); yoksa bir şey yapmaz.
+ */
+export async function deneGorseli(s: Page, ad: string) {
+  const dizin = process.env.KOPRU_GORSEL;
+  if (!dizin) return;
+  await mkdir(dizin, { recursive: true });
+  await s.screenshot({ path: join(dizin, `${ad}.png`) });
 }
 
 const hatirlatmaSayfasi = (p: Program) => p.app.windows().find((s) => !s.isClosed() && s.url().endsWith('#/hatirlatma'));

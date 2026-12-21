@@ -224,7 +224,7 @@ export interface YoneticiVakif extends Vakif {
   mudur: number;
   uye: number;
   basvuru: number;
-  /** Köprü yöneticisinin karar vereceği başvurular: müdürlük başvuruları ve müdürü olmayan vakfın başvuruları. */
+  /** Bu yöneticinin kararını bekleyen başvurular: müdürlük başvuruları, müdürü olmayan vakfın başvuruları, hesap devri ve yetkili hesap. */
   bekleyen: number;
 }
 
@@ -233,6 +233,44 @@ export interface YoneticiOzeti {
   /** Yöneticinin karara bağlayacağı toplam başvuru sayısı. */
   bekleyen: number;
 }
+
+/** Köprü yönetiminde bir il: vakıflar, katılım ve bekleyen işler. */
+export interface IlOzeti {
+  il: string;
+  /** İldeki bütün vakıflar. */
+  vakif: number;
+  /** Üyesi olan vakıflar. */
+  katilan: number;
+  uye: number;
+  /** Üyesi olup müdürü olmayan vakıflar: başvurularına Köprü yönetimi karar verir. */
+  mudursuz: number;
+  /** Bu yöneticinin kararını bekleyen başvurular. */
+  bekleyen: number;
+}
+
+/**
+ * Yöneticinin kararını bekleyen başvuru; vakfın yönetim panelinde karara bağlanır. tur: neden yönetimde: müdürlük
+ * başvurusu, başka vakıftaki hesabın devri, müdür ya da yönetici hesabı adına yeni bilgisayar, müdürü olmayan vakıf.
+ */
+export interface YoneticiBasvuru {
+  id: number;
+  ad: string;
+  soyad: string;
+  unvan: string;
+  olusturma: string;
+  vakif: Vakif;
+  tur: 'mudurluk' | 'devir' | 'yetkili' | 'mudursuz';
+}
+
+/** Köprü yönetiminin açılış görünümü: kararınızı bekleyen başvurular ve yetki alanındaki iller. */
+export interface KopruYonetimOzeti {
+  basvurular: YoneticiBasvuru[];
+  /** Bekleyen toplam (liste bundan kısa olabilir: en eski KOPRU_BEKLEYEN_UST başvuru gelir). */
+  bekleyen: number;
+  iller: IlOzeti[];
+}
+/** Köprü yönetiminin açılışında gelen en çok bekleyen başvuru. */
+export const KOPRU_BEKLEYEN_UST = 100;
 
 /** Program içinden yapılmış, onay bekleyen vakıf değişikliği başvurusu. */
 export interface Basvurum {

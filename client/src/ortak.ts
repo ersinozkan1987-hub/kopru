@@ -15,6 +15,7 @@ import type {
   Durum,
   Kisi,
   KisiBilgi,
+  KopruYonetimOzeti,
   ListeKisi,
   Unvan,
   UnvanGrubu,
@@ -407,7 +408,10 @@ export interface Api {
   uyeDuzelt(id: number, bilgi: KisiBilgi, vakifId?: number): Promise<void>;
   uyeCikar(id: number, vakifId?: number): Promise<void>;
   /* Aşağıdakiler yalnızca Köprü yöneticisi içindir. */
-  yoneticiVakiflar(q: string): Promise<YoneticiOzeti>;
+  /** Vakıf arama; `il` verilirse o ilin bütün vakıfları. */
+  yoneticiVakiflar(q: string, il?: string): Promise<YoneticiOzeti>;
+  /** Köprü yönetiminin açılışı: kararımı bekleyen başvurular ve yetki alanımdaki illerin özeti. */
+  yoneticiOzet(): Promise<KopruYonetimOzeti>;
   /* Kurucu: yöneticiler ve işlem kaydı. Yetki değişikliği PIN ister; `sablon: null` yetkiyi kaldırır. */
   yoneticiler(): Promise<YoneticilerOzeti>;
   yoneticiAyarla(id: number, sablon: YoneticiSablonu | null, iller: string[], pin: string): Promise<PinSonucu>;
@@ -575,7 +579,7 @@ export const KANALLAR = [
   'guvenlikNumarasi', 'bekleme', 'cihazIstekleri', 'cihazOnayla', 'cihazReddet', 'cihazlarim', 'yeniCihazlar', 'cihazlariTanidim', 'cihazKapat', 'gecmisAktar', 'ifadeBirak',
   'mesajDuzenle', 'mesajSil', 'herkestenSil', 'mesajIlet', 'sessizeAl', 'vakifAra', 'saklanan', 'kodKullan', 'vakifDegistir', 'basvurum', 'basvurudanVazgec', 'yonetim',
   'basvuruOnayla', 'basvuruReddet', 'davetUret', 'davetIptal', 'uyeDuzelt', 'uyeCikar',
-  'yoneticiVakiflar', 'mudurAyarla', 'grup', 'eskiGrup', 'grupOlustur', 'grupAdDegistir', 'grupUyeEkle', 'grupUyeCikar',
+  'yoneticiVakiflar', 'yoneticiOzet', 'mudurAyarla', 'grup', 'eskiGrup', 'grupOlustur', 'grupAdDegistir', 'grupUyeEkle', 'grupUyeCikar',
   'duyurular', 'duyuruYaz', 'duyuruOkundu', 'duyuruSil', 'duyuruDosyaSec', 'duyuruDosyaKaydet', 'duyuruOkudum', 'duyuruOy', 'duyuruSabitle', 'duyuruOkuma', 'duyuruDuzenle', 'baglantiAc',
   'duyuruIller', 'duyuruKitle', 'duyuruBitis', 'duyuruHatirlat',
   'yoneticiler', 'yoneticiAyarla',

@@ -13,7 +13,7 @@ import { FOTO_KANALLARI, HATIRLATICI_KANALLARI, HATIRLATMA_KANALLARI, KANALLAR, 
 /** Kişinin yazışmalarını, kişilerini ya da duyurularını okuyan kanallar: kilitliyken hiçbiri çağrılamaz. */
 const ICERIK_OKUR = [
   'ben', 'kisiler', 'kisi', 'bilgisayariVar', 'ara', 'vakifPersonel', 'engellenenler', 'gecmis', 'yuklemeler', 'fotografOku', 'foto',
-  'guvenlikNumarasi', 'cihazIstekleri', 'cihazlarim', 'yeniCihazlar', 'basvurum', 'yonetim', 'yoneticiVakiflar', 'grup', 'eskiGrup',
+  'guvenlikNumarasi', 'cihazIstekleri', 'cihazlarim', 'yeniCihazlar', 'basvurum', 'yonetim', 'yoneticiVakiflar', 'yoneticiOzet', 'grup', 'eskiGrup',
   'duyurular', 'duyuruOkuma', 'duyuruIller', 'duyuruKitle', 'yoneticiler', 'hatirlaticilar',
 ];
 /** İşletim sistemine iş yaptıran kanallar: dosya açar, kaydeder ya da tarayıcıda adres açar. */

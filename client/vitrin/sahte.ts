@@ -1,6 +1,6 @@
 // Kılavuz ekran görüntüleri için örnek veri ve sahte api. Kişiler ve yazışmalar uydurmadır.
 // Tipler gerçek arayüzle aynıdır: Api değişirse tip denetimi burada da uyarır, görüntüler yeniden alınır.
-import type { Cihazim, Duyuru, Grup, GrupAyrinti, ListeKisi, Vakif, Yetki, YonetimOzeti, YoneticiOzeti, YoneticilerOzeti } from '@sydv/shared';
+import type { Cihazim, Duyuru, Grup, GrupAyrinti, KopruYonetimOzeti, ListeKisi, Vakif, Yetki, YonetimOzeti, YoneticiOzeti, YoneticilerOzeti, YoneticiVakif } from '@sydv/shared';
 import { KOSUL_SURUM } from '@sydv/shared';
 import { okunmamisToplami, type Api, type Asama, type Bekleme, type Ben, type GecmisKayit, type KilitNedeni, type KisiListesi, type Olay } from '../src/ortak';
 import { ilkZaman, type Hatirlatici, type HatirlaticiGirdi } from '../src/hatirlatma';
@@ -309,6 +309,19 @@ const YONETICI: YoneticiOzeti = {
     { ...KORFEZ, mudur: 1, uye: 6, basvuru: 0, bekleyen: 0 },
   ],
 };
+/** Kocaeli'nin henüz katılmayan vakıfları (ilin sayfasında soluk). */
+const KOCAELI_KATILMAYAN: YoneticiVakif[] = ['KOCAELİ', 'BAŞİSKELE', 'ÇAYIROVA', 'DARICA', 'DİLOVASI', 'GÖLCÜK', 'İZMİT', 'KANDIRA', 'KARAMÜRSEL', 'KARTEPE'].map(
+  (ad, i) => ({ id: 101 + i, ad, ilce: ad, il: 'KOCAELİ', mudur: 0, uye: 0, basvuru: 0, bekleyen: 0 }),
+);
+/** Köprü yönetiminin açılışı: bekleyen başvuru, katılımı olan Kocaeli, katlanmış öteki iller. */
+const KOPRU: KopruYonetimOzeti = {
+  bekleyen: 1,
+  basvurular: [{ id: 1, ad: 'Emre', soyad: 'ÇELİK', unvan: 'Büro Görevlisi', olusturma: new Date().toISOString(), vakif: GEBZE, tur: 'mudursuz' }],
+  iller: [
+    { il: 'KOCAELİ', vakif: 13, katilan: 3, uye: 13, mudursuz: 1, bekleyen: 1 },
+    ...(['ADANA', 'ANKARA', 'BOLU', 'DÜZCE', 'İSTANBUL', 'SAKARYA'] as const).map((il) => ({ il, vakif: 12, katilan: 0, uye: 0, mudursuz: 0, bekleyen: 0 })),
+  ],
+};
 
 const IL = (il: string): Yetki => ({ kurucu: false, duyuru: true, uyelik: true, iller: [il] });
 const DUYURU: Yetki = { kurucu: false, duyuru: true, uyelik: false, iller: null };
@@ -401,7 +414,10 @@ export function sahteApi(q: URLSearchParams): Api {
     yeniCihazlar: async () => (q.get('uyari') === 'cihaz' ? [2] : []),
     cihazlariTanidim: async () => {},
     yonetim: async () => YONETIM,
-    yoneticiVakiflar: async () => YONETICI,
+    // İlin sayfası Kocaeli'nin bütün vakıflarını, arama üyesi olanları verir.
+    yoneticiVakiflar: async (_q, il) => (il ? { ...YONETICI, vakiflar: [...YONETICI.vakiflar, ...KOCAELI_KATILMAYAN] } : YONETICI),
+    // ?il=tek: tek ilin sorumlusu (il listesi görünmez, doğrudan Kocaeli açılır).
+    yoneticiOzet: async () => (q.get('il') === 'tek' ? { ...KOPRU, iller: KOPRU.iller.slice(0, 1) } : KOPRU),
     yoneticiler: async () => YONETICILER,
     pinGir: async () => ({ ok: true }),
     pinDegistir: async () => ({ ok: true }),
