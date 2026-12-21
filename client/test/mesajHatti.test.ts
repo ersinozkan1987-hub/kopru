@@ -23,6 +23,10 @@ function sahte() {
     paketIstek: 0,
     /** Bu kullanıcının anahtar paketi alınamaz (geçici sunucu hatası). */
     paketYok: 0,
+    /** Signal durumu diske yazılamıyor (virüs tarayıcı dosyayı kilitledi, disk doldu). */
+    yazmaHatasi: null as Error | null,
+    /** Bu kullanıcıya şifreleme hata verir. */
+    sifreHatasi: 0,
     giden,
     durumlar,
     zamanlayicilar,
@@ -33,9 +37,16 @@ function sahte() {
     bagli: () => d.bagli,
     signal: () => ({
       oturumVar: (k: number, c: number) => oturumlar.has(`${k}.${c}`),
-      tekYazmayla: <T>(f: () => Promise<T>) => f(),
+      tekYazmayla: async <T>(f: () => Promise<T>) => {
+        const sonuc = await f();
+        if (d.yazmaHatasi) throw d.yazmaHatasi;
+        return sonuc;
+      },
       oturumKur: async (k: number, p: { cihaz_id: number }) => void oturumlar.add(`${k}.${p.cihaz_id}`),
-      sifrele: async (_m: Uint8Array, k: number, c: number) => ({ tur: 1, govde: `${k}.${c}` }) as never,
+      sifrele: async (_m: Uint8Array, k: number, c: number) => {
+        if (k === d.sifreHatasi) throw new Error('şifrelenemedi');
+        return { tur: 1, govde: `${k}.${c}` } as never;
+      },
     }),
     anahtarlar: (id) => anahtarlar.get(id),
     anahtarGetir: async (id) => {
@@ -48,7 +59,7 @@ function sahte() {
       return ids.map((cihaz_id) => ({ cihaz_id }) as never);
     },
     gonder: (m) => void (m.t === 'zarf_gonder' && giden.push(m)),
-    sirala: <T,>(f: () => Promise<T>) => {
+    sirala: <T,>(_ad: string, f: () => Promise<T>) => {
       const p = sira.then(f);
       sira = p.catch(() => {});
       return p;
@@ -317,5 +328,45 @@ describe('MesajHatti (giden kuyruk)', () => {
     await bekle();
     expect(d.giden).toHaveLength(1);
     expect(d.giden[0]!.kopyalar.map((k) => k.cihaz_id).sort()).toEqual([11, 20]);
+  });
+
+  it('şifreleme durumu diske yazılamazsa mesaj gönderilmez ama kuyrukta kalır; bir süre sonra kendiliğinden yeniden denenir', async () => {
+    const { d, hat, bekle } = sahte();
+    d.yazmaHatasi = new Error("EPERM: operation not permitted, rename 'signal.bin.yeni'");
+    const i = metin();
+    // Gönderen pencereye hata dönmez: mesaj kuyruktadır, gidecektir.
+    await hat.gonder(KARSI, i);
+    // Durum diske işlenmeden şifreli mesaj gönderilmez.
+    expect(d.giden).toHaveLength(0);
+    expect(hat.bekliyorMu(i.mesaj_id)).toBe(true);
+    expect(d.durumlar).toEqual([]);
+    expect(d.zamanlayicilar).toHaveLength(1);
+    d.yazmaHatasi = null;
+    d.zamanlayicilar[0]!();
+    await bekle();
+    expect(d.giden).toHaveLength(1);
+    expect(d.giden[0]!.mesaj_id).toBe(i.mesaj_id);
+  });
+
+  it('bağlanınca toplu denemede biri hata verirse ötekiler yine gider; hata veren sonra yeniden denenir', async () => {
+    const { d, hat, bekle } = sahte();
+    d.bagli = false;
+    const [i1, i2] = [metin(), metin(3)];
+    d.cihazlar[3] = [{ kullanici_id: 3, cihaz_id: 30, kimlik_pub: 'd' }];
+    await hat.gonder(KARSI, i1);
+    await hat.gonder(3, i2);
+    d.bagli = true;
+    d.sifreHatasi = KARSI;
+    hat.hepsiniDene();
+    await bekle();
+    expect(d.giden.map((g) => g.mesaj_id)).toEqual([i2.mesaj_id]);
+    expect(hat.bekliyorMu(i1.mesaj_id)).toBe(true);
+    expect(d.zamanlayicilar).toHaveLength(1);
+    // Giden mesajı sunucu aldı; yeniden deneme yalnızca kuyrukta kalanı gönderir.
+    await hat.gonderildi(i2.mesaj_id);
+    d.sifreHatasi = 0;
+    d.zamanlayicilar[0]!();
+    await bekle();
+    expect(d.giden.map((g) => g.mesaj_id).sort()).toEqual([i1.mesaj_id, i2.mesaj_id].sort());
   });
 });

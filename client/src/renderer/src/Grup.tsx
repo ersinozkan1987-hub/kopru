@@ -3,14 +3,26 @@ import { COKLU_SOHBET_GUN, GRUP_AD_UST, GRUP_UYE_UST, grupSohbeti, type GrupAyri
 import type { UyeDurumlari } from '../../ortak';
 import { api, sohbetApi, hataMetni } from './api';
 import { Ikon } from './Ikon';
-import { Avatar, Onay, Pencerecik, vakifSatiri, HataKutusu, tamAd, useGonderim } from './ortak';
+import { Avatar, AvatarRozeti, Onay, Pencerecik, vakifSatiri, HataKutusu, tamAd, useGonderim } from './ortak';
 
-export function GrupAvatar({ boyut = 44, coklu = false }: { boyut?: number; coklu?: boolean }) {
+export function GrupAvatar({
+  boyut = 44,
+  coklu = false,
+  okunmamis,
+  sessiz,
+}: {
+  boyut?: number;
+  coklu?: boolean;
+  /** Liste satırında: okunmamış mesaj sayısı simgenin sol üstünde. */
+  okunmamis?: number | undefined;
+  sessiz?: boolean | undefined;
+}) {
   return (
     <span className="avatar" style={{ width: boyut, height: boyut }}>
       <span className={`avatar-yuz grup-yuz ${coklu ? 'coklu' : ''}`}>
         <Ikon ad={coklu ? 'mesaj' : 'kisiler'} boyut={Math.round(boyut * 0.5)} />
       </span>
+      <AvatarRozeti sayi={okunmamis} sessiz={sessiz} />
     </span>
   );
 }

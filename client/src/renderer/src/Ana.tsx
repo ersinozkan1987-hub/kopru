@@ -5,7 +5,7 @@ import { DUYURU_GECIKME_UST, okunmamisDuyurular, okunmamisUygula, type Ben, type
 import { vadesiGelenler, type Hatirlatici } from '../../hatirlatma';
 import { api, hataMetni } from './api';
 import { Ikon } from './Ikon';
-import { Avatar, KaldirOnayi, KapatOnayi, MetinKabul, Onay, tamAd, sydv } from './ortak';
+import { Avatar, BenimVakfim, KaldirOnayi, KapatOnayi, MetinKabul, Onay, tamAd, vakifSatiri } from './ortak';
 import { PinPenceresi } from './Pin';
 import { Ayarlar, Bilgisayarlarim, YARDIM_ADRESI } from './Ayarlar';
 import { Yonetim } from './Yonetim';
@@ -239,11 +239,13 @@ export function Ana() {
       )}
 
       <div className="liste">
-        {q.trim().length >= 2 ? (
-          <Arama q={q} islem={islem} benId={ben?.id ?? 0} ozetler={liste.ozetler} sohbetler={liste.sohbetler} />
-        ) : (
-          <KisiListesi liste={liste} islem={islem} benId={ben?.id ?? 0} />
-        )}
+        <BenimVakfim.Provider value={ben?.vakif ?? null}>
+          {q.trim().length >= 2 ? (
+            <Arama q={q} islem={islem} benId={ben?.id ?? 0} ozetler={liste.ozetler} sohbetler={liste.sohbetler} />
+          ) : (
+            <KisiListesi liste={liste} islem={islem} benId={ben?.id ?? 0} />
+          )}
+        </BenimVakfim.Provider>
       </div>
 
       <div className="alt-bilgi">
@@ -292,10 +294,10 @@ function Profil({ ben, ayarlariAc }: { ben: Ben; ayarlariAc: () => void }) {
         <Avatar kisi={ben} durum={ben.durum} boyut={48} vurgu />
         <div className="profil-bilgi">
           <div className="profil-ad">{tamAd(ben)}</div>
-          <div className="alt-yazi" title={ben.unvan}>
+          <div className="alt-yazi iki-satir" title={ben.unvan}>
             {ben.unvan}
           </div>
-          <div className="alt-yazi">{`${sydv(ben.vakif.ad)} · ${ben.vakif.il}`}</div>
+          <div className="alt-yazi">{vakifSatiri(ben)}</div>
         </div>
         <div className="profil-dugmeler">
           <button className="ikon-dugme dolgu" aria-label="Köprü’yü kilitle" title="Kilitle (PIN ile açılır)" onClick={() => void api.kilitle()}>

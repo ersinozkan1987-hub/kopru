@@ -4,7 +4,7 @@ import type { Ben } from '../../ortak';
 import { api, hataMetni } from './api';
 import { FotoKirp } from './FotoKirp';
 import { Ikon, type IkonAdi } from './Ikon';
-import { Avatar, MetinBaglantisi, Pencerecik, vakifAdi, zamanKisa, useEsc, HataKutusu, tamAd, sydv } from './ortak';
+import { Avatar, MetinBaglantisi, Pencerecik, vakifAdi, vakifSatiri, zamanKisa, useEsc, HataKutusu, tamAd } from './ortak';
 import { PinDegistir, PinPenceresi } from './Pin';
 import { KodGir, VakifDegistir } from './Uyelik';
 
@@ -114,7 +114,7 @@ export function Ayarlar({
               <div className="alt-yazi" style={{ whiteSpace: 'normal' }}>
                 {ben.unvan}
               </div>
-              <div className="alt-yazi">{`${sydv(ben.vakif.ad)} · ${ben.vakif.il}`}</div>
+              <div className="alt-yazi">{vakifSatiri(ben)}</div>
             </div>
           </div>
           <div className="ayar-profil-dugmeler">

@@ -121,7 +121,7 @@ const hazir = async (i: Istemci) => {
 /** Programın iç kuyruğu ve bağlantısı: testte kuyruk bekletilir, gelen ve giden sunucu mesajları izlenir. */
 const ic = (i: Istemci) =>
   i.c as unknown as {
-    sirala<T>(f: () => Promise<T>): Promise<T>;
+    sirala<T>(ad: string, f: () => Promise<T>): Promise<T>;
     oturum: {
       ag: {
         on(olay: 'mesaj', f: (m: GelenMesaj) => void): void;
@@ -157,7 +157,7 @@ const gelenZarf = (gelenler: GelenMesaj[], mesajId: string) => gelenler.find((m)
 /** Programın kuyruğunu `birak` çağrılana kadar bekletir: bu sırada gelenler kuyrukta birikir. */
 function kuyruguBeklet(i: Istemci): () => void {
   let birak!: () => void;
-  void ic(i).sirala(() => new Promise<void>((r) => (birak = r)));
+  void ic(i).sirala('test: bekletme', () => new Promise<void>((r) => (birak = r)));
   return () => birak();
 }
 
@@ -817,7 +817,7 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     await b.olay('mesaj', (o) => o.kayit.metin === 'yazılamadan');
     const zarf = gelenZarf(gelenler, await mesajKimligi(a, bId, 'yazılamadan'))!;
     // Kuyruğun sonuna eklenen iş, mesajın partisi bitince çalışır.
-    await ic(b).sirala(async () => {});
+    await ic(b).sirala('test: sıra sonu', async () => {});
     expect(onaylar.flat()).not.toContain(zarf);
     expect(await zarfBekliyor(zarf)).toBe(true);
     // Program kapanır; diskteki durum mesaj çözülmeden öncekidir. Açılınca sunucu zarfı yeniden gönderir.

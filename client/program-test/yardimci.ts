@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -174,12 +174,15 @@ export async function programAc(sunucu: Sunucu, dizin?: string, ayar: Record<str
 }
 
 /**
- * Kırılan testin tanısı: açık programların her penceresinin ekran görüntüsünü ve görünen metnini `program-test/hata/`
- * altına yazar (kopru.test.ts → afterEach). CI bu klasörü yapıt olarak yükler (.github/workflows/denetim.yml): test
- * yerelde geçip CI'da kırıldığında takılan adım buradan okunur. İçerik deneme hesaplarıdır; klasör depoya girmez.
+ * Kırılan testin tanısı: açık programların her penceresinin ekran görüntüsünü ve görünen metnini, ardından programın
+ * hata günlüğünün sonunu `program-test/hata/` altına yazar (kopru.test.ts → afterEach). Günlük, pencerede görünmeyeni
+ * gösterir: yutulan hataları ve iş sırasında takılan işi ("sıra bekliyor…", bkz. src/main/sira.ts). CI bu klasörü yapıt
+ * olarak yükler (.github/workflows/denetim.yml): test yerelde geçip CI'da kırıldığında takılan adım buradan okunur.
+ * İçerik deneme hesaplarıdır; klasör depoya girmez.
  * Her adım beş saniyeyle sınırlıdır: takılmış bir program tanıyı da takmasın (ana süreci yanıt vermiyorsa bu yazılır).
  */
 const HATA_DIZINI = join(import.meta.dirname, 'hata');
+const GUNLUK_SATIRI = 40;
 let hataNo = 0;
 export async function hataDurumu(testAdi: string): Promise<void> {
   const sureli = <T>(is: Promise<T>) => Promise.race([is, new Promise<never>((_, red) => setTimeout(() => red(new Error('5 saniyede yanıt yok')), 5000))]);
@@ -200,6 +203,8 @@ export async function hataDurumu(testAdi: string): Promise<void> {
       const goruntu = await sureli(w.screenshot({ path: join(HATA_DIZINI, dosya) })).then(() => dosya, (e) => `(${hata(e)})`);
       satirlar.push(`  pencere ${wn}: ${w.url()}`, `    görüntü: ${goruntu}`, `    metin: ${metin.replace(/\s*\n+\s*/g, ' ⏎ ')}`);
     }
+    const gunluk = (await readFile(join(p.dizin, 'hata.log'), 'utf8').catch(() => '')).trimEnd();
+    satirlar.push(`  hata.log (son ${GUNLUK_SATIRI} satır):`, ...(gunluk ? gunluk.split('\n').slice(-GUNLUK_SATIRI) : ['(boş)']).map((l) => `    ${l}`));
   }
   await writeFile(join(HATA_DIZINI, `${on}.txt`), satirlar.join('\n') + '\n');
 }

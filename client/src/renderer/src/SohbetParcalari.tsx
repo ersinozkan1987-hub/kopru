@@ -5,7 +5,7 @@ import { baglantiParcalari, bulunanParcalar } from './bicim';
 import { Ikon, Tik } from './Ikon';
 import { IfadeSimge, ifadeAdi } from './IfadeSimge';
 import { GrupAvatar } from './Grup';
-import { AdresBaglantisi, Avatar, BaglamMenusu, boyutYaz, sonGorulmeYaz, sydv, vakifAdi, vakifSatiri, tamAd } from './ortak';
+import { AdresBaglantisi, Avatar, BaglamMenusu, boyutYaz, DurumCipi, sydv, vakifSatiri, tamAd } from './ortak';
 
 /* Sohbet penceresinin durum tutmayan parçaları; durum ve olaylar Sohbet.tsx'te. */
 
@@ -379,12 +379,13 @@ export function SohbetUstu({
         kisi && (
           <>
             <Avatar kisi={kisi} durum={kisi.durum} />
+            {/* Durum mesajı başlıkta değil, yazma alanının üstündeki şeritte (DurumNotu): yazarken göz önünde kalır. */}
             <div className="profil-bilgi">
-              <div className="profil-ad">{tamAd(kisi)}</div>
-              <div className="alt-yazi" title={kisi.durum_mesaji}>
-                {`${kisi.durum === 'cevrimdisi' ? sonGorulmeYaz(kisi.son_gorulme) : DURUM_ADI[kisi.durum]}${kisi.durum_mesaji ? ` · ${kisi.durum_mesaji}` : ''}`}
+              <div className="profil-ust">
+                <span className="profil-ad">{tamAd(kisi)}</span>
+                <DurumCipi kisi={kisi} />
               </div>
-              <div className="alt-yazi">{`${kisi.unvan} · ${vakifAdi(kisi)}`}</div>
+              <div className="alt-yazi" title={`${kisi.unvan} · ${vakifSatiri(kisi)}`}>{`${kisi.unvan} · ${vakifSatiri(kisi)}`}</div>
             </div>
             {ortakDugmeler}
             {!kisi.engelli && ekleDugmesi('Kişi ekle: seçtiklerinizle çoklu sohbet açılır')}
@@ -614,7 +615,6 @@ export function KisiKarti({
   mesajYaz: () => void;
   favoriDegistir: () => void;
 }) {
-  const durum = kisi.durum === 'cevrimdisi' ? sonGorulmeYaz(kisi.son_gorulme) : DURUM_ADI[kisi.durum];
   return (
     <BaglamMenusu x={x} y={y} kapat={kapat}>
       <div className="kisi-karti" role="group" aria-label={tamAd(kisi)}>
@@ -626,7 +626,10 @@ export function KisiKarti({
             <span>{vakifSatiri(kisi)}</span>
           </div>
         </div>
-        <div className={`kisi-karti-durum ${kisi.durum}`}>{`${durum}${kisi.durum_mesaji ? ` · ${kisi.durum_mesaji}` : ''}`}</div>
+        <div className="kisi-karti-durum">
+          <DurumCipi kisi={kisi} />
+          {kisi.durum_mesaji && <span className="kisi-karti-mesaj">“{kisi.durum_mesaji}”</span>}
+        </div>
         <div className="kisi-karti-dugmeler">
           <button className="dugme kucuk" disabled={kisi.engelli} onClick={mesajYaz}>
             <Ikon ad="mesaj" boyut={17} />
@@ -639,6 +642,26 @@ export function KisiKarti({
         </div>
       </div>
     </BaglamMenusu>
+  );
+}
+
+/**
+ * Karşı tarafın durum mesajı, yazma alanının hemen üstünde: "Zeynep şu an Dışarıda: “Hane ziyaretindeyim”". Kapatılınca
+ * bu pencerede, mesaj değişene dek gizli kalır.
+ */
+export function DurumNotu({ kisi }: { kisi: ListeKisi }) {
+  const [gizlenen, setGizlenen] = useState<string | null>(null);
+  if (!kisi.durum_mesaji || kisi.engelli || gizlenen === kisi.durum_mesaji) return null;
+  return (
+    <div className={`serit durum-notu ${kisi.durum}`} role="status">
+      <Ikon ad="mesaj" boyut={16} />
+      <span className="serit-metin">
+        <b>{`${kisi.ad} şu an ${DURUM_ADI[kisi.durum]}:`}</b> “{kisi.durum_mesaji}”
+      </span>
+      <button className="serit-kapat" aria-label="Durum notunu gizle" title="Gizle" onClick={() => setGizlenen(kisi.durum_mesaji)}>
+        <Ikon ad="kapat" boyut={15} />
+      </button>
+    </div>
   );
 }
 

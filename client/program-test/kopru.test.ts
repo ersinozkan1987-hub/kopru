@@ -661,26 +661,32 @@ describe('hatırlatıcılar', () => {
     const okuma = await p.evaluate(() => (globalThis as unknown as { api: Api }).api.gecmis(1).then(() => 'okundu', (e: unknown) => String(e)));
     expect(okuma).toContain('Bu pencereden yapılamaz');
 
-    // Başlık yazılıp Enter'a basılınca zaman sorulur; hazır zaman tek tıkla kurar ve yenisi seçilir.
-    await p.getByPlaceholder('Yeni hatırlatıcı ekle').fill('Toplantı notları');
-    await p.keyboard.press('Enter');
-    const zaman = p.getByRole('dialog', { name: 'Ne zaman hatırlatayım?' });
-    await zaman.getByRole('button', { name: 'Yarın 09:00', exact: true }).click();
-    await zaman.waitFor({ state: 'detached' });
+    // "Yeni hatırlatıcı" penceresi: zaman seçilmeden eklenmez; hazır zaman seçilince eklenir ve yenisi seçilir.
+    const yeniDugmesi = p.getByRole('button', { name: 'Yeni hatırlatıcı', exact: true });
+    const yeni = p.getByRole('dialog', { name: 'Yeni hatırlatıcı' });
+    const ekle = yeni.getByRole('button', { name: 'Hatırlatıcıyı ekle' });
+    await yeniDugmesi.click();
+    await yeni.getByLabel('Neyi hatırlatayım?').fill('Toplantı notları');
+    expect(await ekle.isDisabled()).toBe(true);
+    await yeni.getByRole('button', { name: 'Yarın 09:00', exact: true }).click();
+    await ekle.click();
+    await yeni.waitFor({ state: 'detached' });
     await p.getByRole('group', { name: 'Yarın', exact: true }).locator('.hp-satir', { hasText: 'Toplantı notları' }).waitFor();
+    await p.locator('.hp-eklendi', { hasText: 'Eklendi.' }).waitFor();
     const baslik = p.getByRole('textbox', { name: 'Başlık', exact: true });
     await expect.poll(() => baslik.inputValue()).toBe('Toplantı notları');
 
-    // Takvimden gün ve saat; sonra tekrar "Özel…"ten: her ayın ilk cuması.
-    await p.getByPlaceholder('Yeni hatırlatıcı ekle').fill('Aylık rapor');
-    await p.getByRole('button', { name: 'Ne zaman?', exact: true }).click();
+    // Eklerken takvimden gün ve saat, "Diğer…"den tekrar (her ayın ilk cuması) ve önem birlikte seçilir.
+    await yeniDugmesi.click();
+    await yeni.getByLabel('Neyi hatırlatayım?').fill('Aylık rapor');
+    await yeni.getByRole('button', { name: 'Takvimden seç…' }).click();
+    const zaman = p.getByRole('dialog', { name: 'Ne zaman hatırlatayım?' });
     await zaman.getByRole('button', { name: 'Sonraki ay' }).click();
     await zaman.getByRole('group', { name: 'Gün' }).getByRole('button', { name: /^15 / }).click();
     await zaman.getByRole('button', { name: '10:00', exact: true }).click();
     await zaman.getByRole('button', { name: 'Tamam' }).click();
     await zaman.waitFor({ state: 'detached' });
-    await expect.poll(() => baslik.inputValue()).toBe('Aylık rapor');
-    await p.locator('.hp-ozellik', { hasText: 'Tekrar' }).click();
+    await yeni.getByRole('button', { name: 'Diğer…' }).click();
     const tekrar = p.getByRole('dialog', { name: 'Tekrar' });
     await tekrar.getByLabel('Özel…').check();
     await tekrar.getByRole('group', { name: 'Birim' }).getByRole('button', { name: 'ay', exact: true }).click();
@@ -690,16 +696,23 @@ describe('hatırlatıcılar', () => {
     await tekrar.getByRole('status').getByText('Her ayın ilk cuması, 10:00').waitFor();
     await tekrar.getByRole('button', { name: 'Tamam' }).click();
     await tekrar.waitFor({ state: 'detached' });
+    await yeni.getByRole('status').getByText('Her ayın ilk cuması, 10:00').waitFor();
+    await yeni.getByRole('button', { name: 'Acil', exact: true }).click();
+    await ekle.click();
+    await yeni.waitFor({ state: 'detached' });
     await satir('Aylık rapor').locator('.hp-satir-alt', { hasText: 'Her ayın ilk cuması' }).waitFor();
-
-    // Not yazılınca ve önem seçilince Kaydet beklenmez.
-    await p.getByRole('textbox', { name: 'Not', exact: true }).fill('Bütçe tablosunu ekle');
-    await p.getByRole('button', { name: 'Acil', exact: true }).click();
     await satir('Aylık rapor').locator('.onem-yazi', { hasText: 'Acil' }).waitFor();
+    await expect.poll(() => baslik.inputValue()).toBe('Aylık rapor');
+
+    // Ayrıntıda not yazılınca ve önem değişince Kaydet beklenmez; kaydedilince başlıkta yazar.
+    await p.getByRole('textbox', { name: 'Not', exact: true }).fill('Bütçe tablosunu ekle');
+    await p.getByRole('group', { name: 'Önem', exact: true }).getByRole('button', { name: 'Önemli', exact: true }).click();
+    await p.locator('.hp-kayit', { hasText: 'Kaydedildi' }).waitFor();
+    await satir('Aylık rapor').locator('.onem-yazi', { hasText: 'Önemli' }).waitFor();
     const kayitli = () =>
       p.evaluate(() => (globalThis as unknown as { api: Api }).api.hatirlaticilar().then((l) => l.find((h) => h.baslik === 'Aylık rapor')));
     await expect.poll(async () => (await kayitli())?.not).toBe('Bütçe tablosunu ekle');
-    expect((await kayitli())?.onem).toBe('acil');
+    expect((await kayitli())?.onem).toBe('onemli');
 
     await p.getByRole('checkbox', { name: 'Tamamlandı: Toplantı notları' }).click();
     await satir('Toplantı notları').waitFor({ state: 'detached' });
@@ -775,6 +788,10 @@ describe('kişi ekleme', () => {
   const cikilanSatir = (p: Program) => p.ana.locator('.satir.soluk', { hasText: COKLU }).filter({ hasText: 'Çoklu sohbet · çıktınız' });
 
   it('penceresini kapatan çoklu sohbetten çıkar, yazışma listede okunur kalır; kalan üye onu yeniden ekler', async () => {
+    // İki mesaj da Cem'e ulaşmış olmalı: pencere açılınca ikisi birden okunur. İkincisi pencere açıkken gelseydi okunmamış
+    // kalırdı (pencere önde sayılmaz); çıkılan sohbet yeniden açılınca "Yeni mesajlar" çizgisi araya girer, yazanın adı
+    // çizgiden sonra yinelenir ve aşağıdaki tek ad beklentisi yavaş makinede tutmazdı.
+    await kisiSatiri(cem, COKLU).locator('.alt-yazi', { hasText: 'İkinci mesaj' }).waitFor();
     const ceminCoklusu = await grupSohbetiAc(cem, COKLU);
     await ceminCoklusu.locator('.balon.gelen', { hasText: 'Üçümüz bakalım' }).waitFor();
     await pencereyiKapat(cem, ceminCoklusu);
@@ -801,7 +818,7 @@ describe('kişi ekleme', () => {
     await yazan.click();
     const kart = burakinCoklusu.locator('.kisi-karti');
     await kart.waitFor();
-    expect(await kart.locator('.kisi-karti-bilgi').innerText()).toMatch(/Ayşe DENEME[\s\S]*Büro Görevlisi[\s\S]*DENEME SYDV/);
+    expect(await kart.locator('.kisi-karti-bilgi').innerText()).toMatch(/Ayşe DENEME[\s\S]*Büro Görevlisi[\s\S]*Deneme SYDV/);
     await kart.getByRole('button', { name: 'Mesaj yaz' }).waitFor();
     await burakinCoklusu.keyboard.press('Escape');
     await kart.waitFor({ state: 'detached' });
@@ -952,7 +969,7 @@ describe('kodsuz başvuru', () => {
     await s.getByRole('button', { name: 'Kodum yok, vakfıma başvuracağım' }).click();
 
     await s.getByPlaceholder('Vakıf, ilçe ya da il yazın').fill('deneme');
-    await s.getByRole('option', { name: /DENEME SYDV/ }).click();
+    await s.getByRole('option', { name: /Deneme SYDV/ }).click();
     // Başvurmadan önce başvurunun kime gideceği yazar.
     await s.getByText('Başvurunuz müdürünüze gider').waitFor();
     await s.getByRole('checkbox').check();

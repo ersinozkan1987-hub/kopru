@@ -12,6 +12,7 @@ import {
   AramaCubugu,
   BekleyenDosyalar,
   DosyaKarti,
+  DurumNotu,
   EMOJILER,
   ESKI_UYE,
   IfadeRozet,
@@ -958,7 +959,9 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
           </span>
         </div>
       ) : !engelli ? (
-        <Yazma
+        <>
+          {!grup && kisi && <DurumNotu kisi={kisi} />}
+          <Yazma
           alan={alan}
           secici={dosyaSecici}
           metin={metin}
@@ -970,7 +973,8 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
           emojiAcik={emojiAcik}
           emojiDegistir={() => setEmojiAcik(!emojiAcik)}
           dosyaEkle={dosyaEkle}
-        />
+          />
+        </>
       ) : (
         <div className="engel-serit">
           <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

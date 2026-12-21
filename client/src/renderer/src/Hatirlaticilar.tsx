@@ -55,7 +55,7 @@ const SUZGEC: Record<Gorunum, (h: Hatirlatici, simdi: number) => boolean> = {
   tamam: (h) => !bekliyor(h),
 };
 const BOS_YAZI: Record<Gorunum, string> = {
-  tumu: 'Bekleyen hatırlatıcı yok. Yukarıya ne hatırlatılacağını yazıp bir zaman seçin.',
+  tumu: 'Bekleyen hatırlatıcı yok. Eklemek için “Yeni hatırlatıcı”ya tıklayın.',
   bugun: 'Bugün için hatırlatıcı yok.',
   onemli: 'Önemli ya da acil işaretli hatırlatıcı yok.',
   tekrar: 'Tekrarlanan hatırlatıcı yok.',
@@ -110,10 +110,10 @@ function girdiYap(h: Hatirlatici, d: Partial<HatirlaticiGirdi> = {}): Hatirlatic
 }
 
 /** Açık seçici ya da onay; hatırlatıcı kimlikle tutulur, her çizimde listedeki güncel hali okunur. */
-type Secici =
-  | { t: 'yeni'; baslik: string }
-  | { t: 'zaman' | 'tekrar' | 'ertele'; id: string }
-  | { t: 'sil'; idler: string[] };
+type Secici = { t: 'yeni' } | { t: 'zaman' | 'tekrar' | 'ertele'; id: string } | { t: 'sil'; idler: string[] };
+
+/** Yeni eklenen hatırlatıcının onay şeridi bu kadar görünür ("Geri al" bu sürede yapılır). */
+const EKLENDI_MS = 10_000;
 
 export function HatirlaticiPenceresi() {
   const [liste, setListe] = useState<Hatirlatici[] | null>(null);
@@ -121,10 +121,16 @@ export function HatirlaticiPenceresi() {
   const [gorunum, setGorunum] = useState<Gorunum>('tumu');
   /** Kullanıcının seçtiği; yoksa (ya da silindiyse) görünen listenin ilki seçili sayılır. */
   const [secili, setSecili] = useState<string | null>(null);
-  const [yeniBaslik, setYeniBaslik] = useState('');
   const [secici, setSecici] = useState<Secici | null>(null);
-  const yeniRef = useRef<HTMLInputElement>(null);
+  /** Az önce eklenen: "Eklendi" şeridi ve "Geri al" için. */
+  const [eklendi, setEklendi] = useState<{ id: string; zaman: number } | null>(null);
+  const yeniDugme = useRef<HTMLButtonElement>(null);
   const seciciKapat = useCallback(() => setSecici(null), []);
+  useEffect(() => {
+    if (!eklendi) return;
+    const t = setTimeout(() => setEklendi(null), EKLENDI_MS);
+    return () => clearTimeout(t);
+  }, [eklendi]);
   // "Zamanı geldi", "Bugün" ve göreli zamanlar saate bağlıdır.
   useDakika();
 
@@ -150,15 +156,16 @@ export function HatirlaticiPenceresi() {
    * Yeni hatırlatıcı kurulur ve seçilir; görünen liste onu göstermiyorsa "Tümü"ne geçilir. Liste seçimle birlikte
    * tazelenir: yenisi listede yokken seçilen, ilk satıra düşüp orada sabitlenmesin.
    */
-  async function yeniKur(baslik: string, zaman: number) {
-    const id = await api.hatirlaticiKaydet({ baslik, onem: 'normal', baslangic: zaman });
+  async function yeniKur(girdi: HatirlaticiGirdi) {
+    const id = await api.hatirlaticiKaydet(girdi);
     // Kurulduktan sonra okuma hatası pencereyi açık tutup ikinci kez kurdurmasın: liste olay gelince de tazelenir.
     const yeni = await api.hatirlaticilar().catch(() => null);
     if (yeni) setListe(yeni);
-    setYeniBaslik('');
     setSecili(id);
-    if (gorunum !== 'tumu' && !(gorunum === 'bugun' && gunAnahtari(new Date(zaman)) === gunEk(Date.now(), 0))) setGorunum('tumu');
-    yeniRef.current?.focus();
+    const zaman = ilkZaman(girdi, Date.now()) ?? girdi.baslangic;
+    if (!SUZGEC[gorunum]({ ...girdi, id, zaman, olusturma: Date.now() }, Date.now())) setGorunum('tumu');
+    setEklendi({ id, zaman });
+    yeniDugme.current?.focus();
   }
 
   return (
@@ -183,26 +190,26 @@ export function HatirlaticiPenceresi() {
       <section className="hp-orta" aria-labelledby="hp-baslik">
         <div className="hp-orta-ust">
           <div className="hp-baslik">
-            <h1 id="hp-baslik">{gorunumAdi}</h1>
-            <span className="alt-yazi">{BUGUN.format(new Date(simdi))}</span>
-          </div>
-          <form
-            className="hp-ekle"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (yeniBaslik.trim()) setSecici({ t: 'yeni', baslik: yeniBaslik.trim() });
-            }}
-          >
-            <Ikon ad="arti" boyut={18} />
-            <label className="hp-ekle-alan">
-              <span className="gizli-etiket">Yeni hatırlatıcının başlığı</span>
-              <input ref={yeniRef} placeholder="Yeni hatırlatıcı ekle" maxLength={200} value={yeniBaslik} onChange={(e) => setYeniBaslik(e.target.value)} autoFocus />
-            </label>
-            <button type="submit" className="dugme kucuk ikincil" disabled={!yeniBaslik.trim()}>
-              <Ikon ad="saat" boyut={15} />
-              Ne zaman?
+            <div>
+              <h1 id="hp-baslik">{gorunumAdi}</h1>
+              <span className="alt-yazi">{BUGUN.format(new Date(simdi))}</span>
+            </div>
+            <button ref={yeniDugme} className="dugme kucuk" onClick={() => setSecici({ t: 'yeni' })} autoFocus>
+              <Ikon ad="arti" boyut={16} />
+              Yeni hatırlatıcı
             </button>
-          </form>
+          </div>
+          {eklendi && (
+            <div className="hp-eklendi" role="status">
+              <Ikon ad="onay" boyut={16} />
+              <span>
+                <b>Eklendi.</b> Hatırlatma: {zamanEtiketi(new Date(eklendi.zaman), new Date(simdi))}
+              </span>
+              <button className="serit-ad" onClick={() => (setEklendi(null), calistir(api.hatirlaticiSil([eklendi.id])))}>
+                Geri al
+              </button>
+            </div>
+          )}
           {hata && <HataKutusu metin={hata} />}
         </div>
         <div className="hp-liste">
@@ -248,9 +255,7 @@ export function HatirlaticiPenceresi() {
         )}
       </section>
 
-      {secici?.t === 'yeni' && (
-        <ZamanSecici baslik="Ne zaman hatırlatayım?" alt={secici.baslik} ilk={sonrakiSaatBasi(simdi)} hizli uygula={(z) => yeniKur(secici.baslik, z)} kapat={seciciKapat} />
-      )}
+      {secici?.t === 'yeni' && <YeniHatirlatici ekle={yeniKur} kapat={seciciKapat} />}
       {secici?.t === 'zaman' && seciciH && (
         <ZamanSecici
           baslik={seciciH.tekrar ? 'Başlangıç ve saat' : 'Ne zaman?'}
@@ -294,6 +299,223 @@ const GUN_UZUN = new Intl.DateTimeFormat('tr-TR', { weekday: 'long', day: 'numer
 /** Yeni hatırlatıcının takvimde önerilen zamanı: bir sonraki saat başı. */
 const sonrakiSaatBasi = (simdi: number) => Math.ceil((simdi + 60_000) / 3_600_000) * 3_600_000;
 
+/**
+ * Önemin ne işe yaradığı (eklerken, ayrıntıda ve düğmenin ipucunda). Üçü de zamanı gelince bildirim ve pencereyle uyarır;
+ * yalnızca acil, tamamlanana ya da ertelenene dek yeniden uyarır (main/hatirlatici.ts → ISRAR_MS).
+ */
+const ONEM_ACIKLAMA: Record<Onem, string> = {
+  normal: 'Zamanı gelince bildirim ve küçük pencereyle bir kez hatırlatır.',
+  onemli: 'Normal gibi bir kez hatırlatır; turuncu bayrakla görünür, “Önemli” listesinde de durur.',
+  acil: 'Tamamlayana ya da erteleyene kadar 5 dakikada bir yeniden uyarır.',
+};
+
+/** Yeni hatırlatıcı penceresinde gösterilen hazır tekrarlar: Her gün, Hafta içi her gün, Her <gün>, Her ayın <günü>. */
+const GORUNEN_TEKRAR = 4;
+
+/**
+ * "Yeni hatırlatıcı" penceresi: başlık, zaman, tekrar, önem ve not tek pencerede seçilir; altta ne zaman hatırlatacağı
+ * yazar, "Hatırlatıcıyı ekle" ile kaydedilir. Zaman seçilmeden eklenmez (yanlışlıkla varsayılan bir zamana kurulmasın).
+ * Takvim ve "Diğer…" tekrarları var olan seçicilerde açılır; açıkken Esc yalnızca onları kapatır.
+ */
+function YeniHatirlatici({ ekle, kapat }: { ekle: (g: HatirlaticiGirdi) => Promise<unknown>; kapat: () => void }) {
+  const simdi = Date.now();
+  const [baslik, setBaslik] = useState('');
+  /** Hazır zamanın adı ("30 dk sonra") tutulur: eklerken yeniden hesaplanır. Takvimden seçilende ad yoktur. */
+  const [zaman, setZaman] = useState<{ ad: string | null; zaman: number } | null>(null);
+  const [tekrar, setTekrar] = useState<Tekrar | undefined>();
+  const [bitis, setBitis] = useState<Bitis | undefined>();
+  const [onem, setOnem] = useState<Onem>('normal');
+  const [not, setNot] = useState<string | null>(null);
+  const [ic, setIc] = useState<'takvim' | 'tekrar' | null>(null);
+  const icKapat = useCallback(() => setIc(null), []);
+  const { bekle, hata, gonder } = useGonderim(kapat);
+  useEsc(kapat, ic === null);
+
+  const cipa = zaman?.zaman ?? sonrakiSaatBasi(simdi);
+  const s = new Date(simdi);
+  const hazir = hazirZamanlar(simdi);
+  const secenekler = tekrarSecenekleri(cipa).slice(0, GORUNEN_TEKRAR);
+  const digerTekrar = !!tekrar && !secenekler.some((o) => ayniTekrar(o.tekrar, tekrar));
+  /** Zaman değişince günden türeyen hazır tekrar yeni günü izler ("Her Salı" → "Her Cuma"). */
+  const zamanSec = (z: { ad: string | null; zaman: number }) => {
+    setTekrar((t) => tekrariTasi(t, cipa, z.zaman));
+    setZaman(z);
+  };
+  const kural = zaman && { baslangic: zaman.zaman, ...(tekrar ? { tekrar } : {}), ...(tekrar && bitis ? { bitis } : {}) };
+  const ilk = kural ? ilkZaman(kural, simdi) : null;
+  const ikinci = kural?.tekrar && ilk !== null ? sonraki(kural, ilk) : null;
+  const eklenebilir = !!baslik.trim() && ilk !== null && !bekle;
+  /** "Diğer…" tekrar seçicisine taslak: seçici kayıtlı hatırlatıcıyla çalışır. */
+  const taslak: Hatirlatici = { id: '', baslik, onem, baslangic: cipa, zaman: cipa, olusturma: simdi, ...(tekrar ? { tekrar } : {}), ...(bitis ? { bitis } : {}) };
+
+  function gonderYeni() {
+    if (!eklenebilir || !zaman) return;
+    // Görece hazır zaman ("30 dk sonra") eklendiği andan sayılır; tekrar da o güne taşınır.
+    const baslangic = (zaman.ad !== null && hazirZamanlar(Date.now()).find((z) => z.ad === zaman.ad)?.zaman) || zaman.zaman;
+    const t = tekrariTasi(tekrar, zaman.zaman, baslangic);
+    const n = not?.trim();
+    void gonder(() => ekle({ baslik: baslik.trim(), onem, baslangic, ...(n ? { not: n } : {}), ...(t ? { tekrar: t } : {}), ...(t && bitis ? { bitis } : {}) }));
+  }
+
+  return (
+    <>
+      <div className="perde" onClick={kapat}>
+        <form
+          className="pencerecik hp-yeni"
+          role="dialog"
+          aria-labelledby="hp-yeni-baslik"
+          onClick={(e) => e.stopPropagation()}
+          onSubmit={(e) => (e.preventDefault(), gonderYeni())}
+        >
+          <div className="hp-yeni-ust">
+            <h3 id="hp-yeni-baslik">Yeni hatırlatıcı</h3>
+            <button type="button" className="ikon-dugme dolgu kucuk" aria-label="Kapat" title="Kapat" onClick={kapat}>
+              <Ikon ad="kapat" boyut={16} />
+            </button>
+          </div>
+
+          <label className="alan">
+            Neyi hatırlatayım?
+            <input
+              className="girdi"
+              maxLength={200}
+              placeholder="Örneğin: Ödeme listesini müdüre gönder"
+              value={baslik}
+              onChange={(e) => setBaslik(e.target.value)}
+              autoFocus
+            />
+          </label>
+
+          <div className="hp-yeni-iki">
+            <div className="alan">
+              <span id="hp-yeni-zaman">Ne zaman?</span>
+              <div className="hp-cipler" role="group" aria-labelledby="hp-yeni-zaman">
+                {hazir.map((z) => (
+                  <button key={z.ad} type="button" className="kime-cip" aria-pressed={zaman?.ad === z.ad} title={zamanEtiketi(new Date(z.zaman), s)} onClick={() => zamanSec(z)}>
+                    {z.ad}
+                  </button>
+                ))}
+                {zaman?.ad === null && (
+                  <button type="button" className="kime-cip" aria-pressed onClick={() => setIc('takvim')}>
+                    {zamanEtiketi(new Date(zaman.zaman), s)}
+                  </button>
+                )}
+                <button type="button" className="kime-cip hp-takvim-cip" onClick={() => setIc('takvim')}>
+                  <Ikon ad="takvim" boyut={14} />
+                  Takvimden seç…
+                </button>
+              </div>
+            </div>
+            <div className="alan">
+              <span id="hp-yeni-tekrar">Tekrarlansın mı?</span>
+              <div className="hp-cipler" role="group" aria-labelledby="hp-yeni-tekrar">
+                <button type="button" className="kime-cip" aria-pressed={!tekrar} onClick={() => (setTekrar(undefined), setBitis(undefined))}>
+                  Tekrarlanmaz
+                </button>
+                {secenekler.map((o) => (
+                  <button
+                    key={o.ad}
+                    type="button"
+                    className="kime-cip"
+                    disabled={!zaman}
+                    aria-pressed={!!tekrar && ayniTekrar(o.tekrar, tekrar)}
+                    onClick={() => (setTekrar(o.tekrar), setBitis(undefined))}
+                  >
+                    {o.ad}
+                  </button>
+                ))}
+                {digerTekrar && tekrar && (
+                  <button type="button" className="kime-cip" aria-pressed onClick={() => setIc('tekrar')}>
+                    {tekrarMetni({ baslangic: cipa, tekrar })}
+                  </button>
+                )}
+                <button type="button" className="kime-cip" disabled={!zaman} onClick={() => setIc('tekrar')}>
+                  Diğer…
+                </button>
+              </div>
+              {!zaman && <span className="not">Tekrar seçenekleri, zamanı seçince açılır.</span>}
+            </div>
+          </div>
+
+          <div className="alan">
+            <span id="hp-yeni-onem">Önem</span>
+            <div className="hp-bolumlu" role="group" aria-labelledby="hp-yeni-onem">
+              {ONEMLER.map((o) => (
+                <button key={o} type="button" className={`onem-yazi ${o}`} aria-pressed={onem === o} title={ONEM_ACIKLAMA[o]} onClick={() => setOnem(o)}>
+                  {o !== 'normal' && <Ikon ad="bayrak" boyut={12} dolu />}
+                  {ONEM_ADLARI[o]}
+                </button>
+              ))}
+            </div>
+            <span className="not">{ONEM_ACIKLAMA[onem]}</span>
+          </div>
+
+          {not !== null && (
+            <label className="alan">
+              Not
+              <textarea className="girdi cok-satir" rows={2} maxLength={2000} placeholder="İsteğe bağlı" value={not} onChange={(e) => setNot(e.target.value)} autoFocus />
+            </label>
+          )}
+
+          <div className={`ozet-kutu${zaman && (ilk === null || (!tekrar && zaman.zaman <= simdi)) ? ' uyari' : ''}`} role="status">
+            {!zaman ? (
+              <span>Ne zaman hatırlatayım? Yukarıdan bir zaman seçin.</span>
+            ) : ilk === null ? (
+              <span>Bu tekrarın ileride kalan zamanı yok. Zamanı ya da tekrarı değiştirin.</span>
+            ) : (
+              <>
+                <span>
+                  Hatırlatma: <b>{zamanEtiketi(new Date(ilk), s)}</b>
+                </span>
+                {tekrar && (
+                  <span>
+                    {tekrarMetni({ baslangic: zaman.zaman, tekrar })}
+                    {tekrar.t !== 'aralik' && `, ${saatYaz(new Date(zaman.zaman))}`}
+                    {bitis && ` · ${bitisMetni(bitis)}`}
+                    {ikinci !== null && ` · ardından ${zamanEtiketi(new Date(ikinci), s)}`}
+                  </span>
+                )}
+                {!tekrar && zaman.zaman <= simdi && <span>Bu zaman geçti; ekleyince hemen hatırlatır.</span>}
+              </>
+            )}
+          </div>
+          {hata && <HataKutusu metin={hata} />}
+
+          <div className="hp-yeni-alt">
+            {not === null ? (
+              <button type="button" className="baglanti-dugme" onClick={() => setNot('')}>
+                + Not ekle
+              </button>
+            ) : (
+              <span />
+            )}
+            <div className="dugmeler">
+              <button type="button" className="dugme ikincil" onClick={kapat}>
+                Vazgeç
+              </button>
+              <button type="submit" className="dugme" disabled={!eklenebilir}>
+                <Ikon ad="arti" boyut={16} />
+                Hatırlatıcıyı ekle
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+      {ic === 'takvim' && (
+        <ZamanSecici
+          baslik="Ne zaman hatırlatayım?"
+          alt={baslik.trim() || 'Yeni hatırlatıcı'}
+          ilk={cipa}
+          hizli
+          uygula={(z) => (zamanSec({ ad: null, zaman: z }), Promise.resolve())}
+          kapat={icKapat}
+        />
+      )}
+      {ic === 'tekrar' && <TekrarSecici h={taslak} uygula={(d) => (setTekrar(d.tekrar), setBitis(d.bitis), Promise.resolve())} kapat={icKapat} />}
+    </>
+  );
+}
+
 function Satir({
   h,
   simdi,
@@ -318,10 +540,13 @@ function Satir({
         role="checkbox"
         aria-checked={tamam}
         aria-label={`Tamamlandı: ${h.baslik}`}
-        title={tamam ? 'Geri al' : h.tekrar ? 'Tamamla (sıradaki tekrara geçer)' : 'Tamamla'}
+        title={tamam ? 'Tamamlanmadı olarak işaretle' : h.tekrar ? 'Tamamlandı olarak işaretle (sıradaki tekrara geçer)' : 'Tamamlandı olarak işaretle'}
         onClick={() => calistir(api.hatirlaticiTamamla(h.id, tamam))}
       >
-        <span className="hp-halka">{tamam && <Ikon ad="onay" boyut={13} />}</span>
+        {/* İşaret üzerine gelince de görünür: halkanın bir onay kutusu olduğu anlaşılsın. */}
+        <span className="hp-halka">
+          <Ikon ad="onay" boyut={13} />
+        </span>
       </button>
       <button className="hp-satir-govde" aria-current={secili ? 'true' : undefined} onClick={sec}>
         <span className="hp-satir-baslik">{h.baslik}</span>
@@ -357,6 +582,8 @@ function Satir({
 
 /** Başlık ve not yazılırken bu kadar duraklanınca kaydedilir (alandan çıkınca ve Enter'da hemen). */
 const YAZI_BEKLEME_MS = 800;
+/** Kayıttan sonra başlıkta "Kaydedildi" bu kadar görünür. */
+const KAYDEDILDI_MS = 2500;
 
 function Ayrinti({
   h,
@@ -386,6 +613,25 @@ function Ayrinti({
   const guncel = useRef(h);
   guncel.current = h;
   const zamanlayici = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** Kaydetme düğmesi olmadığı için kaydın olduğu başlıkta görünür: "Kaydediliyor…", sonra kısa süre "Kaydedildi". */
+  const [kayit, setKayit] = useState<'bos' | 'oluyor' | 'oldu'>('bos');
+  const kayitSilici = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const kayitIzle = useCallback(<T,>(p: Promise<T>) => {
+    clearTimeout(kayitSilici.current);
+    setKayit('oluyor');
+    return p.then(
+      (r) => {
+        setKayit('oldu');
+        kayitSilici.current = setTimeout(() => setKayit('bos'), KAYDEDILDI_MS);
+        return r;
+      },
+      (e: unknown) => {
+        setKayit('bos');
+        throw e;
+      },
+    );
+  }, []);
+  useEffect(() => () => clearTimeout(kayitSilici.current), []);
 
   /** Başlık ya da not değiştiyse kaydeder. Boş başlık kaydedilmez (alan uyarı gösterir). */
   const yaz = useCallback(() => {
@@ -393,8 +639,8 @@ function Ayrinti({
     const g = guncel.current;
     const [b, n] = [taslak.current.baslik.trim(), taslak.current.not.trim()];
     if (!b || (b === g.baslik && n === (g.not ?? ''))) return;
-    void api.hatirlaticiKaydet(girdiYap(g, { baslik: b, not: n || undefined }), g.id).catch((e) => hata(hataMetni(e)));
-  }, [hata]);
+    void kayitIzle(api.hatirlaticiKaydet(girdiYap(g, { baslik: b, not: n || undefined }), g.id)).catch((e) => hata(hataMetni(e)));
+  }, [hata, kayitIzle]);
   // Her çizimde: liste görünümü değişip aynı hatırlatıcı ilk sırada kalsa da seçim sabitlenir.
   useEffect(() => sabitle?.(h.id));
   // Başka hatırlatıcı seçilince ya da pencere kapanırken bekleyen yazı kaydedilir.
@@ -414,7 +660,7 @@ function Ayrinti({
   const kaydet = (d: Partial<HatirlaticiGirdi>) => {
     clearTimeout(zamanlayici.current);
     const [b, n] = [taslak.current.baslik.trim(), taslak.current.not.trim()];
-    calistir(api.hatirlaticiKaydet(girdiYap(h, { baslik: b || h.baslik, not: n || undefined, ...d }), h.id));
+    calistir(kayitIzle(api.hatirlaticiKaydet(girdiYap(h, { baslik: b || h.baslik, not: n || undefined, ...d }), h.id)));
   };
 
   const tamam = h.tamamlandi !== undefined;
@@ -425,6 +671,13 @@ function Ayrinti({
   return (
     <>
       <div className="hp-ayrinti-govde">
+        <div className="hp-ayrinti-ust">
+          <h2>Ayrıntılar</h2>
+          <span className={`hp-kayit${kayit === 'oldu' ? ' kaydedildi' : ''}`} role="status">
+            {kayit === 'oldu' && <Ikon ad="onay" boyut={14} />}
+            {kayit === 'bos' ? 'Kendiliğinden kaydedilir' : kayit === 'oluyor' ? 'Kaydediliyor…' : 'Kaydedildi'}
+          </span>
+        </div>
         <label className="alan">
           Başlık
           <input
@@ -441,7 +694,7 @@ function Ayrinti({
           Not
           <textarea
             className="girdi cok-satir"
-            rows={3}
+            rows={2}
             maxLength={2000}
             placeholder="İsteğe bağlı"
             value={not}
@@ -476,13 +729,13 @@ function Ayrinti({
           <span id="hp-onem">Önem</span>
           <div className="hp-bolumlu" role="group" aria-labelledby="hp-onem">
             {ONEMLER.map((o) => (
-              <button key={o} className={`onem-yazi ${o}`} aria-pressed={h.onem === o} onClick={() => h.onem !== o && kaydet({ onem: o })}>
+              <button key={o} className={`onem-yazi ${o}`} aria-pressed={h.onem === o} title={ONEM_ACIKLAMA[o]} onClick={() => h.onem !== o && kaydet({ onem: o })}>
                 {o !== 'normal' && <Ikon ad="bayrak" boyut={12} dolu />}
                 {ONEM_ADLARI[o]}
               </button>
             ))}
           </div>
-          {h.onem === 'acil' && <span className="not">Acil hatırlatıcı, tamamlanana ya da ertelenene dek 5 dakikada bir yeniden uyarır.</span>}
+          <span className="not">{ONEM_ACIKLAMA[h.onem]}</span>
         </div>
 
         <div className={`ozet-kutu${vadesi ? ' uyari' : ''}`} role="status">
@@ -498,31 +751,36 @@ function Ayrinti({
               {ardindan !== null && <span>Ardından: {zamanEtiketi(new Date(ardindan), s)}</span>}
             </>
           )}
-          <div className="hp-ozet-dugmeler">
-            {tamam ? (
-              <button className="dugme kucuk ikincil" onClick={() => calistir(api.hatirlaticiTamamla(h.id, true))}>
-                Geri al
-              </button>
-            ) : (
-              <>
-                <button className="dugme kucuk" onClick={() => calistir(api.hatirlaticiTamamla(h.id))}>
-                  <Ikon ad="onay" boyut={15} />
-                  Tamamla
-                </button>
-                <button className="dugme kucuk ikincil" onClick={() => sec('ertele')}>
-                  Ertele
-                </button>
-              </>
-            )}
-          </div>
         </div>
       </div>
+      {/* Eylemler altta, sade düğmeler: dolu yeşil bir "Tamamla" ekranda tek göze çarpan düğme olunca "Kaydet" sanılıyordu. */}
       <div className="hp-ayrinti-alt">
-        <span className="not">Değişiklikler kendiliğinden kaydedilir.</span>
-        <button className="dugme kucuk tehlike" onClick={sil}>
-          <Ikon ad="cop" boyut={15} />
-          Sil
-        </button>
+        {!tamam && <span className="not">İş bitince “Tamamlandı”ya tıklayın.</span>}
+        <div className="hp-ayrinti-dugmeler">
+          {tamam ? (
+            <button className="dugme kucuk ikincil" onClick={() => calistir(api.hatirlaticiTamamla(h.id, true))}>
+              Geri al
+            </button>
+          ) : (
+            <>
+              <button
+                className="dugme kucuk ikincil hp-tamamlandi"
+                title={h.tekrar ? 'Bu seferki tamamlanır, sıradaki tekrara geçer' : 'Tamamlanan listesine geçer'}
+                onClick={() => calistir(api.hatirlaticiTamamla(h.id))}
+              >
+                <Ikon ad="onay" boyut={15} />
+                Tamamlandı
+              </button>
+              <button className="dugme kucuk ikincil" onClick={() => sec('ertele')}>
+                Ertele
+              </button>
+            </>
+          )}
+          <button className="dugme kucuk tehlike" onClick={sil}>
+            <Ikon ad="cop" boyut={15} />
+            Sil
+          </button>
+        </div>
       </div>
     </>
   );

@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { AYDINLATMA_ADRESI, DURUM_ADI, KOSUL_ADRESI, type Durum, type Kisi } from '@sydv/shared';
+import { createContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { AYDINLATMA_ADRESI, DURUM_ADI, KOSUL_ADRESI, type Durum, type Kisi, type ListeKisi, type Vakif } from '@sydv/shared';
 import { createPortal } from 'react-dom';
 import { api, hataMetni } from './api';
 import { gunAyYaz, gunKisaAyYaz, haftaGunuYaz, saatYaz } from './bicim';
@@ -47,12 +47,17 @@ export function Avatar({
   durum,
   boyut = 44,
   vurgu,
+  okunmamis,
+  sessiz,
 }: {
   kisi: Pick<Kisi, 'ad' | 'soyad'> & Partial<Pick<Kisi, 'id' | 'foto'>>;
   durum?: Durum;
   boyut?: number;
   /** Kendi avatarı: vurgu renginde. */
   vurgu?: boolean;
+  /** Liste satırında: okunmamış mesaj sayısı fotoğrafın sol üstünde. */
+  okunmamis?: number | undefined;
+  sessiz?: boolean | undefined;
 }) {
   const url = useFoto(kisi.id, kisi.foto);
   const bas = `${kisi.ad[0] ?? ''}${kisi.soyad[0] ?? ''}`.toLocaleUpperCase('tr-TR');
@@ -63,20 +68,69 @@ export function Avatar({
         {url ? <img src={url} alt="" draggable={false} /> : bas}
       </span>
       {durum && <span className={`avatar-nokta ${durum}`} title={DURUM_ADI[durum]} />}
+      <AvatarRozeti sayi={okunmamis} sessiz={sessiz} />
     </span>
   );
 }
 
 export const tamAd = (k: { ad: string; soyad: string }) => `${k.ad} ${k.soyad}`;
+
+/** Büyük harfle saklanan yer adı, Türkçe yazımla: "KARAMÜRSEL" → "Karamürsel", "İZMİT" → "İzmit". */
+export const yerAdi = (s: string) =>
+  s.toLocaleLowerCase('tr-TR').replace(/(^|[\s(/-])(\p{L})/gu, (_, on: string, harf: string) => on + harf.toLocaleUpperCase('tr-TR'));
+
 /** Vakfın görünen adı: "Gebze SYDV". */
-export const sydv = (ad: string) => `${ad} SYDV`;
+export const sydv = (ad: string) => `${yerAdi(ad)} SYDV`;
 
-export const vakifAdi = (k: Kisi) =>
-  `${k.vakif.ad}${k.vakif.il && k.vakif.il.toLocaleUpperCase('tr-TR') !== k.vakif.ad.toLocaleUpperCase('tr-TR') ? ` / ${k.vakif.il}` : ''}`;
+/** İl, vakıf adıyla aynıysa (il merkezi vakfı) ikinci kez yazılmaz. */
+const ilAyri = (v: Vakif) => !!v.il && v.il.toLocaleUpperCase('tr-TR') !== v.ad.toLocaleUpperCase('tr-TR');
 
-/** Liste satırındaki vakıf: "DERİNCE SYDV · KOCAELİ" (il, vakıf adıyla aynıysa yazılmaz). */
-export const vakifSatiri = (k: Kisi) =>
-  `${sydv(k.vakif.ad)}${k.vakif.il && k.vakif.il.toLocaleUpperCase('tr-TR') !== k.vakif.ad.toLocaleUpperCase('tr-TR') ? ` · ${k.vakif.il}` : ''}`;
+export const vakifAdi = (k: Kisi) => `${yerAdi(k.vakif.ad)}${ilAyri(k.vakif) ? ` / ${yerAdi(k.vakif.il)}` : ''}`;
+
+/** Vakıf ve il: "Derince SYDV · Kocaeli". */
+export const vakifSatiri = (k: Kisi) => `${sydv(k.vakif.ad)}${ilAyri(k.vakif) ? ` · ${yerAdi(k.vakif.il)}` : ''}`;
+
+/** Ana penceredeki kullanıcının vakfı: listedeki kimlik satırı kendi vakfını ve ilini yinelemez. */
+export const BenimVakfim = createContext<Vakif | null>(null);
+
+/**
+ * Liste satırındaki kimlik: "Körfez · Büro Görevlisi", başka ildeyse "Sapanca, Sakarya · Vakıf Müdürü". Kendi vakfından
+ * olanda yalnızca ünvan yazılır. Vakıf önde durur ki uzun ünvan kesildiğinde vakıf görünür kalsın (grup mesajında
+ * yazanın satırıyla aynı kural).
+ */
+export function kimlikSatiri(k: Kisi, ben: Vakif | null): string {
+  if (!ben) return `${k.unvan} · ${vakifSatiri(k)}`;
+  if (k.vakif.id === ben.id) return k.unvan;
+  const il = ilAyri(k.vakif) && k.vakif.il.toLocaleUpperCase('tr-TR') !== ben.il.toLocaleUpperCase('tr-TR') ? `, ${yerAdi(k.vakif.il)}` : '';
+  return `${yerAdi(k.vakif.ad)}${il} · ${k.unvan}`;
+}
+
+/** Kişinin durum mesajı: durum renginde küçük etiket. Mesaj yoksa hiçbir şey çizilmez. */
+export function DurumEtiketi({ kisi }: { kisi: Pick<ListeKisi, 'durum' | 'durum_mesaji'> }) {
+  if (!kisi.durum_mesaji) return null;
+  return (
+    <span className={`durum-etiketi ${kisi.durum}`} title={kisi.durum_mesaji}>
+      <Ikon ad="mesaj" boyut={13} />
+      <span>{kisi.durum_mesaji}</span>
+    </span>
+  );
+}
+
+/** Kişinin durumu, renkli noktayla: "Dışarıda"; çevrimdışıysa "Son görülme 5 dk önce". */
+export function DurumCipi({ kisi }: { kisi: Pick<ListeKisi, 'durum' | 'son_gorulme'> }) {
+  return <span className={`durum-cipi ${kisi.durum}`}>{kisi.durum === 'cevrimdisi' ? sonGorulmeYaz(kisi.son_gorulme) : DURUM_ADI[kisi.durum]}</span>;
+}
+
+/** Okunmamış mesaj sayısı: fotoğrafın sol üstünde (durum noktası sağ altta). Sessizdeki sohbette gri. */
+export function AvatarRozeti({ sayi, sessiz }: { sayi?: number | undefined; sessiz?: boolean | undefined }) {
+  if (!sayi) return null;
+  return (
+    <span className={`avatar-rozet ${sessiz ? 'sessiz' : ''}`}>
+      {sayi > 99 ? '99+' : sayi}
+      <span className="gizli-etiket"> okunmamış mesaj</span>
+    </span>
+  );
+}
 
 export function boyutYaz(b: number) {
   if (b < 1024) return `${b} B`;

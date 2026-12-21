@@ -125,7 +125,7 @@ export interface MesajBaglami {
   signal: SignalDepo;
   kisiler: KisiDeposu;
   /** Signal oturum durumu her mesajda ilerler: şifreleme ve çözme sunucu mesajlarıyla aynı sırada yürür. */
-  sirala: <T>(f: () => Promise<T>) => Promise<T>;
+  sirala: <T>(ad: string, f: () => Promise<T>) => Promise<T>;
   yay: (o: Olay) => void;
   bildirim: (b: Bildirim) => void;
   /** Sohbet penceresi şu an önde olan kişi: bildirim ve okunmamış sayacı atlanır. */
@@ -199,7 +199,7 @@ export class Mesajlasma {
             }),
       paketAl: (kul, cihazlar) => this.ag.istek<CihazPaketi[]>(`/api/paket/${kul}`, 'POST', { cihazlar }),
       gonder: (m) => (this.kapali ? undefined : b.ag.gonder(m)),
-      sirala: (f) => b.sirala(f),
+      sirala: (ad, f) => b.sirala(ad, f),
       durumGuncelle: (sohbetId, mesajId, durum) => this.durumGuncelle(sohbetId, mesajId, durum),
       zamanla: (f, ms) => setTimeout(f, ms),
     });
@@ -357,7 +357,7 @@ export class Mesajlasma {
     if (e.zamanlayici || ++e.deneme > ZARF_DENEME_UST) return;
     e.zamanlayici = setTimeout(() => {
       e.zamanlayici = null;
-      void this.b.sirala(() => this.zarflariIsle([z])).catch(yutVeKaydet('ertelenen zarf'));
+      void this.b.sirala('ertelenen zarf', () => this.zarflariIsle([z])).catch(yutVeKaydet('ertelenen zarf'));
     }, ZARF_ERTELEME_MS);
   }
 
@@ -828,7 +828,7 @@ export class Mesajlasma {
   private async onanahtarTamamla() {
     const { sayi } = await this.ag.istek<{ sayi: number }>('/api/onanahtar/sayi');
     if (sayi >= 25) return;
-    const onanahtarlar = await this.b.sirala(() => this.acik.signal.onanahtarEkle(100));
+    const onanahtarlar = await this.b.sirala('ön anahtarlar', () => this.acik.signal.onanahtarEkle(100));
     await this.ag.istek('/api/onanahtar', 'POST', { onanahtarlar });
   }
 

@@ -1,9 +1,22 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import { DURUM_ADI, grupSohbeti, type Durum, type Grup as GrupBilgi, type ListeKisi } from '@sydv/shared';
 import type { KisiListesi as Liste, SohbetOzeti } from '../../ortak';
 import { api } from './api';
 import { Ikon } from './Ikon';
-import { Avatar, BaglamMenusu, Onay, sonGorulmeKisa, sonGorulmeYaz, vakifSatiri, useDakika, vakifAdi, zamanKisa, tamAd } from './ortak';
+import {
+  Avatar,
+  BaglamMenusu,
+  BenimVakfim,
+  DurumEtiketi,
+  kimlikSatiri,
+  Onay,
+  sonGorulmeKisa,
+  sonGorulmeYaz,
+  useDakika,
+  vakifAdi,
+  zamanKisa,
+  tamAd,
+} from './ortak';
 import type { Islem } from './Ana';
 import { GrupAvatar, YeniGrup } from './Grup';
 
@@ -40,9 +53,12 @@ export function KisiListesi({ liste, islem, benId }: { liste: Liste; islem: Isle
   const ustte = useMemo(() => new Set(okunmamislar.map((s) => s.id)), [okunmamislar]);
   const gruplar = useMemo(() => {
     const kisiler = [...harita.values()];
-    // Favorilerde son yazışılan üstte, sonra ada göre.
+    // Favoriler tek bölümde: bağlı olanlar (Çevrimiçi, Meşgul, Dışarıda) üstte, çevrimdışılar altta; her kümede son
+    // yazışılan üstte, sonra ada göre.
     const sira = (a: ListeKisi, b: ListeKisi) =>
-      (ozetler[b.id]?.zaman ?? '').localeCompare(ozetler[a.id]?.zaman ?? '') || a.ad.localeCompare(b.ad, 'tr');
+      Number(CEVRIMICI.includes(b.durum)) - Number(CEVRIMICI.includes(a.durum)) ||
+      (ozetler[b.id]?.zaman ?? '').localeCompare(ozetler[a.id]?.zaman ?? '') ||
+      a.ad.localeCompare(b.ad, 'tr');
     const favori = kisiler.filter((k) => k.favori && !k.engelli && !ustte.has(k.id)).sort(sira);
     const diger = sohbetler
       .map((id) => harita.get(id))
@@ -59,8 +75,7 @@ export function KisiListesi({ liste, islem, benId }: { liste: Liste; islem: Isle
           a.ad.localeCompare(b.ad, 'tr'),
       );
     return [
-      { ad: 'Favoriler · Çevrimiçi', kisiler: favori.filter((k) => CEVRIMICI.includes(k.durum)), hep: tumu.length === 0 },
-      { ad: 'Favoriler · Çevrimdışı', kisiler: favori.filter((k) => !CEVRIMICI.includes(k.durum)), hep: false },
+      { ad: 'Favoriler', kisiler: favori, hep: tumu.length === 0 },
       { ad: 'Diğer sohbetler', kisiler: diger, hep: false },
       { ad: 'Tüm kullanıcılar', kisiler: herkes, hep: false, tum: true },
     ];
@@ -178,18 +193,13 @@ function GrupBolumu({ liste, ustte, islem, benId }: { liste: Liste; ustte: Set<n
   );
 }
 
-/** Sessize alınan sohbette okunmamış sayısı gri olur, yanında sessiz simgesi durur. */
-function OkunmamisRozeti({ sayi, sessiz }: { sayi?: number; sessiz?: boolean }) {
-  return (
-    <>
-      {sessiz && (
-        <span className="sessiz-isaret" title="Sessizde: bu sohbetten bildirim gelmez" aria-label="Sessizde">
-          <Ikon ad="sessiz" boyut={14} />
-        </span>
-      )}
-      {!!sayi && <span className={`rozet ${sessiz ? 'sessiz' : ''}`}>{sayi}</span>}
-    </>
-  );
+/** Sessize alınan sohbet: son mesajın yanında sessiz simgesi; okunmamış sayısı fotoğrafın üstünde gri olur. */
+function SessizIsareti({ sessiz }: { sessiz?: boolean | undefined }) {
+  return sessiz ? (
+    <span className="sessiz-isaret" title="Sessizde: bu sohbetten bildirim gelmez" aria-label="Sessizde">
+      <Ikon ad="sessiz" boyut={14} />
+    </span>
+  ) : null;
 }
 
 /** Sağ tık menüsünde sessize alma ve sesi açma. */
@@ -245,7 +255,7 @@ function GrupSatiri({
       tabIndex={0}
       title={`${grup.ad} — ${durum}`}
     >
-      <GrupAvatar boyut={42} coklu={grup.coklu} />
+      <GrupAvatar boyut={42} coklu={grup.coklu} okunmamis={okunmamis} sessiz={sessiz} />
       <div className="satir-orta">
         <div className="satir-ust">
           <span className="satir-ad">{grup.ad}</span>
@@ -255,7 +265,7 @@ function GrupSatiri({
         {ozet && (
           <div className="satir-alt">
             <span className="alt-yazi">{`${ozet.giden ? 'Siz: ' : ''}${ozet.metin}`}</span>
-            <OkunmamisRozeti sayi={okunmamis} sessiz={sessiz} />
+            <SessizIsareti sessiz={sessiz} />
           </div>
         )}
       </div>
@@ -385,6 +395,7 @@ export function KisiSatiri({
   const kapat = useCallback(() => setMenu(null), []);
   const [silSor, setSilSor] = useState(false);
   const silKapat = useCallback(() => setSilSor(false), []);
+  const benimVakfim = useContext(BenimVakfim);
   const durumAdi = kisi.durum === 'cevrimdisi' ? sonGorulmeYaz(kisi.son_gorulme) : DURUM_ADI[kisi.durum];
   const durumMetni = `${durumAdi}${kisi.durum_mesaji ? ` · ${kisi.durum_mesaji}` : ''}`;
 
@@ -415,25 +426,20 @@ export function KisiSatiri({
       tabIndex={0}
       title={`${tamAd(kisi)} — ${kisi.unvan}, ${vakifAdi(kisi)}\n${durumMetni}`}
     >
-      <Avatar kisi={kisi} durum={kisi.durum} boyut={42} />
+      <Avatar kisi={kisi} durum={kisi.durum} boyut={42} okunmamis={okunmamis} sessiz={sessiz} />
+      {/* Ad; kimlik (vakıf · ünvan); varsa durum mesajı; sohbet varsa son mesaj. */}
       <div className="satir-orta">
         <div className="satir-ust">
           <span className="satir-ad">{tamAd(kisi)}</span>
           {!kisi.engelli && <span className={`satir-zaman ${ozet ? '' : `durum-${kisi.durum}`}`}>{sagUst}</span>}
         </div>
-        {ozet ? (
-          <>
-            <span className="satir-bilgi">{`${kisi.unvan} · ${vakifSatiri(kisi)}`}</span>
-            <div className="satir-alt">
-              <span className="alt-yazi">{`${ozet.giden ? 'Siz: ' : ''}${ozet.metin}`}</span>
-              <OkunmamisRozeti sayi={okunmamis} sessiz={sessiz} />
-            </div>
-          </>
-        ) : (
-          <>
-            <span className="satir-bilgi koyu">{kisi.unvan}</span>
-            <span className="satir-bilgi">{vakifSatiri(kisi)}</span>
-          </>
+        <span className="satir-bilgi">{kimlikSatiri(kisi, benimVakfim)}</span>
+        {!kisi.engelli && <DurumEtiketi kisi={kisi} />}
+        {ozet && (
+          <div className="satir-alt">
+            <span className="alt-yazi">{`${ozet.giden ? 'Siz: ' : ''}${ozet.metin}`}</span>
+            <SessizIsareti sessiz={sessiz} />
+          </div>
         )}
       </div>
       {kisi.engelli ? (

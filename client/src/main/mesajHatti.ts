@@ -14,8 +14,8 @@ export interface HatBaglami {
   anahtarGetir(kullaniciId: number): Promise<unknown>;
   paketAl(kullaniciId: number, cihazlar: number[]): Promise<CihazPaketi[]>;
   gonder(m: IstemciMesaj): void;
-  /** Signal durumuna dokunan işler bu kuyrukta sırayla çalışır. */
-  sirala<T>(f: () => Promise<T>): Promise<T>;
+  /** Signal durumuna dokunan işler bu kuyrukta sırayla çalışır; `ad` işin türüdür (uzayan iş günlüğe bu adla yazılır). */
+  sirala<T>(ad: string, f: () => Promise<T>): Promise<T>;
   /** Geçmişteki mesajın durumunu değiştirir (yalnızca geçmişe yazılan içerikler için çağrılır). */
   durumGuncelle(sohbetId: number, mesajId: string, durum: GecmisKayit['durum']): Promise<void>;
   /** Teslim bilgilerini toplamak için zamanlayıcı (testte elle tetiklenir). */
@@ -37,7 +37,7 @@ export const CIHAZ_DENEME = 2;
 export { TOPLU_UST } from '@sydv/shared';
 import { GRUP_KOPYA_UST, TOPLU_UST } from '@sydv/shared';
 
-/** Geçici bir nedenle (anahtar ya da paket alınamadı) gönderilemeyenler bağlantı açıkken bu aralıkla yeniden denenir. */
+/** Geçici bir nedenle (anahtar ya da paket alınamadı, durum diske yazılamadı) gönderilemeyenler bağlantı açıkken bu aralıkla yeniden denenir. */
 const YENIDEN_DENEME_MS = 30_000;
 /** Alıcısının hiç cihazı olmayan mesajın bekleme süresi (bkz. aliciyiBekle). */
 export const ALICI_BEKLEME_MS = ALICI_BEKLEME_GUN * 24 * 60 * 60 * 1000;
@@ -48,7 +48,8 @@ const kayitli = (i: Icerik) => i.tur === 'metin' || i.tur === 'dosya';
 /**
  * Giden mesaj kuyruğu (outbox). Her içerik sunucu "gonderildi" diyene kadar burada bekler:
  * bağlantı, anahtar ya da oturum yoksa sessizce bekler ve bağlanınca yeniden denenir; alıcının hiç cihazı yoksa
- * "bekliyor" olur ve alıcı giriş yapınca gönderilir.
+ * "bekliyor" olur ve alıcı giriş yapınca gönderilir. Deneme beklenmedik bir hatayla yarıda kalırsa (ör. Signal durumu
+ * diske yazılamadı) mesaj yine kuyrukta kalır ve bir süre sonra yeniden denenir: hiçbir mesaj denenmeden bekletilmez.
  * Kalıcılık (önce geçmişe yazmak) çağıranın işidir; açılışta gönderilmeyenler `ekle` ile geri yüklenir.
  */
 export class MesajHatti {
@@ -189,81 +190,90 @@ export class MesajHatti {
    * "gönderilemedi" olur. `sorulan`: bu toplu denemede cihaz listesi yeniden sorulmuş sohbetler.
    */
   dene(mesajId: string, sorulan = new Set<number>()): Promise<void> {
-    return this.b.sirala(async () => {
-      const b = this.bekleyen.get(mesajId);
-      const ben = this.b.ben();
-      const signal = this.b.signal();
-      if (!b || !ben || !signal || !this.b.bagli()) return;
-      // Boş liste de yeniden sorulur: cihazı olmayan kişi bu arada giriş yapmış olabilir. Toplu denemede (`sorulan`)
-      // sohbet başına bir kez: aynı alıcıyı bekleyen her mesaj ayrı istek yapmaz.
-      if (!this.b.anahtarlar(b.sohbetId)?.length && !sorulan.has(b.sohbetId)) {
-        sorulan.add(b.sohbetId);
-        await this.b.anahtarGetir(b.sohbetId).catch(yutVeKaydet('alıcı anahtarları'));
-      }
-      if (!this.b.anahtarlar(ben.kullanici_id)) await this.b.anahtarGetir(ben.kullanici_id).catch(yutVeKaydet('kendi anahtarlarım'));
-      // Anahtarlar alınırken sohbet reddedilmiş olabilir (kişi yok, gruptan çıkarıldım).
-      if (!this.bekleyen.has(mesajId)) return;
-      // Alıcının bütün cihazları ve gönderenin diğer cihazları.
-      const alici = this.b.anahtarlar(b.sohbetId);
-      const digerCihazlarim = (this.b.anahtarlar(ben.kullanici_id) ?? []).filter((c) => c.cihaz_id !== ben.cihaz_id);
-      const i = b.icerik;
-      // Geçmiş aktarımı yalnızca kendi hedef cihazıma; geçmiş isteği ve hatırlatıcı değişikliği kendi öteki cihazlarımın
-      // hepsine gider.
-      const kendime = i.tur === 'gecmis' || i.tur === 'gecmis_iste' || i.tur === 'hatirlatici';
-      if (!kendime && !alici) return this.sonraDene();
-      if (!kendime && !alici!.some((c) => c.kullanici_id !== ben.kullanici_id)) {
-        // Kendi hesabıma adresli içeriği okuyabilecek başka kimse hiç olmayacak: beklemez. Aşağıdaki "yalnızca kendi
-        // cihazlarıma gidecekse gönderilmez" kuralına takılır; bırakılmazsa sonsuza dek yeniden denenir.
-        return b.sohbetId === ben.kullanici_id ? this.birak(mesajId, b) : this.aliciyiBekle(mesajId, b);
-      }
-      // Alıcı giriş yaptı: mesaj artık onu değil, gönderimi bekliyor.
-      if (b.aliciYok) {
-        b.aliciYok = false;
-        if (kayitli(i)) await this.b.durumGuncelle(b.sohbetId, mesajId, 'gonderiliyor');
-      }
-      // Teslim bilgisi ve "çözülemedi" yalnızca karşı tarafı ilgilendirir: kendi diğer cihazlarım bu kopyayı okumadan atar.
-      const yalnizAliciya = i.tur === 'teslim' || i.tur === 'cozulemedi';
-      const hedefler = kendime
-        ? digerCihazlarim.filter((c) => i.tur !== 'gecmis' || c.cihaz_id === i.hedef_cihaz_id)
-        : yalnizAliciya
-          ? alici!
-          : [...alici!, ...digerCihazlarim];
-      // Öteki bilgisayarım kalmadıysa hatırlatıcı değişikliği beklemez: sonradan eklenen bilgisayar hepsini geçmişle alır.
-      if (hedefler.length === 0) return i.tur === 'hatirlatici' ? this.birak(mesajId, b) : this.sonraDene();
+    return this.b.sirala('gönderim', () =>
+      this.gondermeyiDene(mesajId, sorulan).catch((e) => {
+        // Hata çağırana dönmez: mesaj kaybolmadı, kuyrukta. Yeniden deneme planlanmazsa bağlantı yenilenene ya da
+        // program yeniden açılana dek "gönderiliyor"da kalırdı.
+        yutVeKaydet('mesaj gönderilemedi, yeniden denenecek')(e);
+        this.sonraDene();
+      }),
+    );
+  }
 
-      const metin = new TextEncoder().encode(JSON.stringify(b.icerik));
-      const kopyalar: { cihaz_id: number; govde: string }[] = [];
-      // Signal durumu cihaz başına değil, bütün kopyalar şifrelendikten sonra bir kez diske yazılır (gönderimden önce).
-      await signal.tekYazmayla(async () => {
-        // Oturumu olmayan cihazlar için anahtar paketi alınıp oturum kurulur.
-        for (const kul of new Set(hedefler.map((c) => c.kullanici_id))) {
-          const eksik = hedefler.filter((c) => c.kullanici_id === kul && !signal.oturumVar(kul, c.cihaz_id));
-          if (eksik.length === 0) continue;
-          // Bir üyenin paketi alınamazsa (ör. sınır aşıldı) diğerlerine yine gönderilir.
-          const paketler =
-            (await this.b
-              .paketAl(
-                kul,
-                eksik.map((c) => c.cihaz_id),
-              )
-              .catch(yutVeKaydet('anahtar paketi'))) ?? [];
-          for (const p of paketler) await signal.oturumKur(kul, p, ben.kullanici_id, ben.cihaz_id).catch(yutVeKaydet('Signal oturumu kurma'));
-        }
-        const hazir = hedefler.filter((c) => signal.oturumVar(c.kullanici_id, c.cihaz_id));
-        // Yalnızca kendi cihazlarıma gidecekse gönderilmez: sunucu "gönderildi" der ama alıcıya hiçbir şey ulaşmaz.
-        if (!kendime && !hazir.some((c) => c.kullanici_id !== ben.kullanici_id)) return;
-        for (const c of hazir) {
-          const z = await signal.sifrele(metin, c.kullanici_id, c.cihaz_id, ben.kullanici_id, ben.cihaz_id);
-          kopyalar.push({ cihaz_id: c.cihaz_id, govde: JSON.stringify(z) });
-        }
-      });
-      if (kopyalar.length === 0) return this.sonraDene();
-      b.deneme++;
-      this.b.gonder(
-        grupMu(b.sohbetId)
-          ? { t: 'grup_gonder', mesaj_id: mesajId, grup_id: sohbetGrubu(b.sohbetId), kopyalar: kopyalar.slice(0, GRUP_KOPYA_UST) }
-          : { t: 'zarf_gonder', mesaj_id: mesajId, alici_kullanici_id: b.sohbetId, kopyalar },
-      );
+  private async gondermeyiDene(mesajId: string, sorulan: Set<number>): Promise<void> {
+    const b = this.bekleyen.get(mesajId);
+    const ben = this.b.ben();
+    const signal = this.b.signal();
+    if (!b || !ben || !signal || !this.b.bagli()) return;
+    // Boş liste de yeniden sorulur: cihazı olmayan kişi bu arada giriş yapmış olabilir. Toplu denemede (`sorulan`)
+    // sohbet başına bir kez: aynı alıcıyı bekleyen her mesaj ayrı istek yapmaz.
+    if (!this.b.anahtarlar(b.sohbetId)?.length && !sorulan.has(b.sohbetId)) {
+      sorulan.add(b.sohbetId);
+      await this.b.anahtarGetir(b.sohbetId).catch(yutVeKaydet('alıcı anahtarları'));
+    }
+    if (!this.b.anahtarlar(ben.kullanici_id)) await this.b.anahtarGetir(ben.kullanici_id).catch(yutVeKaydet('kendi anahtarlarım'));
+    // Anahtarlar alınırken sohbet reddedilmiş olabilir (kişi yok, gruptan çıkarıldım).
+    if (!this.bekleyen.has(mesajId)) return;
+    // Alıcının bütün cihazları ve gönderenin diğer cihazları.
+    const alici = this.b.anahtarlar(b.sohbetId);
+    const digerCihazlarim = (this.b.anahtarlar(ben.kullanici_id) ?? []).filter((c) => c.cihaz_id !== ben.cihaz_id);
+    const i = b.icerik;
+    // Geçmiş aktarımı yalnızca kendi hedef cihazıma; geçmiş isteği ve hatırlatıcı değişikliği kendi öteki cihazlarımın
+    // hepsine gider.
+    const kendime = i.tur === 'gecmis' || i.tur === 'gecmis_iste' || i.tur === 'hatirlatici';
+    if (!kendime && !alici) return this.sonraDene();
+    if (!kendime && !alici!.some((c) => c.kullanici_id !== ben.kullanici_id)) {
+      // Kendi hesabıma adresli içeriği okuyabilecek başka kimse hiç olmayacak: beklemez. Aşağıdaki "yalnızca kendi
+      // cihazlarıma gidecekse gönderilmez" kuralına takılır; bırakılmazsa sonsuza dek yeniden denenir.
+      return b.sohbetId === ben.kullanici_id ? this.birak(mesajId, b) : this.aliciyiBekle(mesajId, b);
+    }
+    // Alıcı giriş yaptı: mesaj artık onu değil, gönderimi bekliyor.
+    if (b.aliciYok) {
+      b.aliciYok = false;
+      if (kayitli(i)) await this.b.durumGuncelle(b.sohbetId, mesajId, 'gonderiliyor');
+    }
+    // Teslim bilgisi ve "çözülemedi" yalnızca karşı tarafı ilgilendirir: kendi diğer cihazlarım bu kopyayı okumadan atar.
+    const yalnizAliciya = i.tur === 'teslim' || i.tur === 'cozulemedi';
+    const hedefler = kendime
+      ? digerCihazlarim.filter((c) => i.tur !== 'gecmis' || c.cihaz_id === i.hedef_cihaz_id)
+      : yalnizAliciya
+        ? alici!
+        : [...alici!, ...digerCihazlarim];
+    // Öteki bilgisayarım kalmadıysa hatırlatıcı değişikliği beklemez: sonradan eklenen bilgisayar hepsini geçmişle alır.
+    if (hedefler.length === 0) return i.tur === 'hatirlatici' ? this.birak(mesajId, b) : this.sonraDene();
+
+    const metin = new TextEncoder().encode(JSON.stringify(b.icerik));
+    const kopyalar: { cihaz_id: number; govde: string }[] = [];
+    // Signal durumu cihaz başına değil, bütün kopyalar şifrelendikten sonra bir kez diske yazılır (gönderimden önce).
+    await signal.tekYazmayla(async () => {
+      // Oturumu olmayan cihazlar için anahtar paketi alınıp oturum kurulur.
+      for (const kul of new Set(hedefler.map((c) => c.kullanici_id))) {
+        const eksik = hedefler.filter((c) => c.kullanici_id === kul && !signal.oturumVar(kul, c.cihaz_id));
+        if (eksik.length === 0) continue;
+        // Bir üyenin paketi alınamazsa (ör. sınır aşıldı) diğerlerine yine gönderilir.
+        const paketler =
+          (await this.b
+            .paketAl(
+              kul,
+              eksik.map((c) => c.cihaz_id),
+            )
+            .catch(yutVeKaydet('anahtar paketi'))) ?? [];
+        for (const p of paketler) await signal.oturumKur(kul, p, ben.kullanici_id, ben.cihaz_id).catch(yutVeKaydet('Signal oturumu kurma'));
+      }
+      const hazir = hedefler.filter((c) => signal.oturumVar(c.kullanici_id, c.cihaz_id));
+      // Yalnızca kendi cihazlarıma gidecekse gönderilmez: sunucu "gönderildi" der ama alıcıya hiçbir şey ulaşmaz.
+      if (!kendime && !hazir.some((c) => c.kullanici_id !== ben.kullanici_id)) return;
+      for (const c of hazir) {
+        const z = await signal.sifrele(metin, c.kullanici_id, c.cihaz_id, ben.kullanici_id, ben.cihaz_id);
+        kopyalar.push({ cihaz_id: c.cihaz_id, govde: JSON.stringify(z) });
+      }
     });
+    if (kopyalar.length === 0) return this.sonraDene();
+    b.deneme++;
+    this.b.gonder(
+      grupMu(b.sohbetId)
+        ? { t: 'grup_gonder', mesaj_id: mesajId, grup_id: sohbetGrubu(b.sohbetId), kopyalar: kopyalar.slice(0, GRUP_KOPYA_UST) }
+        : { t: 'zarf_gonder', mesaj_id: mesajId, alici_kullanici_id: b.sohbetId, kopyalar },
+    );
   }
 }

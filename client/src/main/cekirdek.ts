@@ -30,6 +30,7 @@ import { gunluk, hataMetni, yutVeKaydet } from './gunluk';
 import { pinDene, pinOzeti, pinUygunsuz } from './pin';
 import { KisiDeposu } from './kisiDeposu';
 import { DepoOkunamadi, SignalDepo } from './signal';
+import { IsSirasi } from './sira';
 import { Mesajlasma, SOHBETSIZ, type Bildirim, type Zarf } from './mesajlasma';
 import { SunucuIstekleri } from './sunucu';
 
@@ -52,15 +53,13 @@ export class Cekirdek extends EventEmitter<{
    */
   private oturum: { ag: Ag; gecmis: Gecmis; mesaj: Mesajlasma; hatirlatici: Hatirlaticilar } | null = null;
   /** Signal oturum durumu her mesajda ilerler: şifreleme, çözme ve sunucu mesajları sırayla işlenir. */
-  private sira: Promise<unknown> = Promise.resolve();
+  private readonly sira = new IsSirasi();
   /** Art arda gelen zarfların toplandığı, işlenmeye henüz başlamamış parti. */
   private zarfPartisi: Zarf[] | null = null;
-  private sirala<T>(f: () => Promise<T>): Promise<T> {
+  private sirala<T>(ad: string, f: () => Promise<T>): Promise<T> {
     // Araya giren iş partiyi kapatır: işler, zarflar kuyruğa tek tek girseydi hangi sırayla yürüyecekse o sırayla yürür.
     this.zarfPartisi = null;
-    const p = this.sira.then(f);
-    this.sira = p.catch(() => {});
-    return p;
+    return this.sira.ekle(ad, f);
   }
   ben: Ben | null = null;
   /** Kişi listesi durumu; durumları sunucudan izlenir. */
@@ -704,7 +703,7 @@ export class Cekirdek extends EventEmitter<{
       gecmis,
       signal,
       kisiler: this.kisiler,
-      sirala: (f) => this.sirala(f),
+      sirala: (ad, f) => this.sirala(ad, f),
       yay: (o) => this.yay(o),
       bildirim: (b) => this.bildir(b),
       ondeki: () => this.ondekiSohbet,
@@ -936,10 +935,10 @@ export class Cekirdek extends EventEmitter<{
    * gider. Zamanlayıcı yoktur: parti, önceki iş sürerken gelenlerden kendiliğinden oluşur; kuyruk boşsa tek zarf beklemez.
    */
   private sunucudanGeldi(mesaj: Mesajlasma, m: SunucuMesaj) {
-    if (m.t !== 'zarf') return void this.sirala(() => this.sunucuMesaji(m)).catch(yutVeKaydet(`sunucu mesajı (${m.t})`));
+    if (m.t !== 'zarf') return void this.sirala(`sunucu mesajı (${m.t})`, () => this.sunucuMesaji(m)).catch(yutVeKaydet(`sunucu mesajı (${m.t})`));
     if (this.zarfPartisi && this.zarfPartisi.length < ACK_UST) return void this.zarfPartisi.push(m);
     const parti = [m];
-    void this.sirala(() => {
+    void this.sirala('zarflar', () => {
       // İşlenmeye başlayan parti kapanır; bu sırada gelen zarflar sonraki partide toplanır.
       if (this.zarfPartisi === parti) this.zarfPartisi = null;
       return mesaj.zarflariIsle(parti);
