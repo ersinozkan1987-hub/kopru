@@ -100,7 +100,7 @@ function pencere(hash: string, secenek: Electron.BrowserWindowConstructorOptions
     icon: ikon(),
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: '#F4F6FB',
+    backgroundColor: '#EEF3F1',
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       contextIsolation: true,

@@ -46,9 +46,9 @@ function Adimlar({ hangisi }: { hangisi: Adim }) {
 }
 
 const FAYDALAR: { ikon: IkonAdi; baslik: string; metin: string }[] = [
-  { ikon: 'ara', baslik: 'Herkese ulaşın', metin: 'Diğer vakıflardaki personeli adıyla ya da vakfıyla bulun, hemen yazın.' },
-  { ikon: 'kilit', baslik: 'Yazışmalar size özel', metin: 'Uçtan uca şifreli: sunucumuz dahil kimse okuyamaz.' },
-  { ikon: 'kalkan', baslik: 'Yalnızca vakıf personeli', metin: 'Her üyeyi kendi vakıf müdürü onaylar; kurum dışından kimse katılamaz.' },
+  { ikon: 'ara', baslik: 'Yerinde olmasa da ulaşır', metin: 'Adıyla ya da vakfıyla bulup yazın; Köprü’yü açınca mesajınızı görür.' },
+  { ikon: 'kilit', baslik: 'Yalnızca yazdığınız kişi okur', metin: 'Mesajlar uçtan uca şifrelidir; Köprü’yü işletenler de okuyamaz.' },
+  { ikon: 'kalkan', baslik: 'Kiminle yazıştığınız bellidir', metin: 'Üyeler davetle ya da onayla katılır; adları, ünvanları ve vakıfları görünür.' },
 ];
 
 function Karsilama({ devam, ekle }: { devam: () => void; ekle: () => void }) {
@@ -65,11 +65,11 @@ function Karsilama({ devam, ekle }: { devam: () => void; ekle: () => void }) {
         <div>
           <div className="ust-etiket">Köprü</div>
           <h1>
-            SYD Vakıfları
+            Vakıftan vakfa
             <br />
-            artık tek ağda.
+            doğrudan yazın.
           </h1>
-          <p>Dosya ve kişi transfer isteklerini telefon trafiğine takılmadan, dakikalar içinde halledin.</p>
+          <p>Başka ilçedeki meslektaşınıza danışın, dosyanızı gönderin. Telefon numarasını bilmeniz gerekmez.</p>
         </div>
       </div>
 

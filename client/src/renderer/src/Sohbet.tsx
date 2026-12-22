@@ -588,7 +588,7 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
                 className={`balon-satir ${m.yon} ${grupGelen ? 'grupta' : ''} ${m.ifadeler ? 'ifadeli' : ''} ${vurgu === m.mesaj_id ? 'vurgu' : ''} ${secili === m.mesaj_id ? 'bulunan' : ''}`}
                 onContextMenu={(e) => (e.preventDefault(), setMenu({ m, x: e.clientX, y: e.clientY }))}
               >
-                <div className={`balon ${m.yon} ${m.dosya?.onizleme && !m.silindi ? 'fotolu' : ''}`}>
+                <div className={`balon ${m.yon} ${m.dosya?.onizleme && !m.silindi ? 'fotolu' : ''} ${m.durum === 'hata' && !m.silindi ? 'hata' : ''}`}>
                   {m.silindi ? (
                     <div className="metin silinmis">
                       <Ikon ad="engel" boyut={14} />

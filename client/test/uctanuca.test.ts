@@ -1323,6 +1323,9 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     const [uId, aId] = [u.c.ben!.id, a.c.ben!.id];
     await a.c.mesaj.mesajGonder(uId, 'bozulmadan önce');
     await u.olay('mesaj', (o) => o.kayit.metin === 'bozulmadan önce');
+    // Teslim bilgisi, şifreleme dosyasının son yazmasından sonra gider: beklenmezse o yazma aşağıda bozulan dosyanın üstüne gelir.
+    const mesajId = await mesajKimligi(a, uId, 'bozulmadan önce');
+    await a.olay('mesaj_durum', (o) => o.mesaj_id === mesajId && o.durum === 'teslim');
     await u.c.hatirlatici.kaydet({ baslik: 'Durmalı', onem: 'normal', baslangic: Date.now() + 3_600_000 });
     u.durdur();
     await writeFile(join(u.dizin, 'signal.bin'), 'bozuk');
