@@ -52,7 +52,7 @@ const FAYDALAR: { ikon: IkonAdi; baslik: string; metin: string }[] = [
 ];
 
 function Karsilama({ devam, ekle }: { devam: () => void; ekle: () => void }) {
-  // Bu bilgisayarda oturumu uzun süre açılmadığı için kapanmış bir hesabın geçmişi saklanıyor: kişi neden giriş ekranını
+  // Bu bilgisayarda oturumu kapanmış bir hesabın geçmişi saklanıyor (bkz. depo.ts → Emanet): kişi neden giriş ekranını
   // gördüğünü ve yazışmalarının durduğunu burada öğrenir.
   const [saklanan, setSaklanan] = useState(false);
   const [silOnayi, setSilOnayi] = useState(false);
@@ -80,8 +80,8 @@ function Karsilama({ devam, ekle }: { devam: () => void; ekle: () => void }) {
             <div>
               <b>Oturumunuz kapandı, yazışmalarınız duruyor</b>
               <span>
-                Köprü bu bilgisayarda uzun süredir açılmadığı için oturumunuz kapatıldı. Yeniden giriş yapın: mesaj geçmişiniz ve hatırlatıcılarınız
-                girişiniz onaylanınca geri gelir. Bu bilgisayarda başka biri giriş yaparsa silinir.
+                Köprü bu bilgisayarda uzun süredir açılmadı ya da şifreleme dosyası bozuldu. Yeniden giriş yapın: mesaj geçmişiniz ve
+                hatırlatıcılarınız girişiniz onaylanınca geri gelir. Bu bilgisayarda başka biri giriş yaparsa silinir.
               </span>
               <button type="button" className="baglanti-dugme saklanan-sil" onClick={() => setSilOnayi(true)}>
                 Saklananları sil

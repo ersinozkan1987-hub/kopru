@@ -1152,14 +1152,14 @@ void app.whenReady().then(async () => {
       (d) => ayarGuncelle({ guncelleme_denemesi: d }),
     );
     if (!gizli) anaPencereyiGoster();
-    // Yeni sürüm kurulursa program burada kapanır; kurulmadıysa (yok, indirilemedi, bu bilgisayarda kurulamıyor)
+    // Yeni sürüm kurulursa program burada kapanır; kurulmadıysa (yok, indirilemedi, uzun sürdü, burada kurulamıyor)
     // eski sürümle açılır: güncelleme mesajlaşmanın önünde durmaz.
     await guncelleyici.acilistaDenetle();
     denetim = false;
     if (guncelleyici.bilinen) yeniSurumBildir(guncelleyici.bilinen);
-    // Açılışta indirilemeyen güncelleme beş dakika sonra yeniden denenir; sonra saatte bir denetlenir. İndirilen
-    // sürüm bilgisayar 2 dakika boştayken kurulur.
-    if (sonGuncelleme?.durum === 'hata') setTimeout(() => void arkaPlandaGuncelle(), 5 * 60 * 1000);
+    // Açılışta indirilemeyen (ya da açılıştan sonra yarıda kalan) güncelleme beş dakika sonra yeniden denenir; sonra saatte
+    // bir denetlenir. İndirilen sürüm bilgisayar 2 dakika boştayken kurulur.
+    setTimeout(() => sonGuncelleme?.durum === 'hata' && void arkaPlandaGuncelle(), 5 * 60 * 1000);
     setInterval(() => void arkaPlandaGuncelle(), 60 * 60 * 1000);
     setInterval(() => {
       if (guncelleyici?.hazir && powerMonitor.getSystemIdleTime() >= 120) void guncelleyici.kur();

@@ -583,6 +583,23 @@ describe('durum ve kilit', () => {
     await kendiDurumu(ayse, 'cevrimici');
   });
 
+  // Klavyeye konan dosya ya da sıkışan tuş. Test yalnızca bir denemelik basar: bozulursa hesap silinmesin.
+  it('kilit ekranında basılı kalan rakam tuşu tek rakam yazar, PIN hakkı harcamaz', async () => {
+    await ayse.ekraniKilitle();
+    const ekran = kilitEkrani(ayse);
+    await ekran.waitFor();
+    try {
+      for (let i = 0; i < 4; i++) await ayse.ana.keyboard.down('1');
+      await ekran.locator('.pin-gizli:enabled').waitFor();
+      expect(await ekran.locator('.pin-nokta.dolu').count()).toBe(1);
+    } finally {
+      await ayse.ana.keyboard.up('1');
+      await ekran.locator('.pin-gizli:enabled').waitFor();
+      await ayse.ana.keyboard.press('Backspace');
+      await kilidiAc(ayse);
+    }
+  });
+
   it('kilitliyken gelen mesajın bildirimi içeriği göstermez; PIN girilince mesaj okunur', async () => {
     const once = (await ayse.bildirimler()).length;
     await ayse.ekraniKilitle();

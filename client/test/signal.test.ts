@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -300,6 +300,21 @@ describe('Signal oturumu', () => {
     expect(z.t).toBe(CiphertextMessageType.Whisper);
     expect(td.decode(await B.depo.coz(z, 1, 10, 2, 20))).toBe('güncellemeden sonra');
     expect(td.decode(await A2.coz(await B.depo.sifrele(te.encode('devam'), 1, 10, 2, 20), 2, 20, 1, 10))).toBe('devam');
+  });
+
+  it('yazılamayan durum, sonraki partide değişiklik olmasa da yeniden yazılır', async () => {
+    const dizin = await mkdtemp(join(tmpdir(), 'sydv-signal-'));
+    const [yol, anahtar] = [join(dizin, 'signal.bin'), yerelAnahtarUret()];
+    const { depo } = await SignalDepo.yeni(yol, anahtar);
+    await depo.yarimSakla(5, 'içerik');
+    // Geçici dosyanın yerinde aynı adlı klasör: yazma hata verir.
+    await mkdir(`${yol}.yeni`);
+    await expect(depo.tekYazmayla(() => depo.yarimSil(5))).rejects.toThrow();
+    expect((await SignalDepo.ac(yol, anahtar)).yarimAl(5)).toBe('içerik');
+    await rm(`${yol}.yeni`, { recursive: true });
+    await depo.tekYazmayla(async () => {});
+    expect((await SignalDepo.ac(yol, anahtar)).yarimAl(5)).toBeUndefined();
+    await rm(dizin, { recursive: true, force: true });
   });
 
   it('bozulmuş mesaj reddedilir', async () => {

@@ -165,8 +165,9 @@ interface YeniSurum {
 /**
  * Deneme kurulum dosyasını derler, bildirimini imzalar ve ikisini /indir/ altında sunar. `kademe`: bildirime kademeli
  * dağıtım yüzdesi yazılır (deploy/kademe.mjs'nin yazdığı satır). `kurulumYok`: kurulum dosyası sunulmaz (404).
+ * `kurulumTakilir`: kurulum dosyasının başı gelir, sonra bağlantı kapanmadan veri kesilir.
  */
-async function yeniSurumSun(dizin: string, secenek: { kademe?: number; kurulumYok?: boolean } = {}): Promise<YeniSurum> {
+async function yeniSurumSun(dizin: string, secenek: { kademe?: number; kurulumYok?: boolean; kurulumTakilir?: boolean } = {}): Promise<YeniSurum> {
   const kaynak = join(dizin, 'Deneme.cs');
   const exe = join(dizin, DENEME_DOSYASI);
   await writeFile(kaynak, DENEME_KAYNAGI);
@@ -199,6 +200,8 @@ async function yeniSurumSun(dizin: string, secenek: { kademe?: number; kurulumYo
     const govde = dosyalar.get(yol);
     istekler.push(`${yol} ${govde === undefined ? 404 : 200}`);
     if (govde === undefined) yanit.writeHead(404).end();
+    else if (secenek.kurulumTakilir && govde === kurulum)
+      yanit.writeHead(200, { 'content-length': kurulum.length }).write(kurulum.subarray(0, 1024));
     else yanit.writeHead(200, { 'content-length': Buffer.byteLength(govde) }).end(govde);
   });
   await new Promise<void>((coz) => http.listen(0, '127.0.0.1', coz));
@@ -256,7 +259,7 @@ async function kurmayaGiristi(p: Paket): Promise<boolean> {
 }
 
 /** Program açıldı: güncelleme ekranında beklemiyor, giriş ekranına geldi (deneme profili boştur). */
-async function girisEkraniniBekle(p: Paket) {
+async function girisEkraniniBekle(p: Paket, sure = 30_000) {
   const adres = await p.adres;
   expect(adres, `Program açılmadan kapandı:\n${p.yazdiklari()}`).not.toBeNull();
   const t = await chromium.connectOverCDP(adres!);
@@ -264,7 +267,7 @@ async function girisEkraniniBekle(p: Paket) {
     const baglam = t.contexts()[0]!;
     const ana = baglam.pages()[0] ?? (await baglam.waitForEvent('page'));
     // Deneme profili boştur: giriş ekranının ilk görünümü karşılamadır.
-    await ana.locator('.karsilama').waitFor({ timeout: 30_000 });
+    await ana.locator('.karsilama').waitFor({ timeout: sure });
   } finally {
     await t.close();
   }
@@ -403,6 +406,23 @@ describe('yayınlanacak paket', () => {
       expect(yazilan).toContain(`yeni sürüm bulundu: ${DENEME_SURUMU}`);
       expect(yazilan).toMatch(/güncelleme kurulamadı: /);
       expect(yazilan).not.toContain('güncelleme kuruluyor');
+      await p.kapat();
+    } finally {
+      await yeni.kapat();
+    }
+  });
+
+  it('güncelleme inerken takılırsa program yine açılır: hiç ilerlemeyen indirme kesilir', { timeout: 150_000 }, async () => {
+    // Ağdaki süzgeç dosyanın başını geçirip gerisini tutuyor, bağlantıyı da kapatmıyor. Kütüphanenin süre sınırı
+    // Electron'da çalışmaz; eskiden program güncelleme ekranında süresiz kalırdı.
+    const { yeni, ortam } = await guncellemeOrtami({ kurulumTakilir: true });
+    try {
+      const p = await paketiAc(sunucu, ortam);
+      await girisEkraniniBekle(p, 100_000);
+      const yazilan = await readFile(join(p.dizin, 'hata.log'), 'utf8');
+      expect(yazilan).toContain('güncelleme kurulamadı: indirme ilerlemiyor');
+      expect(yazilan).not.toContain('güncelleme kuruluyor');
+      expect(yeni.istekler).toContain(`/indir/${DENEME_DOSYASI} 200`);
       await p.kapat();
     } finally {
       await yeni.kapat();

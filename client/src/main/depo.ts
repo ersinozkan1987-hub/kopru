@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { app, safeStorage } from 'electron';
-import { atomikYaz } from './atomik';
+import { atomikYaz, kilitliyseYineDene } from './atomik';
 import type { KurulumDenemesi } from './kurulumDenemesi';
 import type { PinOzeti } from './pin';
 
@@ -108,11 +108,13 @@ export function kimlikYaz(k: Kimlik): Promise<void> {
  */
 export function kimlikSil(): Promise<void> {
   return kimlikSirayla(async () => {
-    await rm(kimlikYolu(), { force: true });
-    await rm(signalYolu(), { force: true });
+    await dosyaSil(kimlikYolu());
+    await dosyaSil(signalYolu());
     if (!emanetVar()) await saklananlariSil();
   });
 }
+
+const dosyaSil = (yol: string) => kilitliyseYineDene(() => rm(yol, { force: true }));
 
 /** Yerel anahtarla şifreli veri: mesaj geçmişi, hatırlatıcılar ve saklı liste. */
 async function saklananlariSil(): Promise<void> {
@@ -124,10 +126,10 @@ async function saklananlariSil(): Promise<void> {
 }
 
 /**
- * Emanet: oturumu uzun süre açılmadığı için kapanan hesabın (bkz. shared → CIHAZ_SURESI) yerel anahtarı. O hesabın
- * mesaj geçmişi, hatırlatıcıları ve saklı listesi diskte şifreli durur; bu dosya olmadan açılamaz. Aynı kişi yeniden
- * giriş yapıp onaylanınca verisi geri açılır; başka biri giriş yaparsa ya da kullanıcı isterse silinir (Cekirdek →
- * emanetiSonuclandir, saklanan). Kimlik gibi Windows'un şifreli deposuyla yazılır.
+ * Emanet: oturumu uzun süre açılmadığı (bkz. shared → CIHAZ_SURESI) ya da Signal durumu kaybolduğu için kapanan
+ * hesabın yerel anahtarı. O hesabın mesaj geçmişi, hatırlatıcıları ve saklı listesi diskte şifreli durur; bu dosya
+ * olmadan açılamaz. Aynı kişi yeniden giriş yapıp onaylanınca verisi geri açılır; başka biri giriş yaparsa ya da
+ * kullanıcı isterse silinir (Cekirdek → emanetiSonuclandir, saklanan). Kimlik gibi Windows'un şifreli deposuyla yazılır.
  */
 export interface Emanet {
   kullanici_id: number;
@@ -136,11 +138,21 @@ export interface Emanet {
 const emanetYolu = () => join(kok(), 'emanet.bin');
 export const emanetVar = () => existsSync(emanetYolu());
 
-/** Okunamayan emanet yok sayılır: anahtarı olmayan veri açılamaz, sonuçlanırken silinir. */
+/**
+ * İçeriği çözülemeyen emanet yok sayılır: anahtarı olmayan veri açılamaz, sonuçlanırken silinir. Dosya yalnızca şu an
+ * okunamıyorsa (kilitli, erişim yok) hata fırlatılır: yok sayılsaydı sahibinin verisi başkasınınmış gibi silinirdi.
+ */
 export async function emanetOku(): Promise<Emanet | null> {
   if (!emanetVar()) return null;
+  let ham: Buffer;
   try {
-    return JSON.parse((await safeStorage.decryptStringAsync(await readFile(emanetYolu()))).result) as Emanet;
+    ham = await kilitliyseYineDene(() => readFile(emanetYolu()));
+    if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error('Windows şifreli depolama kullanılamıyor');
+  } catch (e) {
+    throw new Error('Bu bilgisayarda saklanan yazışmalar şu an okunamıyor. Birkaç saniye sonra yeniden deneyin.', { cause: e });
+  }
+  try {
+    return JSON.parse((await safeStorage.decryptStringAsync(ham)).result) as Emanet;
   } catch {
     return null;
   }

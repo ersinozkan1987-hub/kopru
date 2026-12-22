@@ -54,7 +54,10 @@ function PinGirisi({
 }) {
   const ref = useRef<HTMLInputElement>(null);
   const id = useId();
-  useEffect(() => ref.current?.focus(), [kapali]);
+  useEffect(() => {
+    // Üstünde bir pencere açıkken seçilmez: orada basılan rakamlar görünmeden yanlış PIN denemesi sayılırdı.
+    if (onde(ref.current)) ref.current?.focus();
+  }, [kapali]);
   const [odakta, setOdakta] = useState(() => document.hasFocus());
   /** Klavyeden basılan tuş ('sil' ya da rakam): ekrandaki karşılığı kısa süre yanar. */
   const [yanan, setYanan] = useState<string | null>(null);
@@ -93,6 +96,9 @@ function PinGirisi({
       const r = basilanRakam(e);
       if (r === null && e.key !== 'Backspace') return;
       e.preventDefault();
+      // Basılı kalan tuşun yinelemesi rakam yazmaz: klavyeye konan bir dosya beş yanlış PIN'i saniyeler içinde girer,
+      // hesabı ve geçmişi bu bilgisayardan sildirirdi. Backspace basılı tutulunca silmeyi sürdürür.
+      if (r !== null && e.repeat) return;
       // Dört rakam dolunca deneme sürerken gelen tuş ikinci kez denetletmesin.
       if (r !== null && deger.length >= 4) return;
       yaz(r === null ? deger.slice(0, -1) : deger + r);

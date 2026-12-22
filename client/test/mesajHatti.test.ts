@@ -27,6 +27,8 @@ function sahte() {
     yazmaHatasi: null as Error | null,
     /** Bu kullanıcıya şifreleme hata verir. */
     sifreHatasi: 0,
+    /** Geçmiş dosyası o an yazılamıyor. */
+    gecmisHatasi: null as Error | null,
     giden,
     durumlar,
     zamanlayicilar,
@@ -64,7 +66,10 @@ function sahte() {
       sira = p.catch(() => {});
       return p;
     },
-    durumGuncelle: async (k, id, durum) => void durumlar.push([k, id, durum]),
+    durumGuncelle: async (k, id, durum) => {
+      if (d.gecmisHatasi) throw d.gecmisHatasi;
+      durumlar.push([k, id, durum]);
+    },
     zamanla: (f) => void zamanlayicilar.push(f),
   };
   return { d, hat: new MesajHatti(baglam), bekle: () => sira };
@@ -117,6 +122,26 @@ describe('MesajHatti (giden kuyruk)', () => {
     await hat.gonderildi(i.mesaj_id);
     expect(hat.bekliyorMu(i.mesaj_id)).toBe(false);
     expect(d.durumlar).toEqual([[KARSI, i.mesaj_id, 'gonderildi']]);
+  });
+
+  it('sonuç o an geçmişe yazılamazsa mesaj "gönderiliyor"da kalmaz: yalnızca durum yeniden yazılır, mesaj ikinci kez gitmez', async () => {
+    const { d, hat, bekle } = sahte();
+    const [giden, reddedilen] = [metin(), metin()];
+    for (const m of [giden, reddedilen]) await hat.gonder(KARSI, m);
+    await bekle();
+    d.gecmisHatasi = Object.assign(new Error('dosya kilitli'), { code: 'EPERM' });
+    await hat.gonderildi(giden.mesaj_id);
+    await hat.reddedildi(reddedilen.mesaj_id);
+    expect(d.durumlar).toEqual([]);
+    d.gecmisHatasi = null;
+    for (const f of d.zamanlayicilar.splice(0)) f();
+    await vi.waitFor(() => expect(d.durumlar).toHaveLength(2));
+    expect(d.durumlar).toEqual([
+      [KARSI, giden.mesaj_id, 'gonderildi'],
+      [KARSI, reddedilen.mesaj_id, 'hata'],
+    ]);
+    expect(d.giden).toHaveLength(2);
+    expect(d.zamanlayicilar).toHaveLength(0);
   });
 
   it('cihaz listesi değişti hatasında anahtarları yenileyip sınırlı sayıda yeniden dener', async () => {

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, win32 } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import {
+  ACK_UST,
   DOSYA_UST_SINIR,
   DUZENLEME_SURESI_MS,
   gorunmezleriAt,
@@ -75,6 +76,7 @@ const kesinRet = (e: unknown) => e instanceof AgHatasi && e.kod >= 400 && e.kod 
 /** Hazırlığı geçici hatayla yarıda kalan zarf bu aralıkla, en çok bu kadar kez yeniden denenir; sonrası yeniden bağlanmaya kalır. */
 const ZARF_ERTELEME_MS = 20_000;
 const ZARF_DENEME_UST = 5;
+const ZARF_UZUN_ERTELEME_MS = 5 * 60_000;
 /** Bozuk oturumdan art arda gelen zarflarda oturum bu aralıkta bir kez sıfırlanır (her biri yeni bir ön anahtar harcamasın). */
 const ONARIM_ARALIGI_MS = 60_000;
 /** Bir partide bundan çok sohbetten mesaj geldiyse (açılıştaki birikim) sohbet başına değil, tek özet bildirim çıkar. */
@@ -144,6 +146,17 @@ export interface MesajBaglami {
   hatirlaticiGonderildi: (d: HatirlaticiDegisimi) => void;
 }
 
+/** Geçici hatayla ertelenen zarf (bkz. Mesajlasma.zarfiErtele). */
+interface Ertelenen {
+  z: Zarf;
+  /** Sohbetin sonraki zarfları bunu bekler (bkz. oncekiBekliyor). */
+  engel: boolean;
+  /** Bağlantı kurulduğundan beri kaçıncı erteleme. */
+  deneme: number;
+  /** İşi bitti, yazıldığı sohbet (değeri) diske işlenemedi: yeniden işlenmez, işlenince onaylanır. */
+  islendi?: number;
+}
+
 /**
  * Açık oturumdaki uçtan uca şifreli mesajlaşma: gelen zarfların çözülmesi, gönderme, dosyalar, okundu / teslim bilgisi
  * ve geçmiş aktarımı. PIN girilince kurulur, kullanıcı kaldırılınca `kapat` ile bırakılır; kapandıktan sonra
@@ -155,14 +168,18 @@ export class Mesajlasma {
   readonly anahtarlar: AnahtarDefteri;
   /** Giden mesaj kuyruğu. */
   private readonly hat: MesajHatti;
-  /** Geçici hatayla ertelenen zarflar: zarf kimliği → deneme sayısı ve zamanlayıcı. */
-  private readonly ertelenen = new Map<number, { deneme: number; zamanlayici: NodeJS.Timeout | null }>();
+  /** Geçici hatayla ertelenen zarflar (zarf kimliğiyle). */
+  private readonly ertelenen = new Map<number, Ertelenen>();
+  /** Ertelenenleri yeniden deneyecek zamanlayıcı; `kisa`: kısa aralıkla kuruldu. */
+  private erteleme: { zamanlayici: NodeJS.Timeout; kisa: boolean } | null = null;
   /** Oturumu sıfırlanan cihazlar ("kullanıcı.cihaz" → zaman). */
   private readonly onarilan = new Map<string, number>();
   /** Çözemeyen alıcı için yeniden gönderilen mesajlar ("mesaj:kullanıcı"): aynı mesaj aynı kişi için bir kez yeniden gider. */
   private readonly yenidenGiden = new Set<string>();
   /** İşlenen partide gelen mesajların bildirimleri: sohbet → son bildirim ve sohbetin okunmamış sayısı. Parti bitince çıkarılır. */
   private readonly partiBildirimleri = new Map<number, { sohbetId: number; baslik: string; metin: string; sayi: number }>();
+  /** Kaydedilen mesajların teslim bilgisi: yazanına, mesajın sohbeti diske işlenince gider. */
+  private bekleyenTeslimler: { sohbetId: number; kisiId: number; mesajId: string }[] = [];
   /** Gönderilen hatırlatıcı değişiklikleri: mesaj kimliği → parça. Sunucu alınca hatırlatıcı servisine bildirilir. */
   private readonly hatirlaticiOnaylari = new Map<string, HatirlaticiDegisimi>();
 
@@ -227,8 +244,9 @@ export class Mesajlasma {
   /** Oturum kapandı (kullanıcı kaldırıldı): bekleyen gönderimler ve bilinen anahtarlar bırakılır. */
   kapat() {
     this.kapali = true;
-    for (const e of this.ertelenen.values()) if (e.zamanlayici) clearTimeout(e.zamanlayici);
+    if (this.erteleme) clearTimeout(this.erteleme.zamanlayici);
     this.ertelenen.clear();
+    this.b.gecmis.kapat();
     this.hat.temizle();
     this.anahtarlar.temizle();
   }
@@ -243,6 +261,9 @@ export class Mesajlasma {
 
   /** Sunucuya bağlanıldı: ön anahtarlar tamamlanır, bekleyen her şey yeniden denenir. */
   baglandi() {
+    // Ertelenenler de baştan, kısa aralıkla denenir.
+    for (const e of this.ertelenen.values()) e.deneme = 0;
+    this.ertelemeyiKur();
     this.onanahtarTamamla().catch(yutVeKaydet('ön anahtar yükleme'));
     this.hat.hepsiniDene();
   }
@@ -297,44 +318,102 @@ export class Mesajlasma {
   /* ---------- Sunucudan gelenler ---------- */
 
   /**
-   * Art arda gelen zarflar (en çok ACK_UST) tek işte işlenir. Signal durumu zarf başına değil sonda bir kez diske
-   * yazılır, ardından hepsi tek mesajla onaylanır. Mesajlar geçmişe durumdan önce yazıldığı için yarıda kesilen parti
-   * mesaj kaybettirmez: onaylanmayan zarflar yeniden gelir, geçmişte olan ikinci kez kaydedilmez.
-   * Durum yazılamazsa hiçbiri onaylanmaz; sunucu sonraki bağlanışta yeniden gönderir.
+   * Art arda gelen zarflar (en çok ACK_UST) tek işte işlenir. Önce geçmişe eklenenler, sonra Signal durumu bir kez diske
+   * işlenir, ardından hepsi tek mesajla onaylanır. Bu sıra bozulmadıkça yarıda kesilen parti (program kapandı, elektrik
+   * gitti) mesaj kaybettirmez: onaylanmayan zarflar yeniden gelir, geçmişte olan ikinci kez kaydedilmez.
+   * Geçmişi diske işlenemeyen sohbetin zarfları ertelenir. Durum yazılamazsa hiçbiri onaylanmaz; sunucu sonraki
+   * bağlanışta yeniden gönderir.
    */
   async zarflariIsle(zarflar: Zarf[]) {
     if (this.kapali) return;
+    const { signal } = this.acik;
     const onay: number[] = [];
-    await this.acik.signal.tekYazmayla(async () => {
-      // Biri işlenemezse (ör. geçmişe yazılamadı) yalnızca o onaylanmaz; kalanlar etkilenmez.
-      for (const z of zarflar) if (await this.zarfIsle(z).catch(yutVeKaydet(`zarf işlenemedi (${z.id})`))) onay.push(z.id);
+    await signal.tekYazmayla(async () => {
+      // Biri işlenemezse (ör. geçmişe yazılamadı) yalnızca o onaylanmaz; öteki sohbetler etkilenmez.
+      const islenenler: { z: Zarf; sohbetId: number }[] = [];
+      for (const z of zarflar) {
+        const sohbetId = await this.zarfIsle(z).catch(yutVeKaydet(`zarf işlenemedi (${z.id})`));
+        if (typeof sohbetId === 'number') islenenler.push({ z, sohbetId });
+      }
       // Bildirimler durumun diske yazılmasını beklemez.
       this.bildirimleriCikar();
+      if (this.kapali) return;
+      const islenemeyen = await this.g.diskeIsle();
+      if (this.kapali) return;
+      const teslimler = this.bekleyenTeslimler;
+      this.bekleyenTeslimler = teslimler.filter((t) => islenemeyen.has(t.sohbetId));
+      for (const t of teslimler)
+        if (!islenemeyen.has(t.sohbetId)) this.hat.teslimEt(t.kisiId, t.mesajId, this.teslimIcerigi, grupMu(t.sohbetId) ? sohbetGrubu(t.sohbetId) : undefined);
+      for (const { z, sohbetId } of islenenler) {
+        if (islenemeyen.has(sohbetId)) {
+          this.zarfiErtele(z, { engel: false, islendi: sohbetId });
+          continue;
+        }
+        this.ertelenen.delete(z.id);
+        await signal.yarimSil(z.id);
+        onay.push(z.id);
+      }
     });
     if (!this.kapali && onay.length > 0) this.ag.gonder({ t: 'ack', zarf_idler: onay });
   }
 
   /**
    * Gelen zarf: tanınmayan cihazdan gelen, çözülemeyen, taklit edilmiş ya da üyesi olmadığım gruba ait mesaj işlenmeden
-   * atılır. Zarf onaylanacaksa true döner; hazırlığı ertelenen zarf onaylanmaz.
+   * atılır. İşi biten zarfın yazıldığı sohbeti döner (o sohbet diske işlenince onaylanır); ertelenen zarfta null.
    */
-  private async zarfIsle(z: Zarf): Promise<boolean> {
-    if (this.kapali) return false;
+  private async zarfIsle(z: Zarf): Promise<number | null> {
+    if (this.kapali) return null;
+    // Yalnızca diske işlenmesi kalmıştı. İkinci kez işlenseydi, kullanıcının bu arada sildiği mesaj geri gelirdi.
+    const islendi = this.ertelenen.get(z.id)?.islendi;
+    if (islendi !== undefined) return islendi;
     const kendi = z.gonderen_kullanici_id === this.kimlik.kullanici_id;
+    const sohbetId = this.zarfinSohbeti(z, kendi);
+    if (this.oncekiBekliyor(z, sohbetId)) {
+      this.zarfiErtele(z);
+      return null;
+    }
+    let yazilan = sohbetId;
     // Çözmeden önce gereken sunucu bilgileri alınır: Signal durumu bir kez ilerleyince aynı zarf yeniden çözülemez.
     let taniniyor: boolean;
     try {
-      taniniyor = (await this.gonderenTaniniyor(z)) && (await this.grupTaniniyor(z));
+      // Önceki denemede çözülmüş zarfın göndereni o zaman doğrulandı; cihazı bu arada kapatılmış olabilir.
+      const cozuldu = this.acik.signal.yarimAl(z.id) !== undefined;
+      taniniyor = (cozuldu || (await this.gonderenTaniniyor(z))) && (await this.grupTaniniyor(z));
     } catch (e) {
-      this.zarfiErtele(z, e);
-      return false;
+      yutVeKaydet(`zarf ertelendi (${z.id})`)(e);
+      this.zarfiErtele(z);
+      return null;
+    }
+    const icerik = taniniyor ? await this.icerigiCoz(z, kendi) : null;
+    if (icerik) {
+      // Grup mesajının teslim ve okundu bilgisi kişisel kanaldan gelir; işlendiği sohbet gruptur.
+      if ('grup' in icerik && icerik.grup !== undefined) yazilan = grupSohbeti(icerik.grup);
+      if (yazilan !== sohbetId && this.oncekiBekliyor(z, yazilan)) {
+        this.zarfiErtele(z, { engel: false });
+        return null;
+      }
+      try {
+        await this.gelenIsleyici(sohbetId, kendi, icerik.gonderen_kullanici_id, z.gonderen_cihaz_id, sunucuZamani(z))[icerik.tur](icerik as never);
+      } catch (e) {
+        yutVeKaydet(`zarf ertelendi (${z.id})`)(e);
+        // Yalnızca disk hatası sohbeti bekletir: işlenirken programda hata çıkaran bir mesaj sohbeti tıkayamamalı.
+        this.zarfiErtele(z, { engel: typeof (e as NodeJS.ErrnoException).syscall === 'string' });
+        return null;
+      }
     }
     this.ertelenen.delete(z.id);
-    const icerik = taniniyor ? await this.icerigiCoz(z, kendi) : null;
-    const sohbetId = icerik ? this.zarfinSohbeti(z, icerik) : null;
-    if (icerik && sohbetId !== null) await this.gelenIsleyici(sohbetId, kendi, icerik.gonderen_kullanici_id, z.gonderen_cihaz_id, sunucuZamani(z))[icerik.tur](icerik as never);
     // İşlenen de atılan da onaylanır; yoksa her bağlanışta yeniden gelir.
-    return true;
+    return yazilan;
+  }
+
+  /**
+   * Sohbetin daha önce gelmiş bir zarfı erteleniyor mu. Sonrakiler onu bekler: mesajdan önce işlenen silme ya da
+   * düzenleme hedefini bulamaz, onaylanıp kaybolurdu; mesaj da sonradan silinmemiş haliyle belirirdi.
+   */
+  private oncekiBekliyor(z: Zarf, sohbetId: number): boolean {
+    for (const e of this.ertelenen.values())
+      if (e.engel && e.z.id < z.id && this.zarfinSohbeti(e.z, e.z.gonderen_kullanici_id === this.kimlik.kullanici_id) === sohbetId) return true;
+    return false;
   }
 
   /** Sessize alınan sohbet bildirim çıkarmaz; okunmamış sayısı yine artar. */
@@ -364,18 +443,39 @@ export class Mesajlasma {
   }
 
   /**
-   * Hazırlık geçici bir hatayla (ağ, sunucu) yarıda kaldı: zarf onaylanmaz, sunucuda kalır. Birkaç kez yeniden
-   * denenir; yine olmazsa sonraki bağlanışta sunucu yeniden gönderir.
+   * Hazırlık (ağ, sunucu) ya da işleme (kilitli dosya, dolu disk) yarıda kaldı: zarf onaylanmaz, sunucuda kalır.
+   * Ertelenenler birlikte, geliş sırasıyla yeniden denenir: önce kısa aralıkla, düzelmezse seyrek (kullanıcı diskte
+   * yer açana dek). Program kapanırsa sunucu sonraki bağlanışta yeniden gönderir.
    */
-  private zarfiErtele(z: Zarf, hata: unknown) {
-    yutVeKaydet(`zarf ertelendi (${z.id})`)(hata);
-    const e = this.ertelenen.get(z.id) ?? { deneme: 0, zamanlayici: null };
-    this.ertelenen.set(z.id, e);
-    if (e.zamanlayici || ++e.deneme > ZARF_DENEME_UST) return;
-    e.zamanlayici = setTimeout(() => {
-      e.zamanlayici = null;
-      void this.b.sirala('ertelenen zarf', () => this.zarflariIsle([z])).catch(yutVeKaydet('ertelenen zarf'));
-    }, ZARF_ERTELEME_MS);
+  private zarfiErtele(z: Zarf, s: Pick<Ertelenen, 'engel' | 'islendi'> = { engel: true }) {
+    if (this.kapali) return;
+    const deneme = (this.ertelenen.get(z.id)?.deneme ?? 0) + 1;
+    this.ertelenen.set(z.id, { z, deneme, ...s });
+    this.ertelemeyiKur(deneme <= ZARF_DENEME_UST);
+  }
+
+  /** `kisa`: ertelenenlerden biri kısa aralıkla denenecek; uzun aralığı bekleyen zamanlayıcı öne alınır. */
+  private ertelemeyiKur(kisa = [...this.ertelenen.values()].some((e) => e.deneme <= ZARF_DENEME_UST)) {
+    if (this.kapali || this.ertelenen.size === 0) return;
+    if (this.erteleme) {
+      if (this.erteleme.kisa || !kisa) return;
+      clearTimeout(this.erteleme.zamanlayici);
+    }
+    const dene = () => {
+      this.erteleme = null;
+      void this.b.sirala('ertelenen zarflar', () => this.ertelenenleriDene()).catch(yutVeKaydet('ertelenen zarflar'));
+    };
+    this.erteleme = { kisa, zamanlayici: setTimeout(dene, kisa ? ZARF_ERTELEME_MS : ZARF_UZUN_ERTELEME_MS) };
+  }
+
+  private async ertelenenleriDene() {
+    const l = [...this.ertelenen.values()].map((e) => e.z).sort((a, b) => a.id - b.id);
+    try {
+      for (let i = 0; i < l.length; i += ACK_UST) await this.zarflariIsle(l.slice(i, i + ACK_UST));
+    } finally {
+      // Yarıda kalırsa (durum yazılamadı) sırası gelmeyenler zamanlayıcısız kalmasın.
+      this.ertelemeyiKur();
+    }
   }
 
   /** Gönderen cihazın anahtarı biliniyor mu; bilinmiyorsa bir kez sunucudan alınır (arkadaş olmayan / kaldırılmış cihaz tanınmaz). */
@@ -398,17 +498,27 @@ export class Mesajlasma {
     return !!this.kisiler.grup(z.grup_id);
   }
 
+  private async zarfiCoz(z: Zarf, kendi: boolean): Promise<string> {
+    const { signal, kimlik } = this.acik;
+    // Önceki denemede çözülmüş ama işlenememişse içeriği saklıdır.
+    const yarim = signal.yarimAl(z.id);
+    if (yarim !== undefined) return yarim;
+    const sifreli = JSON.parse(z.govde) as SignalZarfi;
+    const acik = await signal.coz(sifreli, z.gonderen_kullanici_id, z.gonderen_cihaz_id, kimlik.kullanici_id, kimlik.cihaz_id).catch(async (e) => {
+      if (oturumBozuk(e)) await this.oturumuOnar(z, kendi).catch(yutVeKaydet('oturum onarımı'));
+      throw e;
+    });
+    const icerik = new TextDecoder().decode(acik);
+    await signal.yarimSakla(z.id, icerik);
+    return icerik;
+  }
+
   /** Zarfı çözer, biçimini ve zarfla uyuşmasını denetler; çözülemeyen ya da taklit edilmiş mesajda null. */
   private async icerigiCoz(z: Zarf, kendi: boolean): Promise<Icerik | null> {
     const kimlik = this.kimlik;
     try {
-      const sifreli = JSON.parse(z.govde) as SignalZarfi;
-      const acik = await this.acik.signal.coz(sifreli, z.gonderen_kullanici_id, z.gonderen_cihaz_id, kimlik.kullanici_id, kimlik.cihaz_id).catch(async (e) => {
-        if (oturumBozuk(e)) await this.oturumuOnar(z, kendi).catch(yutVeKaydet('oturum onarımı'));
-        throw e;
-      });
       // Yazışılan kişi her şeyi gönderebilir: biçime uymayan içerik işlenmeden atılır.
-      const ayrik = IcerikSema.safeParse(JSON.parse(new TextDecoder().decode(acik)));
+      const ayrik = IcerikSema.safeParse(JSON.parse(await this.zarfiCoz(z, kendi)));
       if (!ayrik.success) return null;
       const icerik = ayrik.data;
       // Signal göndereni doğruladı; içerikteki gönderen ve sohbet de sunucunun bildirdiğiyle uyuşmalı.
@@ -451,13 +561,10 @@ export class Mesajlasma {
     );
   }
 
-  /** Mesajın düştüğü sohbet; üyesi olmadığım grupsa null (grup `grupTaniniyor` ile önceden sorulmuştur). */
-  private zarfinSohbeti(z: Zarf, icerik: Icerik): number | null {
-    if (z.grup_id === undefined) {
-      const ben = this.kimlik.kullanici_id;
-      return icerik.sohbet_kullanici_id === ben ? icerik.gonderen_kullanici_id : icerik.sohbet_kullanici_id;
-    }
-    return this.kisiler.grup(z.grup_id) ? grupSohbeti(z.grup_id) : null;
+  /** Mesajın düştüğü sohbet (içeriğin zarfla uyuştuğunu `icerigiCoz` denetler). */
+  private zarfinSohbeti(z: Zarf, kendi: boolean): number {
+    if (z.grup_id !== undefined) return grupSohbeti(z.grup_id);
+    return kendi ? z.sohbet_kullanici_id : z.gonderen_kullanici_id;
   }
 
   /**
@@ -528,14 +635,14 @@ export class Mesajlasma {
           });
         });
       },
-      // Uzun süre kapalı kalan öteki bilgisayarım kaçırdığı mesajları istiyor. Bu bilgisayarda henüz "Tanıyorum" denmemiş
-      // bilgisayara geçmiş gönderilmez. Paketin hazırlanması sunucu mesajları kuyruğunu bekletmesin diye ayrı yürür.
-      // Kendi öteki bilgisayarımda hatırlatıcılar değişti. Dosya o an okunamazsa zarf geçici hatayla ertelenir.
+      // Kendi öteki bilgisayarımda hatırlatıcılar değişti. Dosya o an okunamazsa zarf ertelenir.
       hatirlatici: async (i) => {
         const ben = this.kimlik;
         if (!kendi || sohbetId !== ben.kullanici_id || gonderenCihaz === ben.cihaz_id) return;
         await this.b.hatirlaticilariBirlestir(i);
       },
+      // Uzun süre kapalı kalan öteki bilgisayarım kaçırdığı mesajları istiyor. Bu bilgisayarda henüz "Tanıyorum" denmemiş
+      // bilgisayara geçmiş gönderilmez. Paketin hazırlanması sunucu mesajları kuyruğunu bekletmesin diye ayrı yürür.
       gecmis_iste: async (i) => {
         const ben = this.kimlik;
         if (!kendi || sohbetId !== ben.kullanici_id || gonderenCihaz === ben.cihaz_id) return;
@@ -576,7 +683,6 @@ export class Mesajlasma {
     };
   }
 
-  /** Sohbetteki verilen mesajlardan `yon` yönünde olanların durumunu ilerletir. */
   /**
    * Kendi öteki bilgisayarımda okudum: mesajlar burada da okundu olur, okunmamış sayısı geçmişte okunmamış kalanlara
    * iner (o arada gelip orada henüz okunmamış olanlar sayılmaya devam eder). Sayı sıfırlanınca bildirim kapanır, simge
@@ -588,6 +694,7 @@ export class Mesajlasma {
     this.b.kisileriYay();
   }
 
+  /** Sohbetteki verilen mesajlardan `yon` yönünde olanların durumunu ilerletir. */
   private async yondekileriIlerlet(sohbetId: number, mesajIdler: string[], yon: 'gelen' | 'giden', durum: 'teslim' | 'okundu') {
     for (const id of mesajIdler) if ((await this.g.bul(sohbetId, id))?.yon === yon) await this.durumGuncelle(sohbetId, id, durum);
   }
@@ -652,9 +759,10 @@ export class Mesajlasma {
       ...(grupta && !kendi && { gonderen: i.gonderen_kullanici_id }),
       ...alanlar,
     };
-    // Teslim bilgisi mesajı yazana gider (grup mesajında da kişisel kanaldan, grubu belirterek).
-    if (!kendi) this.hat.teslimEt(i.gonderen_kullanici_id, i.mesaj_id, this.teslimIcerigi, grupta ? sohbetGrubu(sohbetId) : undefined);
-    if (!(await this.g.kaydet(sohbetId, kayit))) return; // aynı mesaj ikinci kez geldi
+    const yeni = await this.g.kaydet(sohbetId, kayit);
+    // Teslim bilgisi grup mesajında da kişisel kanaldan gider, grubu belirterek.
+    if (!kendi) this.bekleyenTeslimler.push({ sohbetId, kisiId: i.gonderen_kullanici_id, mesajId: i.mesaj_id });
+    if (!yeni) return; // aynı mesaj ikinci kez geldi
     const kisi = await this.b.kisiyiTani(grupta ? i.gonderen_kullanici_id : sohbetId);
     this.sohbeteEkle(sohbetId, kayit);
     this.b.yay({ t: 'mesaj', kisi_id: sohbetId, kayit });
@@ -679,9 +787,11 @@ export class Mesajlasma {
   private async uyeDurumu(grupId: number, uyeId: number, mesajIdler: string[], durum: 'teslim' | 'okundu') {
     const s = grupSohbeti(grupId);
     for (const id of mesajIdler) {
-      const uyeler = await this.g.uyeDurum(s, id, uyeId, durum);
+      const yeni = await this.g.uyeDurum(s, id, uyeId, durum);
+      if (yeni) this.b.yay({ t: 'mesaj_uyeler', kisi_id: s, mesaj_id: id, uyeler: yeni });
+      // Önceki denemede üyenin durumu yazılmış, mesajınki yazılamamış olabilir: mesajın durumuna her seferinde bakılır.
+      const uyeler = yeni ?? (await this.g.bul(s, id))?.uyeler;
       if (!uyeler) continue;
-      this.b.yay({ t: 'mesaj_uyeler', kisi_id: s, mesaj_id: id, uyeler });
       const digerleri = await this.anahtarlar.grupDigerUyeleri(grupId, yutVeKaydet('grup anahtarları'));
       if (digerleri.length === 0) continue;
       if (digerleri.every((u) => uyeler[u] === 'okundu')) await this.durumGuncelle(s, id, 'okundu');
@@ -776,6 +886,8 @@ export class Mesajlasma {
         : 0;
     const alinan = [sayi > 0 && `${sayi} mesaj`, hatirlatici > 0 && `${hatirlatici} hatırlatıcı`].filter(Boolean).join(' ve ');
     if (tasinan !== null) {
+      const islenemeyen = await this.g.diskeIsle();
+      if (paket.sohbetler.some((s) => islenemeyen.has(s.id))) throw new Error('Alınan geçmiş diske işlenemedi');
       await this.ag.istek(`/api/cihaz/${tasinan}`, 'DELETE');
       this.b.bildirim({
         sohbetId: SOHBETSIZ,

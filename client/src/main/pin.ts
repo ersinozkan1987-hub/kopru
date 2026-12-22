@@ -1,6 +1,6 @@
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 
-import { PIN_HAK } from '../ortak';
+import { PIN_HAK, pinUygunsuz } from '../ortak';
 
 // Kural ve hak sayısı kilit ekranıyla ortaktır.
 export { PIN_HAK, pinUygunsuz } from '../ortak';
@@ -32,19 +32,20 @@ export interface PinDurumu {
 /**
  * PIN denemesi; `d` yerinde güncellenir. Yanlış deneme sayısı kalıcıdır (programı kapatıp açmak
  * sıfırlamaz); PIN_HAK'ıncı yanlışta `kaldir` döner. `kaydet`: kimlik diske yazılmalı.
- * 4 rakam olmayan giriş hak yemez.
+ * PIN olarak belirlenemeyecek giriş (4 rakam değil, 1111, 1234) hak yemez: kimsenin PIN'i olamaz, tahmine de yaramaz;
+ * tuş takılması ya da kaza eseridir.
  */
 export function pinDene(
   d: PinDurumu,
   pin: string,
 ): { ok: true; kaydet: boolean } | { ok: false; kalan: number; kaldir: boolean; kaydet: boolean } {
   if (!d.pin) return { ok: false, kalan: 0, kaldir: true, kaydet: false };
-  if (!/^\d{4}$/.test(pin)) return { ok: false, kalan: PIN_HAK - (d.pin_hata ?? 0), kaldir: false, kaydet: false };
   if (pinDogru(pin, d.pin)) {
     const kaydet = !!d.pin_hata;
     d.pin_hata = 0;
     return { ok: true, kaydet };
   }
+  if (pinUygunsuz(pin)) return { ok: false, kalan: PIN_HAK - (d.pin_hata ?? 0), kaldir: false, kaydet: false };
   d.pin_hata = (d.pin_hata ?? 0) + 1;
   if (d.pin_hata >= PIN_HAK) return { ok: false, kalan: 0, kaldir: true, kaydet: false };
   return { ok: false, kalan: PIN_HAK - d.pin_hata, kaldir: false, kaydet: true };

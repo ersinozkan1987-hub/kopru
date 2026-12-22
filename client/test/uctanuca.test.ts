@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -159,6 +159,16 @@ function kuyruguBeklet(i: Istemci): () => void {
   let birak!: () => void;
   void ic(i).sirala('test: bekletme', () => new Promise<void>((r) => (birak = r)));
   return () => birak();
+}
+
+/** Dosyayı okunamaz ve yazılamaz yapar (yerine aynı adlı klasör konur); dönen işlev eski haline getirir. */
+async function dosyayiKilitle(yol: string): Promise<() => Promise<void>> {
+  await rename(yol, `${yol}.asil`);
+  await mkdir(yol);
+  return async () => {
+    await rm(yol, { recursive: true });
+    await rename(`${yol}.asil`, yol);
+  };
 }
 
 /** Zarf sunucuda duruyor mu (onaylanan zarf silinir). */
@@ -450,10 +460,10 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     // Burak'ın programı kapanıp yeniden açılır: PIN sorulur, geçmiş yerinde durur, bekleyen mesaj gelir.
     const b2 = await istemci(b.dizin);
     expect(b2.c.asama).toBe('kilitli');
-    expect(await b2.c.pinGir('0000')).toMatchObject({ ok: false, kaldirildi: false });
+    expect(await b2.c.pinGir('7393')).toMatchObject({ ok: false, kaldirildi: false });
     expect(await b2.c.pinGir(PIN)).toEqual({ ok: true });
     // PIN değiştirme: yanlış mevcut PIN hakka sayılır, uygunsuz yeni PIN hak yemeden reddedilir; sonra eski PIN'e dönülür.
-    expect(await b2.c.pinDegistir('0000', '7392')).toMatchObject({ ok: false, kaldirildi: false });
+    expect(await b2.c.pinDegistir('7393', '7392')).toMatchObject({ ok: false, kaldirildi: false });
     await expect(b2.c.pinDegistir(PIN, '1234')).rejects.toThrow('ardışık');
     expect(await b2.c.pinDegistir(PIN)).toEqual({ ok: true });
     expect(await b2.c.pinDegistir(PIN, '7392')).toEqual({ ok: true });
@@ -548,7 +558,7 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     const istek = await bekle(async () => (await a.c.sunucu.cihazIstekleri())[0], 'cihaz isteği');
     expect(istek.kod).toBe(a2.c.bekleme()?.kod);
     // Onay PIN ister: yanlış PIN'de istek bekler, yeni cihaz onaylanmaz.
-    expect(await a.c.cihazOnayla(istek.id, false, '0000')).toMatchObject({ ok: false, kaldirildi: false });
+    expect(await a.c.cihazOnayla(istek.id, false, '7393')).toMatchObject({ ok: false, kaldirildi: false });
     expect((await a.c.sunucu.cihazIstekleri()).map((x) => x.id)).toEqual([istek.id]);
     expect(a2.c.asama).toBe('onay_bekliyor');
     expect(await a.c.cihazOnayla(istek.id, false, PIN)).toEqual({ ok: true });
@@ -833,6 +843,102 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     b = b7;
   });
 
+  it('geçmiş dosyası o an yazılamıyorsa çözülmüş mesaj kaybolmaz: "teslim" denmez; dosya açılınca ya da program yeniden başlayınca kaydedilir', async () => {
+    const [aId, bId] = [a.c.ben!.id, b.c.ben!.id];
+    const durum = async (id: string) => (await a.c.mesaj.gecmis(bId)).find((m) => m.mesaj_id === id)?.durum;
+    /** Mesaj Burak'a ulaşır ama kaydedilemez: zarf sunucuda durur, gönderen "teslim edildi" görmez. */
+    const kilitliykenGonder = async (metin: string) => {
+      const gelenler = gelenleriIzle(b);
+      const { ertelenen } = (b.c as unknown as { oturum: { mesaj: { ertelenen: Map<number, unknown> } } }).oturum.mesaj;
+      const ac = await dosyayiKilitle(join(b.dizin, 'gecmis', `${aId}.log`));
+      await a.c.mesaj.mesajGonder(bId, metin);
+      const id = await mesajKimligi(a, bId, metin);
+      const zarf = await bekle(() => gelenZarf(gelenler, id), 'zarf geldi');
+      await bekle(() => ertelenen.has(zarf), 'zarf ertelendi');
+      await new Promise((r) => setTimeout(r, 700)); // teslim bilgisi yarım saniye toplanır
+      expect(await durum(id)).toBe('gonderildi');
+      expect(await zarfBekliyor(zarf)).toBe(true);
+      return { id, zarf, ac };
+    };
+
+    const gercek = globalThis.setTimeout;
+    const zamanla = vi
+      .spyOn(globalThis, 'setTimeout')
+      .mockImplementation(((f: () => void, ms?: number) => gercek(f, ms === 20_000 ? 2000 : ms)) as typeof setTimeout);
+    try {
+      const ilk = await kilitliykenGonder('dosya kilitliyken');
+      await ilk.ac();
+      await b.olay('mesaj', (o) => o.kayit.mesaj_id === ilk.id);
+      await bekle(async () => (await durum(ilk.id)) === 'teslim', 'yazılınca teslim');
+      await bekle(async () => !(await zarfBekliyor(ilk.zarf)), 'zarf onaylandı');
+
+      // Bekleyen mesajın arkasından gelen silme ve düzenleme onu bekler; hedefi bulamayıp boşa gitmez.
+      const silinen = await kilitliykenGonder('silinecek');
+      await a.c.mesaj.mesajGonder(bId, 'düzenlenecek');
+      const duzenlenen = await mesajKimligi(a, bId, 'düzenlenecek');
+      await bekle(async () => (await durum(duzenlenen)) === 'gonderildi', 'sunucu aldı');
+      await a.c.mesaj.herkestenSil(bId, silinen.id);
+      await a.c.mesaj.mesajDuzenle(bId, duzenlenen, 'düzenlendi');
+      await silinen.ac();
+      await bekle(async () => (await b.c.mesaj.gecmis(aId)).some((m) => m.metin === 'düzenlendi'), 'düzenleme uygulandı');
+      const gelen = (await b.c.mesaj.gecmis(aId)).filter((m) => [silinen.id, duzenlenen].includes(m.mesaj_id));
+      expect(gelen.map((m) => [m.metin, !!m.silindi])).toEqual([
+        [undefined, true],
+        ['düzenlendi', false],
+      ]);
+      await bekle(async () => !(await zarfBekliyor(silinen.zarf)), 'silinenin zarfı onaylandı');
+
+      // Satır eklendi ama diske işlenemedi (elektrik kesilse kaybolurdu): onay da teslim bilgisi de gitmez.
+      const { Gecmis } = await import('../src/main/gecmis');
+      const gelenler = gelenleriIzle(b);
+      const isle = vi.spyOn(Gecmis.prototype, 'diskeIsle').mockResolvedValue(new Set([aId]));
+      const mesajlar: { id: string; zarf: number }[] = [];
+      // Mesajlar yine hemen görünür; sonraki, öncekinin onayını beklemez.
+      for (const metin of ['işlenemeyen', 'işlenmeden silinen']) {
+        await a.c.mesaj.mesajGonder(bId, metin);
+        const id = await mesajKimligi(a, bId, metin);
+        await b.olay('mesaj', (o) => o.kayit.mesaj_id === id);
+        mesajlar.push({ id, zarf: gelenZarf(gelenler, id)! });
+      }
+      await new Promise((r) => setTimeout(r, 700));
+      for (const { id, zarf } of mesajlar) {
+        expect(await durum(id)).toBe('gonderildi');
+        expect(await zarfBekliyor(zarf)).toBe(true);
+      }
+      // Kullanıcının bu arada sildiği mesaj, zarfı yeniden denenince geri gelmez.
+      await b.c.mesaj.mesajSil(aId, mesajlar[1]!.id);
+      isle.mockRestore();
+      for (const { id, zarf } of mesajlar) await bekle(async () => (await durum(id)) === 'teslim' && !(await zarfBekliyor(zarf)), 'işlenince onaylandı');
+      const kalan = (await b.c.mesaj.gecmis(aId)).filter((m) => mesajlar.some(({ id }) => id === m.mesaj_id));
+      expect(kalan.map((m) => m.metin)).toEqual(['işlenemeyen']);
+
+      // Başka bir sohbetin dosyası işlenemiyorsa bu sohbet beklemez.
+      const baskasi = vi.spyOn(Gecmis.prototype, 'diskeIsle').mockResolvedValue(new Set([999]));
+      await a.c.mesaj.mesajGonder(bId, 'başka sohbet kilitliyken');
+      const etkilenmeyen = await mesajKimligi(a, bId, 'başka sohbet kilitliyken');
+      await bekle(async () => (await durum(etkilenmeyen)) === 'teslim', 'başka sohbet kilitliyken teslim');
+      baskasi.mockRestore();
+    } finally {
+      zamanla.mockRestore();
+    }
+
+    // Dosya açılmadan program kapanır: Signal durumu ilerlemiştir, zarf yeniden çözülemez; içerik durumla birlikte saklıdır.
+    const ikinci = await kilitliykenGonder('kapanmadan yazılamayan');
+    b.durdur();
+    await ikinci.ac();
+    const b8 = await istemci(b.dizin);
+    await b8.c.pinGir(PIN);
+    await hazir(b8);
+    await bekle(async () => !(await zarfBekliyor(ikinci.zarf)), 'yeniden gelen zarf onaylandı');
+    expect((await b8.c.mesaj.gecmis(aId)).filter((m) => m.yon === 'gelen').slice(-2).map((m) => m.metin)).toEqual([
+      'başka sohbet kilitliyken',
+      'kapanmadan yazılamayan',
+    ]);
+    await a.c.mesaj.mesajGonder(bId, 'oturum sürüyor');
+    await b8.olay('mesaj', (o) => o.kayit.metin === 'oturum sürüyor');
+    b = b8;
+  });
+
   it('program PIN beklerken de bağlanır: mesaj alınır ve teslim edilir, bildirimde gönderen görünür ama metin görünmez', async () => {
     const [aId, bId] = [a.c.ben!.id, b.c.ben!.id];
     b.durdur();
@@ -871,7 +977,7 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     await b.olay('mesaj', (o) => o.kayit.metin === 'kilitlendikten sonra');
     await bekle(() => b.bildirimMetinleri.slice(oncekiBildirim).includes('Yeni mesaj'), 'kilitliyken bildirim');
     expect(b.bildirimMetinleri.slice(oncekiBildirim).join('|')).not.toContain('kilitlendikten');
-    expect(await b.c.pinGir('0000')).toMatchObject({ ok: false, kaldirildi: false });
+    expect(await b.c.pinGir('7393')).toMatchObject({ ok: false, kaldirildi: false });
     expect(b.c.asama).toBe('kilitli');
     expect(await b.c.pinGir(PIN)).toEqual({ ok: true });
     expect(b.c.asama).toBe('hazir');
@@ -941,7 +1047,7 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     expect(JSON.stringify(k)).not.toContain('kilitliyken gelen');
     expect(JSON.stringify(k)).not.toContain('Ayşe');
     // Yanlış PIN hakkı kilit ekranı yeniden açılsa da bilinir; doğru PIN sıfırlar.
-    expect(await b.c.pinGir('9999')).toEqual({ ok: false, kalan: 4, kaldirildi: false });
+    expect(await b.c.pinGir('7393')).toEqual({ ok: false, kalan: 4, kaldirildi: false });
     expect((await b.c.kilitBilgisi(15)).kalanHak).toBe(4);
     expect(await b.c.pinGir(PIN)).toEqual({ ok: true });
     expect((await b.c.kilitBilgisi(15)).kalanHak).toBe(5);
@@ -1157,7 +1263,7 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
       // bildirir ama geçmişi silmez; yeniden başlasa da saklananlar durur.
       const u2 = await istemci(uzakta.dizin);
       await bekle(() => u2.c.asama === 'giris', 'oturum kapandı');
-      expect(u2.bildirimler).toContain('Oturumunuz kapandı');
+      await bekle(() => u2.bildirimler.includes('Oturumunuz kapandı'), 'bildirim');
       expect(await u2.c.saklanan()).toBe(true);
       const u3 = await istemci(uzakta.dizin);
       expect(u3.c.asama).toBe('giris');
@@ -1211,6 +1317,85 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
       yazan.durdur();
     },
   );
+
+  it('şifreleme dosyası (signal.bin) bozulursa geçmiş ve hatırlatıcılar silinmez: kişi yeniden girince geri gelir; dosyalar o an okunamıyorsa da silinmez', { timeout: 60_000 }, async () => {
+    const u = await uye(22, 'Bozulan');
+    const [uId, aId] = [u.c.ben!.id, a.c.ben!.id];
+    await a.c.mesaj.mesajGonder(uId, 'bozulmadan önce');
+    await u.olay('mesaj', (o) => o.kayit.metin === 'bozulmadan önce');
+    await u.c.hatirlatici.kaydet({ baslik: 'Durmalı', onem: 'normal', baslangic: Date.now() + 3_600_000 });
+    u.durdur();
+    await writeFile(join(u.dizin, 'signal.bin'), 'bozuk');
+
+    // Sunucuya ulaşılamıyorken hiçbir şey değişmez: cihaz kaydı açık kalsaydı yeni giriş bu bilgisayarın onayını beklerdi.
+    let u2: Istemci;
+    agBozuk = (url) => url.endsWith('/api/cihaz');
+    try {
+      u2 = await istemci(u.dizin);
+      expect(u2.c.asama).toBe('kilitli');
+      await expect(u2.c.pinGir(PIN)).rejects.toThrow('sunucuya ulaşılamıyor');
+      expect(u2.c.asama).toBe('kilitli');
+    } finally {
+      agBozuk = () => false;
+    }
+    // Geçmişin anahtarı saklanamazsa (disk dolu) hesap yerinde kalır: silinseydi geçmiş bir daha açılamazdı.
+    const engel = join(u.dizin, 'emanet.bin.yeni');
+    await mkdir(engel);
+    await expect(u2.c.pinGir(PIN)).rejects.toThrow();
+    expect(u2.c.asama).toBe('kilitli');
+    await rm(engel, { recursive: true });
+    // Cihaz kaydı önceki denemede kapandı; sunucu 401 verse de geçmiş korunur.
+    expect(await u2.c.pinGir(PIN)).toEqual({ ok: true });
+    expect(u2.c.asama).toBe('giris');
+    expect(u2.bildirimler).toContain('Oturumunuz kapandı');
+    expect(await u2.c.saklanan()).toBe(true);
+    expect((await db.query('SELECT 1 FROM cihaz WHERE kullanici_id = $1 AND iptal IS NULL', [uId])).rows).toEqual([]);
+
+    // Saklananların anahtarı girişte ya da oturum ilk açılırken okunamazsa sahibinin verisi başkasınınmış gibi silinmez.
+    const kisi = { tc: tc(22), ad: 'Bozulan', soyad: 'Deneme', unvan: 'Büro Görevlisi' as const, kod: await davet(true) };
+    const emanet = join(u.dizin, 'emanet.bin');
+    let ac = await dosyayiKilitle(emanet);
+    await expect(u2.c.katil(kisi)).rejects.toThrow('şu an okunamıyor');
+    await ac();
+    await u2.c.katil(kisi);
+    ac = await dosyayiKilitle(emanet);
+    await expect(u2.c.pinOlustur(PIN)).rejects.toThrow('şu an okunamıyor');
+    await ac();
+    // PIN belirlenmiştir: program kilit ekranına geçer, PIN girilince oturum açılır.
+    expect(u2.olaylar.filter((o) => o.t === 'asama').at(-1)).toEqual({ t: 'asama', asama: 'kilitli' });
+    expect(await u2.c.pinGir(PIN)).toEqual({ ok: true });
+    await hazir(u2);
+    expect(u2.c.ben!.id).toBe(uId);
+    expect(await u2.c.saklanan()).toBe(false);
+    expect((await u2.c.mesaj.gecmis(aId)).map((m) => m.metin)).toEqual(['bozulmadan önce']);
+    expect((await u2.c.hatirlatici.hepsi()).map((h) => h.baslik)).toEqual(['Durmalı']);
+    u2.durdur();
+  });
+
+  it('oturum açılırken hesap kaldırılırsa o oturum kurulmaz: aynı çalışmada yeniden giriş yapan bağlanır', async () => {
+    const i = await uye(23, 'Çabuk');
+    i.durdur();
+    // Açılıştaki ilk deneme dosya okunamadığı için başarısız olur; ikincisi PIN girilince başlar.
+    const ac = await dosyayiKilitle(join(i.dizin, 'signal.bin'));
+    const i2 = await istemci(i.dizin);
+    await ac();
+    expect(i2.c.asama).toBe('kilitli');
+    const { Gecmis } = await import('../src/main/gecmis');
+    let birak!: () => void;
+    const okuma = vi.spyOn(Gecmis.prototype, 'gonderilmeyenler').mockImplementationOnce(() => new Promise((coz) => (birak = () => coz([]))));
+    const giris = i2.c.pinGir(PIN);
+    await bekle(() => okuma.mock.calls.length > 0, 'dosyalar okunuyor');
+    await i2.c.kaldir();
+    birak();
+    await giris;
+    expect(i2.c.asama).toBe('giris');
+    expect(ic(i2).oturum).toBeNull();
+    await i2.c.katil({ tc: tc(23), ad: 'Çabuk', soyad: 'Deneme', unvan: 'Büro Görevlisi', kod: await davet(true) });
+    await i2.c.pinOlustur(PIN);
+    await hazir(i2);
+    expect(i2.c.bagli).toBe(true);
+    i2.durdur();
+  });
 
   it('kullanıcı kaldırılınca yerel kimlik ve önbellek silinir, giriş ekranına dönülür', async () => {
     const onceki = onbellekSilme;

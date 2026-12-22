@@ -99,7 +99,21 @@ export class MesajHatti {
   async gonderildi(mesajId: string) {
     const b = this.bekleyen.get(mesajId);
     this.bekleyen.delete(mesajId);
-    if (b && kayitli(b.icerik)) await this.b.durumGuncelle(b.sohbetId, mesajId, 'gonderildi');
+    if (b && kayitli(b.icerik)) await this.sonucuYaz(b.sohbetId, mesajId, 'gonderildi');
+  }
+
+  /**
+   * Kuyruktan çıkan mesajın sonucunu geçmişe yazar. O an yazılamazsa (kilitli dosya, dolu disk) bir süre sonra yeniden
+   * dener: kuyrukta olmayan mesaj, yazılmazsa program kapanana dek "gönderiliyor"da kalırdı.
+   */
+  private async sonucuYaz(sohbetId: number, mesajId: string, durum: 'gonderildi' | 'hata'): Promise<void> {
+    try {
+      await this.b.durumGuncelle(sohbetId, mesajId, durum);
+    } catch (e) {
+      if (!this.b.ben()) return; // oturum kapandı
+      yutVeKaydet('mesaj durumu yazılamadı, yeniden denenecek')(e);
+      this.b.zamanla(() => void this.sonucuYaz(sohbetId, mesajId, durum), YENIDEN_DENEME_MS);
+    }
   }
 
   /** Sunucu zarfı reddetti. Cihaz listesi değiştiyse anahtarlar yenilenip yeniden denenir. */
@@ -126,7 +140,7 @@ export class MesajHatti {
   /** Mesaj kuyruktan çıkar; geçmişteyse "gönderilemedi" olur (kullanıcı yeniden deneyebilir). */
   private async birak(mesajId: string, b: Bekleyen) {
     this.bekleyen.delete(mesajId);
-    if (kayitli(b.icerik)) await this.b.durumGuncelle(b.sohbetId, mesajId, 'hata');
+    if (kayitli(b.icerik)) await this.sonucuYaz(b.sohbetId, mesajId, 'hata');
   }
 
   /**

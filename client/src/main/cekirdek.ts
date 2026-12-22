@@ -319,7 +319,13 @@ export class Cekirdek extends EventEmitter<{
     kimlik.pin = pinOzeti(pin);
     kimlik.pin_hata = 0;
     await kimlikYaz(kimlik);
-    await this.kilidiAc();
+    try {
+      await this.kilidiAc();
+    } catch (e) {
+      // PIN belirlendi ama oturum şu an açılamadı: kilit ekranına geçilir, PIN girilince yeniden denenir.
+      this.yay({ t: 'asama', asama: this.asama });
+      throw e;
+    }
   }
 
   /** PIN doğrulaması (kurallar: pin.ts → pinDene). 5. yanlışta bu bilgisayardaki kullanıcı kaldırılır. */
@@ -374,6 +380,8 @@ export class Cekirdek extends EventEmitter<{
       this.kilitAcik = false;
       throw e;
     }
+    // Açılırken hesap bu bilgisayardan kalktı (ör. şifreleme dosyası bozuk): giriş ekranı duyuruldu, yinelenmez.
+    if (!this.oturum) return;
     await this.buradaKullan();
     this.yay({ t: 'asama', asama: this.asama });
   }
@@ -512,8 +520,10 @@ export class Cekirdek extends EventEmitter<{
     this.girisSuruyor = true;
     try {
       await hazir;
-      // Az önce kaldırılan hesabın dosyaları silinirken yenisi yazılmasın.
+      // Az önce kaldırılan hesabın dosyaları silinirken yenisi yazılmasın; onun yarıda kalan oturum açılışı da bitsin,
+      // yoksa yeni hesap kendi oturumunu açmak yerine o açılışı beklerdi.
       await this.temizlik;
+      await this.oturumAcilisi?.catch(() => {});
       // Bu bilgisayarda oturumu kapanmış bir hesabın geçmişi duruyorsa (emanet) onun anahtarı kullanılır: giriş yapan
       // aynı kişiyse geçmişi bu anahtarla geri açılır. Kim olduğu ancak sunucunun yanıtıyla belli olur, karar giriş
       // onaylanıp oturum ilk açıldığında verilir (bkz. emanetiSonuclandir).
@@ -618,8 +628,12 @@ export class Cekirdek extends EventEmitter<{
     return this.temizlik;
   }
 
-  /** `emanet`: oturum süresi dolduğu için kapandı; geçmiş silinmez, anahtarı emanete yazılır (bkz. depo.ts → Emanet). */
+  /**
+   * `emanet`: oturum, geçmişe dokunulmadan kapanıyor (süresi doldu ya da Signal durumu kayboldu); geçmiş silinmez,
+   * anahtarı emanete yazılır (bkz. depo.ts → Emanet).
+   */
   private async yereliSil(emanet?: Emanet) {
+    const kimlik = this.kimlik;
     this.onayBeklemeyiBitir();
     const hatirlatici = this.oturum?.hatirlatici;
     this.oturum?.ag.kapat();
@@ -638,13 +652,20 @@ export class Cekirdek extends EventEmitter<{
     this.fotolar.clear();
     // Süren hatırlatıcı yazması biter, yenisi başlamaz: dosya silindikten sonra yeniden oluşmasın.
     await hatirlatici?.kapat();
-    // Emanet varken kimlikSil geçmişe, hatırlatıcılara ve saklı listeye dokunmaz. Önce emanet yazılır: yazılamazsa
-    // hiçbir şey silinmez, program yeniden açılınca aynı yanıtı alıp yeniden dener.
-    if (emanet) await emanetYaz(emanet);
-    await kimlikSil();
-    // Önbellekteki fotoğraflar da bu kullanıcının verisidir. Silinemezse kimlik yine silinmiş kalır.
-    await onbellegiTemizle().catch(yutVeKaydet('önbellek temizliği'));
-    this.yay({ t: 'asama', asama: this.asama });
+    try {
+      // Emanet varken kimlikSil geçmişe, hatırlatıcılara ve saklı listeye dokunmaz. Önce emanet yazılır: yazılamazsa
+      // (disk dolu) hiçbir şey silinmez, hesap yerinde kalır; PIN girilince ya da program açılınca yeniden denenir.
+      if (emanet)
+        await emanetYaz(emanet).catch((e: unknown) => {
+          this.kimlik = kimlik;
+          throw e;
+        });
+      await kimlikSil();
+      // Önbellekteki fotoğraflar da bu kullanıcının verisidir. Silinemezse kimlik yine silinmiş kalır.
+      await onbellegiTemizle().catch(yutVeKaydet('önbellek temizliği'));
+    } finally {
+      this.yay({ t: 'asama', asama: this.asama });
+    }
   }
 
   /**
@@ -684,6 +705,31 @@ export class Cekirdek extends EventEmitter<{
     return (this.oturumAcilisi ??= this.oturumuKur().finally(() => (this.oturumAcilisi = null)));
   }
 
+  /**
+   * Signal durumu yok ya da bozuk: bu cihaz kimliğiyle artık mesajlaşılamaz, yeniden giriş gerekir. Geçmiş ve
+   * hatırlatıcılar ondan bağımsızdır, silinmez; aynı kişi girişi onaylanınca geri alır (bkz. depo.ts → Emanet). Önce
+   * sunucudaki cihaz kaydı kapatılır: açık kalsaydı yeni giriş, artık açılamayan bu bilgisayarın onayını beklerdi. Sunucuya
+   * ulaşılamazsa hiçbir şey değişmez, PIN girilince yeniden denenir.
+   */
+  private async signalKayboldu(kimlik: Kimlik) {
+    try {
+      await new Ag(kimlik.sunucu, kimlik.token).istek('/api/cihaz', 'DELETE');
+    } catch (e) {
+      // 401: kayıt zaten kapalı (ör. önceki denemenin yanıtı gelmeden bağlantı koptu).
+      if (!(e instanceof AgHatasi && e.kod === 401))
+        throw new Error('Şifreleme dosyası bozulmuş; yeniden giriş yapmanız gerekiyor ama şu an sunucuya ulaşılamıyor. Bağlantınızı denetleyip yeniden deneyin.', { cause: e });
+    }
+    if (this.kimlik !== kimlik) return;
+    await this.yerelTemizle({ kullanici_id: kimlik.kullanici_id, yerel_anahtar: kimlik.yerel_anahtar });
+    // Temizlikten sonra: giriş ekranına geçilince açık bildirimler kapatılır.
+    this.genelBildirim(
+      'Oturumunuz kapandı',
+      'Bu bilgisayardaki şifreleme dosyası bozulduğu için oturumunuz kapandı. Yeniden giriş yapın; mesaj geçmişiniz ve hatırlatıcılarınız korunur.',
+      undefined,
+      true,
+    );
+  }
+
   private async oturumuKur(): Promise<void> {
     const kimlik = this.acikKimlik;
     await this.emanetiSonuclandir(kimlik);
@@ -697,9 +743,8 @@ export class Cekirdek extends EventEmitter<{
         gunluk(e.message);
         throw new Error('Şifreleme verisi şu an okunamıyor. Birkaç saniye sonra yeniden deneyin.', { cause: e });
       }
-      // Dosya yok ya da bozuksa bu cihaz kimliği kullanılamaz: yeniden giriş gerekir.
-      gunluk(`signal durumu açılamadı, kullanıcı kaldırılıyor: ${hataMetni(e)}`);
-      return this.kaldir();
+      gunluk(`signal durumu açılamadı, yeniden giriş gerekiyor: ${hataMetni(e)}`);
+      return this.signalKayboldu(kimlik);
     }
     const ag = new Ag(kimlik.sunucu, kimlik.token);
     const mesaj = new Mesajlasma({
@@ -728,6 +773,9 @@ export class Cekirdek extends EventEmitter<{
       degisti: () => this.yay({ t: 'hatirlaticilar' }),
       esitle: () => this.hatirlaticiEsitle(false),
     });
+    // Dosyalar okunurken hesap bu bilgisayardan kaldırılmış olabilir (5. yanlış PIN, "PIN'imi unuttum"): silinen hesabın
+    // oturumu kurulmaz. Kurulsaydı kapatanı kalmaz, sonra giriş yapanın oturumunun yerini tutardı.
+    if (this.kimlik !== kimlik) return mesaj.kapat();
     this.oturum = { ag, gecmis, mesaj, hatirlatici };
     // Oturumu bekletmez: dosya şu an okunamıyorsa hatırlatıcı ekranı açılınca yeniden denenir. Program kapanmadan önce
     // öteki bilgisayarlara gidemeyen değişiklikler okununca gönderilir.
@@ -735,6 +783,12 @@ export class Cekirdek extends EventEmitter<{
     // Sunucuya ulaşılamasa da sohbetler ve son bilinen kişiler görünür; bağlanınca liste sunucudan yenilenir.
     await this.sakliListeyiYukle().catch(yutVeKaydet('saklı liste'));
     await this.okunmamislariKur().catch(yutVeKaydet('okunmamışlar'));
+    // Bu arada kaldırıldıysa oturum kapatılmıştır: yeniden bağlanılmaz, az önce yüklenen saklı liste de bırakılır.
+    if (this.ag !== ag) {
+      this.kisiler.temizle();
+      this.ben = null;
+      return;
+    }
     ag.on('mesaj', (m) => this.sunucudanGeldi(mesaj, m));
     ag.on('bagli', () => {
       this.yay({ t: 'baglanti', bagli: true });
@@ -755,13 +809,16 @@ export class Cekirdek extends EventEmitter<{
       // Bu bilgisayar uzun süredir açılmadığı için sunucu oturumunu kapattı (bakım temizliği). Yeniden giriş gerekir ama
       // buradaki geçmiş ve hatırlatıcılar silinmez: sunucuda yedekleri yoktur, tek bilgisayarı olan için geri gelmezdi.
       if (this.ag !== ag) return;
-      this.genelBildirim(
-        'Oturumunuz kapandı',
-        'Bu bilgisayarda Köprü uzun süredir açılmadığı için oturumunuz kapandı. Yeniden giriş yapın; mesaj geçmişiniz ve hatırlatıcılarınız korunur.',
-        undefined,
-        true,
-      );
-      this.yerelTemizle({ kullanici_id: kimlik.kullanici_id, yerel_anahtar: kimlik.yerel_anahtar }).catch(yutVeKaydet('süresi dolan oturum'));
+      this.yerelTemizle({ kullanici_id: kimlik.kullanici_id, yerel_anahtar: kimlik.yerel_anahtar })
+        .then(() =>
+          this.genelBildirim(
+            'Oturumunuz kapandı',
+            'Bu bilgisayarda Köprü uzun süredir açılmadığı için oturumunuz kapandı. Yeniden giriş yapın; mesaj geçmişiniz ve hatırlatıcılarınız korunur.',
+            undefined,
+            true,
+          ),
+        )
+        .catch(yutVeKaydet('süresi dolan oturum'));
     });
     ag.on('oturum_gecersiz', () => {
       // Cihaz başka yerden kaldırıldı ya da kişi vakıftan çıkarıldı: yeniden giriş gerekir.

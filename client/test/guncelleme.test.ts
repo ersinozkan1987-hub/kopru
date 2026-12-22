@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events';
+import { createRequire } from 'node:module';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GuncellemeDurumu } from '../src/ortak';
 
@@ -16,11 +18,19 @@ const au = vi.hoisted(() => {
     checkForUpdates: vi.fn(),
     downloadUpdate: vi.fn(),
     quitAndInstall: vi.fn(),
+    httpExecutor: { createRequest: vi.fn() },
   };
   return o;
 });
+/** Kütüphanenin iptal belirteci. */
+class CancellationToken {
+  cancelled = false;
+  cancel() {
+    this.cancelled = true;
+  }
+}
 const ozet = vi.hoisted(() => ({ deger: '' }));
-vi.mock('electron-updater', () => ({ default: { autoUpdater: au } }));
+vi.mock('electron-updater', () => ({ default: { autoUpdater: au, CancellationToken } }));
 vi.mock('electron', () => ({
   app: { isPackaged: false, getVersion: () => '0.1.0' },
   net: { fetch: async () => ({ ok: true, text: async () => '' }) },
@@ -32,7 +42,7 @@ vi.mock('../src/main/imza', () => ({
   dosyaOzeti: async () => ozet.deger,
 }));
 
-const { Guncelleyici } = await import('../src/main/guncelleme');
+const { ACILIS_BEKLEME_MS, DURGUN_INDIRME_MS, Guncelleyici } = await import('../src/main/guncelleme');
 
 describe('arka planda güncelleme', () => {
   let durumlar: GuncellemeDurumu[];
@@ -186,6 +196,147 @@ describe('güncelleme mesajlaşmanın önünde durmaz', () => {
     await g.acilistaDenetle();
     expect(durumlar.at(-1)).toEqual({ durum: 'hata', mesaj: 'İndirilen güncelleme doğrulanamadı' });
     expect(au.quitAndInstall).not.toHaveBeenCalled();
+  });
+
+  /** Kütüphanenin açtığı istek: kesilince (abort + hata) kütüphanenin beklediği söz de hatayla biter. */
+  const istekAc = () => {
+    const istek = Object.assign(new EventEmitter(), { abort: vi.fn() });
+    const asil = vi.fn(() => istek);
+    const acan = { createRequest: asil as unknown as (...a: unknown[]) => typeof istek };
+    (au as { httpExecutor: unknown }).httpExecutor = acan;
+    /** Yanıt; `durdu`: gelen veri diske yetişmediği için okunması durduruldu. */
+    const yanit = Object.assign(new EventEmitter(), { durdu: false, isPaused: () => yanit.durdu, pipe: (h: unknown) => h });
+    return { istek, yanit, ac: () => acan.createRequest({}, () => {}) };
+  };
+
+  it('indirme hiç ilerlemezse açılış onu beklemez: istek kesilir, program açılır, sonraki deneme baştan indirir', async () => {
+    vi.useFakeTimers();
+    try {
+      const { istek, ac } = istekAc();
+      const g = kur();
+      let belirtec: CancellationToken | undefined;
+      au.downloadUpdate.mockImplementationOnce(
+        (b: CancellationToken) =>
+          new Promise((_, red) => {
+            belirtec = b;
+            ac().once('error', red);
+            au.ilerleme({ percent: 3, transferred: 1024 });
+          }),
+      );
+      let acildi = false;
+      const acilis = g.acilistaDenetle().then(() => (acildi = true));
+      await vi.advanceTimersByTimeAsync(DURGUN_INDIRME_MS - 1000);
+      expect(acildi).toBe(false);
+      await vi.advanceTimersByTimeAsync(1000);
+      await acilis;
+      expect(istek.abort).toHaveBeenCalledOnce();
+      expect(belirtec!.cancelled).toBe(true);
+      expect(durumlar.at(-1)).toEqual({ durum: 'hata', mesaj: 'indirme ilerlemiyor' });
+      expect(g.bilinen).toBe('0.2.0');
+      expect(await g.arkaPlandaDenetle()).toBe(true);
+      expect(au.downloadUpdate).toHaveBeenCalledTimes(2);
+      expect(g.hazir).toBe('0.2.0');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('indirme ilerliyor ama uzun sürüyorsa program açılır; indirme kesilmez, bitince "hazır" olur', async () => {
+    vi.useFakeTimers();
+    try {
+      const { istek, yanit, ac } = istekAc();
+      const g = kur();
+      let bitir!: (d: string[]) => void;
+      au.downloadUpdate.mockImplementationOnce(() => (ac().emit('response', yanit), new Promise((coz) => (bitir = coz))));
+      let acildi = false;
+      const acilis = g.acilistaDenetle().then(() => (acildi = true));
+      for (let sn = 0; sn < ACILIS_BEKLEME_MS / 1000 + 120; sn += 10) {
+        expect(acildi).toBe(sn >= ACILIS_BEKLEME_MS / 1000);
+        await vi.advanceTimersByTimeAsync(10_000);
+        // Kütüphane her indirmede ilerleme olayı vermez; sürdüğü gelen veriden anlaşılır.
+        yanit.emit('data', Buffer.alloc(1));
+      }
+      await acilis;
+      // Eski kurulum dosyasından uzun bir parça kopyalanıyor: ağ, yavaş diski bekliyor.
+      yanit.durdu = true;
+      await vi.advanceTimersByTimeAsync(10 * DURGUN_INDIRME_MS);
+      yanit.durdu = false;
+      expect(istek.abort).not.toHaveBeenCalled();
+      expect(g.hazir).toBeNull();
+      // Bu sırada "Şimdi güncelle" ya da saatlik denetim aynı indirmeyi bekler, ikincisini başlatmaz.
+      const saatlik = g.arkaPlandaDenetle();
+      await vi.advanceTimersByTimeAsync(0);
+      bitir(['C:/indir/SYDV Mesaj Setup 0.2.0.exe']);
+      expect(await saatlik).toBe(true);
+      expect(au.downloadUpdate).toHaveBeenCalledTimes(1);
+      expect(durumlar.at(-1)).toEqual({ durum: 'hazir', surum: '0.2.0' });
+      expect(au.quitAndInstall).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('kesilen indirmenin yarım dosyası açık bırakılmaz', async () => {
+    vi.useFakeTimers();
+    try {
+      const { yanit, ac } = istekAc();
+      const g = kur();
+      const dosya = Object.assign(new EventEmitter(), { destroy: vi.fn() });
+      au.downloadUpdate.mockImplementationOnce(() => {
+        ac().emit('response', yanit);
+        yanit.pipe(dosya);
+        return new Promise(() => {});
+      });
+      const indirme = g.arkaPlandaDenetle();
+      await vi.advanceTimersByTimeAsync(DURGUN_INDIRME_MS);
+      expect(await indirme).toBe(false);
+      expect(dosya.destroy).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('denetim sürerken önceki indirme biterse hazır sürümün üzerine yenisi indirilmez', async () => {
+    const g = kur();
+    au.checkForUpdates.mockImplementationOnce(async () => {
+      g.hazir = '0.2.0';
+      return { isUpdateAvailable: true, updateInfo: { version: '0.2.0', sha512: 'imzali-ozet' } };
+    });
+    expect(await g.arkaPlandaDenetle()).toBe(true);
+    expect(au.downloadUpdate).not.toHaveBeenCalled();
+  });
+
+  it('yanıtı gelmeyen denetim de kesilir; sonraki denetim yeniden sorar', async () => {
+    vi.useFakeTimers();
+    try {
+      const { istek, ac } = istekAc();
+      const g = kur();
+      au.checkForUpdates.mockImplementationOnce(() => new Promise((_, red) => ac().once('error', red)));
+      const ilk = g.arkaPlandaDenetle();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await ilk).toBe(false);
+      expect(istek.abort).toHaveBeenCalledOnce();
+      expect(await g.arkaPlandaDenetle()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('kütüphanede isteği açan parça yerinde (türlerinde yazmaz; olmasaydı takılan istek kesilemezdi)', async () => {
+    // Kütüphanenin kendisi, programdaki gibi kurulur; yalnızca Electron'un sürüm bilgisi taklit edilir. Electron paketi
+    // yüklenmez: yüklenince, ikilisi kurulu değilse (CI'da bu adımda değildir) onu indirmeye kalkar.
+    const yukle = createRequire(import.meta.url);
+    const electron = yukle.resolve('electron');
+    const asil = yukle.cache[electron];
+    yukle.cache[electron] = { id: electron, filename: electron, loaded: true, exports: { app: { getVersion: () => '1.0.0', isPackaged: true } } } as NodeJS.Module;
+    try {
+      const { NsisUpdater } = yukle('electron-updater') as typeof import('electron-updater');
+      const u = new NsisUpdater() as unknown as { httpExecutor: { createRequest: unknown } };
+      expect(u.httpExecutor.createRequest).toBeTypeOf('function');
+    } finally {
+      if (asil) yukle.cache[electron] = asil;
+      else delete yukle.cache[electron];
+    }
   });
 
   it('bir kez sonuçsuz kalan kurulum sonraki açılışta yeniden denenir', async () => {

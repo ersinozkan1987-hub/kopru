@@ -1,9 +1,10 @@
-import { appendFile, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { appendFile, mkdir, open, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { ulasmadi, type GecmisKayit, type Ifadeler, type MesajDurumu, type UyeDurumlari } from '../ortak';
-import { atomikYaz } from './atomik';
-import { yutVeKaydet } from './gunluk';
+import { atomikYaz, kilitliyseYineDene } from './atomik';
+import { gunluk, yutVeKaydet } from './gunluk';
 import { yerelCoz, yerelSifrele } from './kripto';
 
 /** `duzenleme`: mesajın kaç kez düzenlendiği (bkz. DUZENLEME_UST). */
@@ -95,12 +96,15 @@ export const ilerlerMi = (eski: MesajDurumu, yeni: MesajDurumu) =>
  */
 export class Gecmis {
   /**
-   * Sohbet başına yükleme işi (sonucu değil, işin kendisi): aynı sohbet aynı anda iki yerden ilk kez
-   * istenirse ikisi de aynı haritayı alır. Sonuç saklansaydı iki ayrı kopya oluşur, biri diğerini ezerdi.
+   * Okunmuş sohbetler. Değişiklik önce dosyaya yazılır, sonra buraya işlenir: yazılamayan mesaj kaydedilmiş görünmez.
+   * Tersi olsaydı ikinci deneme "zaten var" sanılır, mesaj program kapanınca kaybolurdu.
    */
-  private onbellek = new Map<number, Promise<Map<string, DepoKayit>>>();
-  /** Sohbet dosyasına yazmalar sırayla yürür: dosya baştan yazılırken araya eklenen satır kaybolmasın. */
-  private yazmaSirasi = new Map<number, Promise<unknown>>();
+  private bellek = new Map<number, Map<string, DepoKayit>>();
+  /** Sohbet başına iş sırası: okuma da yazma da sırayla yürür, her iş öncekinin bitmiş halini görür. */
+  private sira = new Map<number, Promise<unknown>>();
+  /** Satır eklenmiş ama henüz diske işlenmemiş (fsync) sohbet dosyaları; bkz. diskeIsle. */
+  private islenmeyen = new Set<number>();
+  private kapali = false;
 
   constructor(
     private readonly dizin: string,
@@ -111,29 +115,38 @@ export class Gecmis {
     return join(this.dizin, `${sohbetId}.log`);
   }
 
-  private yukle(sohbetId: number): Promise<Map<string, DepoKayit>> {
-    let is = this.onbellek.get(sohbetId);
-    if (!is) {
-      const yeni = (is = this.dosyadanOku(sohbetId));
-      this.onbellek.set(sohbetId, yeni);
-      // Okunamayan dosyanın yüklemesi saklanmaz: sonraki istek yeniden dener.
-      yeni.catch(() => {
-        if (this.onbellek.get(sohbetId) === yeni) this.onbellek.delete(sohbetId);
-      });
-    }
-    return is;
+  /** Hesap bu bilgisayardan kaldırılıyor: süren işler artık yazamaz, yoksa silinen dosyayı yeniden oluştururlardı. */
+  kapat() {
+    this.kapali = true;
+  }
+
+  /** İşi sohbetin sırasına koyar. İşin içinden aynı sohbet için yeniden çağrılmaz: kendini beklerdi. */
+  private sirayla<T>(sohbetId: number, f: () => Promise<T>): Promise<T> {
+    const p = (this.sira.get(sohbetId) ?? Promise.resolve()).then(f);
+    this.sira.set(sohbetId, p.catch(() => {}));
+    return p;
+  }
+
+  /** Sohbetin kayıtlarıyla çalışır; ilk kullanımda dosyadan okunur (okunamazsa hata verir, sonraki istek yeniden dener). */
+  private kayitlarla<T>(sohbetId: number, f: (h: Map<string, DepoKayit>) => T | Promise<T>): Promise<T> {
+    return this.sirayla(sohbetId, async () => {
+      let h = this.bellek.get(sohbetId);
+      if (!h) this.bellek.set(sohbetId, (h = await this.dosyadanOku(sohbetId)));
+      return f(h);
+    });
   }
 
   private async dosyadanOku(sohbetId: number): Promise<Map<string, DepoKayit>> {
     const harita = new Map<string, DepoKayit>();
     let metin = '';
     try {
-      metin = await readFile(this.yol(sohbetId), 'utf8');
+      metin = await kilitliyseYineDene(() => readFile(this.yol(sohbetId), 'utf8'));
     } catch (e) {
       // Yalnızca "dosya yok" boş geçmiştir. Şu an okunamayan dosya (kilitli, erişim yok) boş sayılsaydı sohbet boş
       // görünür, sonraki silme ya da baştan yazma da duran yazışmanın üzerine bu boş hali yazardı.
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
     }
+    let atlanan = 0;
     for (const s of metin.split('\n')) {
       if (!s) continue;
       try {
@@ -147,37 +160,74 @@ export class Gecmis {
           else if (m && x.k === 'u') m.uyeler = { ...m.uyeler, [x.kim]: x.durum };
         }
       } catch {
-        /* yarım yazılmış satır */
+        atlanan++; // yarım yazılmış satır
       }
     }
+    if (atlanan > 0) gunluk(`geçmişte okunamayan satır: ${atlanan} (sohbet ${sohbetId})`);
     return harita;
-  }
-
-  private sirayla(sohbetId: number, f: () => Promise<void>): Promise<void> {
-    const p = (this.yazmaSirasi.get(sohbetId) ?? Promise.resolve()).then(f);
-    this.yazmaSirasi.set(sohbetId, p.catch(() => {}));
-    return p;
   }
 
   private satir(s: Satir) {
     return yerelSifrele(JSON.stringify(s), this.anahtar) + '\n';
   }
 
-  private ekle(sohbetId: number, s: Satir) {
-    return this.sirayla(sohbetId, async () => {
-      await mkdir(this.dizin, { recursive: true });
-      await appendFile(this.yol(sohbetId), this.satir(s));
-    });
+  /** Dosyaya satır ekler (sohbetin sırasındaki işin içinden). `h`: sohbetin satırdan önceki hali. */
+  private async ekle(sohbetId: number, h: Map<string, DepoKayit>, s: Satir) {
+    if (this.kapali) throw new Error('Oturum açık değil');
+    await mkdir(this.dizin, { recursive: true });
+    // Dosya dışarıdan kaldırılmış (ör. virüs programı karantinaya aldı): önce bellekteki haliyle yeniden yazılır, yoksa
+    // yeni dosyada yalnızca bu satır olurdu.
+    if (h.size > 0 && !existsSync(this.yol(sohbetId))) await this.yenidenYaz(sohbetId, h);
+    // Başındaki satır sonu, elektrik kesintisinden ya da dolan diskten kalmış yarım satırı kapatır; yoksa yeni kayıt ona
+    // yapışır, o da okunamazdı. Boş satır okurken atlanır.
+    await kilitliyseYineDene(() => appendFile(this.yol(sohbetId), `\n${this.satir(s)}`));
+    this.islenmeyen.add(sohbetId);
   }
 
-  /** Dosyayı bellekteki son haliyle baştan yazar; yazma yarıda kalırsa eski dosya yerinde kalır. */
-  private yenidenYaz(sohbetId: number, h: Map<string, DepoKayit>) {
-    return this.sirayla(sohbetId, () => atomikYaz(this.yol(sohbetId), [...h.values()].map((m) => this.satir({ k: 'm', m })).join('')));
+  /**
+   * Eklenen satırları diske işler (fsync): çağıran, sunucuya "aldım" demeden önce çağırır. İşlenmeden onaylanan mesaj
+   * elektrik kesilince bu bilgisayardan da sunucudan da silinmiş olurdu. İşlenemeyen (kilitli dosya, dolu disk)
+   * sohbetleri döner: yalnızca onların mesajları onaylanmaz, öteki sohbetler beklemez.
+   */
+  async diskeIsle(): Promise<Set<number>> {
+    const islenemeyen = new Set<number>();
+    await Promise.all(
+      [...this.islenmeyen].map((id) =>
+        this.sirayla(id, async () => {
+          if (!this.islenmeyen.has(id)) return; // sırada beklerken işlendi ya da sohbet silindi
+          await this.dosyayiIsle(id);
+          this.islenmeyen.delete(id);
+        }).catch((e: unknown) => {
+          yutVeKaydet(`geçmiş diske işlenemedi (sohbet ${id})`)(e);
+          islenemeyen.add(id);
+        }),
+      ),
+    );
+    return islenemeyen;
   }
 
-  async liste(sohbetId: number): Promise<GecmisKayit[]> {
-    const t = [...(await this.yukle(sohbetId)).values()].sort(zamanSirasi);
-    return t.slice(-SON).map(disari);
+  private async dosyayiIsle(sohbetId: number) {
+    let d;
+    try {
+      d = await kilitliyseYineDene(() => open(this.yol(sohbetId), 'r+'));
+    } catch (e) {
+      const h = this.bellek.get(sohbetId);
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT' || !h) throw e;
+      // Dosya dışarıdan kaldırılmış (bkz. ekle).
+      return this.yenidenYaz(sohbetId, h);
+    }
+    await d.sync().finally(() => d.close());
+  }
+
+  /** Dosyayı `h` ile baştan yazar, sonra belleği ona çevirir; yazma yarıda kalırsa eski dosya yerinde kalır. */
+  private async yenidenYaz(sohbetId: number, h: Map<string, DepoKayit>) {
+    if (this.kapali) throw new Error('Oturum açık değil');
+    await atomikYaz(this.yol(sohbetId), [...h.values()].map((m) => this.satir({ k: 'm', m })).join(''));
+    this.bellek.set(sohbetId, h);
+  }
+
+  liste(sohbetId: number): Promise<GecmisKayit[]> {
+    return this.kayitlarla(sohbetId, (h) => [...h.values()].sort(zamanSirasi).slice(-SON).map(disari));
   }
 
   /**
@@ -185,67 +235,85 @@ export class Gecmis {
    * ulaşmamış giden mesajlar alınmaz: bu cihaz onları gönderince öbür cihaza zaten gider (yoksa orada da kuyruğa girip
    * iki kez giderdi). `ulasmayanlar`: bu cihaz artık kullanılmayacak (taşınma); onlar da gider, göndermeyi öbür cihaz üstlenir.
    */
-  async aktarilacak(sohbetId: number, s: { ulasmayanlar?: boolean | undefined; sonra?: string | undefined } = {}): Promise<DepoKayit[]> {
-    return [...(await this.yukle(sohbetId)).values()]
-      .filter((m) => (s.ulasmayanlar || !(m.yon === 'giden' && ulasmadi(m.durum))) && (s.sonra === undefined || m.zaman > s.sonra))
-      .sort(zamanSirasi);
+  aktarilacak(sohbetId: number, s: { ulasmayanlar?: boolean | undefined; sonra?: string | undefined } = {}): Promise<DepoKayit[]> {
+    return this.kayitlarla(sohbetId, (h) =>
+      [...h.values()]
+        .filter((m) => (s.ulasmayanlar || !(m.yon === 'giden' && ulasmadi(m.durum))) && (s.sonra === undefined || m.zaman > s.sonra))
+        .sort(zamanSirasi),
+    );
   }
 
-  async kaydet(sohbetId: number, m: DepoKayit): Promise<boolean> {
-    const h = await this.yukle(sohbetId);
-    if (h.has(m.mesaj_id)) return false;
-    h.set(m.mesaj_id, m);
-    await this.ekle(sohbetId, { k: 'm', m });
-    return true;
+  kaydet(sohbetId: number, m: DepoKayit): Promise<boolean> {
+    return this.kayitlarla(sohbetId, async (h) => {
+      if (h.has(m.mesaj_id)) {
+        // Yeniden gelen mesaj onaylanmamıştı: program, satır diske işlenmeden kapanmış olabilir.
+        this.islenmeyen.add(sohbetId);
+        return false;
+      }
+      await this.ekle(sohbetId, h, { k: 'm', m });
+      h.set(m.mesaj_id, m);
+      return true;
+    });
   }
 
-  async durum(sohbetId: number, mesajId: string, durum: MesajDurumu): Promise<boolean> {
-    const m = (await this.yukle(sohbetId)).get(mesajId);
-    if (!m || !ilerlerMi(m.durum, durum)) return false;
-    m.durum = durum;
-    await this.ekle(sohbetId, { k: 'd', mesaj_id: mesajId, durum });
-    return true;
+  durum(sohbetId: number, mesajId: string, durum: MesajDurumu): Promise<boolean> {
+    return this.kayitlarla(sohbetId, async (h) => {
+      const m = h.get(mesajId);
+      if (!m || !ilerlerMi(m.durum, durum)) return false;
+      await this.ekle(sohbetId, h, { k: 'd', mesaj_id: mesajId, durum });
+      m.durum = durum;
+      return true;
+    });
   }
 
   /**
    * Gruba gönderdiğim mesajın bir üyedeki durumu (ulaştı / okudu); yalnızca ileri gider.
    * Mesaj benim değilse ya da değişiklik yoksa undefined, varsa bütün üyelerin durumu.
    */
-  async uyeDurum(sohbetId: number, mesajId: string, uyeId: number, durum: 'teslim' | 'okundu'): Promise<UyeDurumlari | undefined> {
-    const m = (await this.yukle(sohbetId)).get(mesajId);
-    const eski = m?.uyeler?.[uyeId];
-    if (!m || m.yon !== 'giden' || eski === durum || eski === 'okundu') return undefined;
-    m.uyeler = { ...m.uyeler, [uyeId]: durum };
-    await this.ekle(sohbetId, { k: 'u', mesaj_id: mesajId, kim: String(uyeId), durum });
-    return m.uyeler;
+  uyeDurum(sohbetId: number, mesajId: string, uyeId: number, durum: 'teslim' | 'okundu'): Promise<UyeDurumlari | undefined> {
+    return this.kayitlarla(sohbetId, async (h) => {
+      const m = h.get(mesajId);
+      const eski = m?.uyeler?.[uyeId];
+      if (!m || m.yon !== 'giden' || eski === durum || eski === 'okundu') return undefined;
+      await this.ekle(sohbetId, h, { k: 'u', mesaj_id: mesajId, kim: String(uyeId), durum });
+      return (m.uyeler = { ...m.uyeler, [uyeId]: durum });
+    });
   }
 
   /** Mesaja ifade bırakır/kaldırır; mesaj yoksa ya da değişiklik yoksa undefined, varsa yeni ifadeler. */
-  async ifade(sohbetId: number, mesajId: string, kim: string, ifade: string): Promise<Ifadeler | undefined> {
-    const m = (await this.yukle(sohbetId)).get(mesajId);
-    if (!m || m.yon === 'bilgi' || m.silindi || (m.ifadeler?.[kim] ?? '') === ifade) return undefined;
-    ifadeUygula(m, kim, ifade);
-    await this.ekle(sohbetId, { k: 'i', mesaj_id: mesajId, kim, ifade });
-    return m.ifadeler ?? {};
+  ifade(sohbetId: number, mesajId: string, kim: string, ifade: string): Promise<Ifadeler | undefined> {
+    return this.kayitlarla(sohbetId, async (h) => {
+      const m = h.get(mesajId);
+      if (!m || m.yon === 'bilgi' || m.silindi || (m.ifadeler?.[kim] ?? '') === ifade) return undefined;
+      await this.ekle(sohbetId, h, { k: 'i', mesaj_id: mesajId, kim, ifade });
+      ifadeUygula(m, kim, ifade);
+      return m.ifadeler ?? {};
+    });
   }
 
   /**
    * Metin mesajını düzenler. yon: düzenleyenin yazdığı mesajın bu cihazdaki yönü (kendi mesajım 'giden',
    * karşı tarafın mesajı 'gelen'); kimse başkasının mesajını değiştiremez. Değişiklik yoksa undefined.
    */
-  async duzenle(sohbetId: number, mesajId: string, yon: 'giden' | 'gelen', metin: string, zaman: string): Promise<DepoKayit | undefined> {
-    const m = (await this.yukle(sohbetId)).get(mesajId);
-    if (!m || m.yon !== yon || m.metin === metin || !duzenlemeUygula(m, metin, zaman)) return undefined;
-    await this.ekle(sohbetId, { k: 'e', mesaj_id: mesajId, metin, zaman });
-    return m;
+  duzenle(sohbetId: number, mesajId: string, yon: 'giden' | 'gelen', metin: string, zaman: string): Promise<DepoKayit | undefined> {
+    return this.kayitlarla(sohbetId, async (h) => {
+      const m = h.get(mesajId);
+      const yeni = m && { ...m };
+      if (!yeni || yeni.yon !== yon || yeni.metin === metin || !duzenlemeUygula(yeni, metin, zaman)) return undefined;
+      await this.ekle(sohbetId, h, { k: 'e', mesaj_id: mesajId, metin, zaman });
+      h.set(mesajId, yeni);
+      return yeni;
+    });
   }
 
   /** Mesajı yalnızca bu cihazdan siler (her mesaj, her zaman). Mesaj yoksa false. */
-  async mesajSil(sohbetId: number, mesajId: string): Promise<boolean> {
-    const h = await this.yukle(sohbetId);
-    if (!h.delete(mesajId)) return false;
-    await this.yenidenYaz(sohbetId, h);
-    return true;
+  mesajSil(sohbetId: number, mesajId: string): Promise<boolean> {
+    return this.kayitlarla(sohbetId, async (h) => {
+      const yeni = new Map(h);
+      if (!yeni.delete(mesajId)) return false;
+      await this.yenidenYaz(sohbetId, yeni);
+      return true;
+    });
   }
 
   /**
@@ -253,31 +321,38 @@ export class Gecmis {
    * yeniden gelirse kaydedilmez). Bu mesajı alıntılayan yanıtlardaki özet de silinir. yon: silen kişinin yazdığı mesajın
    * bu cihazdaki yönü; kimse başkasının mesajını silemez. Değişiklik yoksa false.
    */
-  async herkestenSil(sohbetId: number, mesajId: string, yon: 'giden' | 'gelen'): Promise<boolean> {
-    const h = await this.yukle(sohbetId);
-    const m = h.get(mesajId);
-    if (!m || m.yon !== yon || m.silindi) return false;
-    h.set(mesajId, { mesaj_id: m.mesaj_id, yon: m.yon, zaman: m.zaman, durum: m.durum, ...(m.gonderen !== undefined && { gonderen: m.gonderen }), silindi: true });
-    for (const [id, k] of h) if (k.yanit?.mesaj_id === mesajId && k.yanit.ozet) h.set(id, { ...k, yanit: { ...k.yanit, ozet: '' } });
-    await this.yenidenYaz(sohbetId, h);
-    return true;
+  herkestenSil(sohbetId: number, mesajId: string, yon: 'giden' | 'gelen'): Promise<boolean> {
+    return this.kayitlarla(sohbetId, async (h) => {
+      const m = h.get(mesajId);
+      if (!m || m.yon !== yon || m.silindi) return false;
+      const yeni = new Map(h);
+      yeni.set(mesajId, { mesaj_id: m.mesaj_id, yon: m.yon, zaman: m.zaman, durum: m.durum, ...(m.gonderen !== undefined && { gonderen: m.gonderen }), silindi: true });
+      for (const [id, k] of h) if (k.yanit?.mesaj_id === mesajId && k.yanit.ozet) yeni.set(id, { ...k, yanit: { ...k.yanit, ozet: '' } });
+      await this.yenidenYaz(sohbetId, yeni);
+      return true;
+    });
   }
 
   /** Sohbetteki en son mesaj mı (liste önizlemesi güncellensin mi). */
-  async sonMu(sohbetId: number, mesajId: string): Promise<boolean> {
-    let son: DepoKayit | undefined;
-    for (const m of (await this.yukle(sohbetId)).values()) if (m.yon !== 'bilgi' && (!son || m.zaman >= son.zaman)) son = m;
-    return son?.mesaj_id === mesajId;
+  sonMu(sohbetId: number, mesajId: string): Promise<boolean> {
+    return this.kayitlarla(sohbetId, (h) => {
+      let son: DepoKayit | undefined;
+      for (const m of h.values()) if (m.yon !== 'bilgi' && (!son || m.zaman >= son.zaman)) son = m;
+      return son?.mesaj_id === mesajId;
+    });
   }
 
-  async bul(sohbetId: number, mesajId: string): Promise<DepoKayit | undefined> {
-    return (await this.yukle(sohbetId)).get(mesajId);
+  bul(sohbetId: number, mesajId: string): Promise<DepoKayit | undefined> {
+    return this.kayitlarla(sohbetId, (h) => h.get(mesajId));
   }
 
   /** Bu kişiyle tüm yazışmayı bu cihazdan siler (karşı tarafın kopyası etkilenmez). */
-  async sil(sohbetId: number): Promise<void> {
-    this.onbellek.delete(sohbetId);
-    await this.sirayla(sohbetId, () => rm(this.yol(sohbetId), { force: true }));
+  sil(sohbetId: number): Promise<void> {
+    return this.sirayla(sohbetId, async () => {
+      await rm(this.yol(sohbetId), { force: true });
+      this.bellek.delete(sohbetId);
+      this.islenmeyen.delete(sohbetId);
+    });
   }
 
   /** Geçmişi olan sohbetlerin kişi kimlikleri, en son yazışılan önce. */
@@ -310,17 +385,16 @@ export class Gecmis {
       if (!m) continue;
       const sohbetId = Number(m[1]);
       // Şu an okunamayan sohbet oturumun açılmasını engellemez: bekleyen mesajı sonraki açılışta gönderilir.
-      const kayitlar = await this.yukle(sohbetId).catch(yutVeKaydet(`geçmiş okunamadı (${sohbetId})`));
-      for (const kayit of kayitlar?.values() ?? [])
-        if (kayit.yon === 'giden' && (kayit.durum === 'gonderiliyor' || kayit.durum === 'bekliyor')) sonuc.push({ sohbetId, kayit });
+      await this.kayitlarla(sohbetId, (h) => {
+        for (const kayit of h.values())
+          if (kayit.yon === 'giden' && (kayit.durum === 'gonderiliyor' || kayit.durum === 'bekliyor')) sonuc.push({ sohbetId, kayit });
+      }).catch(yutVeKaydet(`geçmiş okunamadı (${sohbetId})`));
     }
     return sonuc.sort((a, b) => zamanSirasi(a.kayit, b.kayit));
   }
 
   /** Okundu bildirimi gönderilmemiş gelen mesajlar. */
-  async okunmamislar(sohbetId: number): Promise<string[]> {
-    return [...(await this.yukle(sohbetId)).values()]
-      .filter((m) => m.yon === 'gelen' && m.durum !== 'okundu')
-      .map((m) => m.mesaj_id);
+  okunmamislar(sohbetId: number): Promise<string[]> {
+    return this.kayitlarla(sohbetId, (h) => [...h.values()].filter((m) => m.yon === 'gelen' && m.durum !== 'okundu').map((m) => m.mesaj_id));
   }
 }

@@ -75,6 +75,8 @@ interface Durum {
   sonraki_onanahtar: number;
   oturum: Record<string, string>;
   kimlikler: Record<string, string>;
+  /** Çözülmüş ama işi bitmemiş zarfların içeriği (zarf kimliği → metin); bkz. SignalDepo.yarimSakla. */
+  yarim?: Record<string, string>;
 }
 
 /** Gönderilecek Signal mesajı: tür (PreKey / Whisper) ve gövde. */
@@ -151,6 +153,8 @@ export class SignalDepo {
 
   /** `tekYazmayla` sürerken yazmalar ertelenir; `kirli` en az bir yazma istendiğini gösterir. */
   private ertelenen: { kirli: boolean } | null = null;
+  /** Son yazma başarısız oldu: diskteki durum eskidir, sonraki parti değişiklik yapmasa da yeniden yazar. */
+  private diskEski = false;
 
   /**
    * İçindeki işlemlerin (birçok cihaza şifreleme, oturum kurma) durumunu sonda bir kez diske yazar. Yazma başarısız
@@ -163,7 +167,7 @@ export class SignalDepo {
       return await f();
     } finally {
       this.ertelenen = null;
-      if (e.kirli) await this.kaydet();
+      if (e.kirli || this.diskEski) await this.kaydet();
     }
   }
 
@@ -174,7 +178,16 @@ export class SignalDepo {
     }
     const veri = yerelSifrele(JSON.stringify(this.d), this.anahtar);
     // Başarısız bir yazma sonrakileri engellemez: her yazma tüm durumu taşır, sıradaki eksik kalanı da diske işler.
-    this.kaydediliyor = this.kaydediliyor.catch(() => {}).then(() => atomikYaz(this.yol, veri));
+    this.kaydediliyor = this.kaydediliyor
+      .catch(() => {})
+      .then(() => atomikYaz(this.yol, veri))
+      .then(
+        () => void (this.diskEski = false),
+        (e: unknown) => {
+          this.diskEski = true;
+          throw e;
+        },
+      );
     return this.kaydediliyor;
   }
 
@@ -195,6 +208,26 @@ export class SignalDepo {
     const l = this.onanahtarUret(adet);
     await this.kaydet();
     return l;
+  }
+
+  /**
+   * Çözülen içeriği işi bitene (`yarimSil`) dek saklar. Signal durumu ilerlediği için aynı zarf ikinci kez çözülemez;
+   * içerik işlenemezse (ör. geçmiş dosyası kilitli, disk dolu) sonraki deneme buradan sürer. Durumla aynı dosyada, onunla
+   * birlikte yazılır ki biri diskteyken öteki eksik kalmasın.
+   */
+  async yarimSakla(zarfId: number, icerik: string) {
+    (this.d.yarim ??= {})[zarfId] = icerik;
+    await this.kaydet();
+  }
+
+  yarimAl(zarfId: number): string | undefined {
+    return this.d.yarim?.[zarfId];
+  }
+
+  async yarimSil(zarfId: number) {
+    if (this.yarimAl(zarfId) === undefined) return;
+    delete this.d.yarim![zarfId];
+    await this.kaydet();
   }
 
   oturumVar(kullaniciId: number, cihazId: number): boolean {

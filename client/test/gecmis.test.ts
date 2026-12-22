@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ilerlerMi } from '../src/main/gecmis';
 
@@ -165,6 +166,116 @@ describe('geçmiş dosyası', async () => {
     // Hiç yazışılmamış sohbet (dosya yok) boş listedir.
     expect(await g.liste(8)).toEqual([]);
     await rm(dizin, { recursive: true, force: true });
+  });
+
+  it('yazılamayan mesaj kaydedilmiş sayılmaz: bellekte de kalmaz, ikinci denemede yazılır', async () => {
+    await hazir;
+    const { mkdir, rename } = await import('node:fs/promises');
+    const dizin = await mkdtemp(join(tmpdir(), 'sydv-gecmis-'));
+    const anahtar = yerelAnahtarUret();
+    const g = new Gecmis(dizin, anahtar);
+    const m = (id: string) => ({ mesaj_id: id, yon: 'gelen' as const, zaman: new Date().toISOString(), durum: 'gonderildi' as const, metin: id });
+    await g.kaydet(7, m('ilk'));
+    // Dosyanın yerinde aynı adlı klasör: yazma hata verir.
+    const [asil, yedek] = [join(dizin, '7.log'), join(dizin, 'yedek')];
+    await rename(asil, yedek);
+    await mkdir(asil);
+    const yazma = g.kaydet(7, m('ikinci'));
+    // Yazma sürerken okuyan (ör. "okundu" bilgisini gönderen) henüz diskte olmayan mesajı görmez.
+    const okuma = g.okunmamislar(7);
+    await expect(yazma).rejects.toThrow();
+    expect(await okuma).toEqual(['ilk']);
+    await expect(g.durum(7, 'ilk', 'okundu')).rejects.toThrow();
+    await rm(asil, { recursive: true });
+    await rename(yedek, asil);
+    expect((await g.liste(7)).map((k) => [k.mesaj_id, k.durum])).toEqual([['ilk', 'gonderildi']]);
+    expect(await g.kaydet(7, m('ikinci'))).toBe(true);
+    expect(await g.durum(7, 'ilk', 'okundu')).toBe(true);
+    await g.diskeIsle();
+    expect((await new Gecmis(dizin, anahtar).liste(7)).map((k) => [k.mesaj_id, k.durum])).toEqual([
+      ['ilk', 'okundu'],
+      ['ikinci', 'gonderildi'],
+    ]);
+    await rm(dizin, { recursive: true, force: true });
+  });
+
+  it('elektrik kesintisinden kalan yarım satır yalnızca kendini götürür: sonraki kayıt ona yapışmaz', async () => {
+    await hazir;
+    const { readFile, truncate } = await import('node:fs/promises');
+    const dizin = await mkdtemp(join(tmpdir(), 'sydv-gecmis-'));
+    const anahtar = yerelAnahtarUret();
+    const m = (id: string) => ({ mesaj_id: id, yon: 'gelen' as const, zaman: new Date().toISOString(), durum: 'gonderildi' as const, metin: id });
+    const g = new Gecmis(dizin, anahtar);
+    for (const id of ['sağlam', 'yarım']) await g.kaydet(7, m(id));
+    const yol = join(dizin, '7.log');
+    await truncate(yol, (await readFile(yol)).length - 20);
+    const g2 = new Gecmis(dizin, anahtar);
+    expect((await g2.liste(7)).map((k) => k.mesaj_id)).toEqual(['sağlam']);
+    await g2.kaydet(7, m('sonraki'));
+    expect((await new Gecmis(dizin, anahtar).liste(7)).map((k) => k.mesaj_id)).toEqual(['sağlam', 'sonraki']);
+    await rm(dizin, { recursive: true, force: true });
+  });
+
+  it('eklenen kayıtlar istenince diske işlenir; bu arada silinen sohbet engel olmaz', async () => {
+    await hazir;
+    const dizin = await mkdtemp(join(tmpdir(), 'sydv-gecmis-'));
+    const g = new Gecmis(dizin, yerelAnahtarUret());
+    const bekleyen = (g as unknown as { islenmeyen: Set<number> }).islenmeyen;
+    const m = { mesaj_id: 'x', yon: 'gelen' as const, zaman: new Date().toISOString(), durum: 'gonderildi' as const, metin: 'x' };
+    await g.kaydet(3, m);
+    await g.kaydet(-4, m);
+    expect([...bekleyen]).toEqual([3, -4]);
+    await g.sil(3);
+    expect(await g.diskeIsle()).toEqual(new Set());
+    expect([...bekleyen]).toEqual([]);
+    await rm(dizin, { recursive: true, force: true });
+  });
+
+  it('diske işlenemeyen sohbet ötekileri bekletmez; dosyası dışarıdan kaldırılan sohbet bellekteki haliyle yeniden yazılır', async () => {
+    await hazir;
+    const { chmod } = await import('node:fs/promises');
+    const dizin = await mkdtemp(join(tmpdir(), 'sydv-gecmis-'));
+    const anahtar = yerelAnahtarUret();
+    const g = new Gecmis(dizin, anahtar);
+    const bekleyen = (g as unknown as { islenmeyen: Set<number> }).islenmeyen;
+    const m = (id: string) => ({ mesaj_id: id, yon: 'gelen' as const, zaman: new Date().toISOString(), durum: 'gonderildi' as const, metin: id });
+    for (const id of ['x', 'y']) for (const sohbet of [3, 4, 5]) await g.kaydet(sohbet, m(id));
+    // 3: salt okunur, yazmak için açılamaz. 4: dosya yok.
+    await chmod(join(dizin, '3.log'), 0o444);
+    await rm(join(dizin, '4.log'));
+    expect(await g.diskeIsle()).toEqual(new Set([3]));
+    expect([...bekleyen]).toEqual([3]);
+    await chmod(join(dizin, '3.log'), 0o666);
+    expect(await g.diskeIsle()).toEqual(new Set());
+    // Dosya iki mesaj arasında kaldırılırsa da öncekiler gitmez.
+    await rm(join(dizin, '5.log'));
+    await g.kaydet(5, m('z'));
+    const g2 = new Gecmis(dizin, anahtar);
+    for (const sohbet of [3, 4]) expect((await g2.liste(sohbet)).map((k) => k.mesaj_id)).toEqual(['x', 'y']);
+    expect((await g2.liste(5)).map((k) => k.mesaj_id)).toEqual(['x', 'y', 'z']);
+    // Yeniden gelen (onaylanmamış) mesaj kayıtlıysa da dosyası diske işlenir.
+    expect(await g2.kaydet(5, m('z'))).toBe(false);
+    expect([...(g2 as unknown as { islenmeyen: Set<number> }).islenmeyen]).toEqual([5]);
+    await rm(dizin, { recursive: true, force: true });
+  });
+
+  it('hesap kaldırılınca süren iş silinen geçmişi yeniden oluşturmaz', async () => {
+    await hazir;
+    const { chmod } = await import('node:fs/promises');
+    const dizin = await mkdtemp(join(tmpdir(), 'sydv-gecmis-'));
+    const g = new Gecmis(dizin, yerelAnahtarUret());
+    const m = (id: string) => ({ mesaj_id: id, yon: 'gelen' as const, zaman: new Date().toISOString(), durum: 'gonderildi' as const, metin: id });
+    await g.kaydet(3, m('x'));
+    // Dosya açılamazken diske işleme bekler; o sırada hesap kaldırılır.
+    await chmod(join(dizin, '3.log'), 0o444);
+    const isleme = g.diskeIsle();
+    await new Promise((r) => setTimeout(r, 60));
+    g.kapat();
+    await chmod(join(dizin, '3.log'), 0o666);
+    await rm(dizin, { recursive: true, force: true });
+    expect(await isleme).toEqual(new Set([3]));
+    await expect(g.kaydet(3, m('y'))).rejects.toThrow();
+    expect(existsSync(dizin)).toBe(false);
   });
 
   it('mesaj silme: yalnızca kendi yönündeki mesaj herkesten silinir, silinen içerik diskte kalmaz, aynı mesaj geri gelmez', async () => {
