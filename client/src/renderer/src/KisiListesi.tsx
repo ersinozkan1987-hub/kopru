@@ -145,7 +145,8 @@ export function KisiListesi({ liste, islem, benId }: { liste: Liste; islem: Isle
 }
 
 /**
- * Vakıf grubu, üyesi olduğum serbest gruplar ve çoklu sohbetler; altında "Yeni grup kur".
+ * Vakıf grubu, üyesi olduğum serbest gruplar ve çoklu sohbetler. "Yeni grup" düğmesi başlıkta durur: listede bir sohbet
+ * kadar yer tutmaz, bölüm kapalıyken de görünür.
  * `ustte`: "Okunmamış" bölümünde gösterilen sohbetler; burada yinelenmez.
  */
 function GrupBolumu({ liste, ustte, islem, benId }: { liste: Liste; ustte: Set<number>; islem: Islem; benId: number }) {
@@ -158,37 +159,40 @@ function GrupBolumu({ liste, ustte, islem, benId }: { liste: Liste; ustte: Set<n
   );
   const eskiler = liste.eskiGruplar.filter((g) => !ustte.has(grupSohbeti(g.id)));
   return (
-    <Grup baslik="Gruplar" sayi={gorunen.length + eskiler.length}>
-      {gorunen.map((g) => {
-        const id = grupSohbeti(g.id);
-        return (
-          <GrupSatiri
-            key={g.id}
-            grup={g}
-            okunmamis={liste.okunmamis[id]}
-            ozet={liste.ozetler[id]}
-            sohbetVar={liste.sohbetler.includes(id)}
-            sessiz={liste.sessiz.includes(id)}
-            islem={islem}
-            benId={benId}
-          />
-        );
-      })}
-      {/* Üyesi olmadığım ama yazışması bu bilgisayarda duran gruplar: okunur, yazılamaz; kullanıcı silene dek durur. */}
-      {eskiler.map((g) => {
-        const id = grupSohbeti(g.id);
-        return <GrupSatiri key={g.id} grup={g} eski okunmamis={liste.okunmamis[id]} ozet={liste.ozetler[id]} sohbetVar sessiz={false} islem={islem} benId={benId} />;
-      })}
-      <button className="satir tiklanir grup-yeni" onClick={() => setYeni(true)}>
-        <span className="avatar" style={{ width: 42, height: 42 }}>
-          <span className="avatar-yuz grup-yuz arti">
-            <Ikon ad="arti" boyut={20} />
-          </span>
-        </span>
-        <span className="satir-ad">Yeni grup kur</span>
-      </button>
+    <>
+      <Grup
+        baslik="Gruplar"
+        sayi={gorunen.length + eskiler.length}
+        ek={
+          <button className="dugme ikincil kucuk" title="Yeni grup kur" onClick={() => setYeni(true)}>
+            <Ikon ad="arti" boyut={14} /> Yeni grup
+          </button>
+        }
+      >
+        {gorunen.map((g) => {
+          const id = grupSohbeti(g.id);
+          return (
+            <GrupSatiri
+              key={g.id}
+              grup={g}
+              okunmamis={liste.okunmamis[id]}
+              ozet={liste.ozetler[id]}
+              sohbetVar={liste.sohbetler.includes(id)}
+              sessiz={liste.sessiz.includes(id)}
+              islem={islem}
+              benId={benId}
+            />
+          );
+        })}
+        {/* Üyesi olmadığım ama yazışması bu bilgisayarda duran gruplar: okunur, yazılamaz; kullanıcı silene dek durur. */}
+        {eskiler.map((g) => {
+          const id = grupSohbeti(g.id);
+          return <GrupSatiri key={g.id} grup={g} eski okunmamis={liste.okunmamis[id]} ozet={liste.ozetler[id]} sohbetVar sessiz={false} islem={islem} benId={benId} />;
+        })}
+      </Grup>
+      {/* Bölümün dışında: bölüm kapalıyken de açılır. */}
       {yeni && <YeniGrup benId={benId} oneri={liste.kisiler.filter((k) => k.id !== benId)} kapat={kapat} />}
-    </Grup>
+    </>
   );
 }
 

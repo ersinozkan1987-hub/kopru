@@ -34,7 +34,7 @@ describe('geçmiş aktarım paketi', () => {
     await eski.kaydet(7, { mesaj_id: 'a', yon: 'gelen', zaman: z(1), durum: 'gonderildi', metin: 'Merhaba' });
     await eski.kaydet(7, { mesaj_id: 'b', yon: 'giden', zaman: z(2), durum: 'gonderildi', metin: 'Selam' });
     await eski.durum(7, 'b', 'okundu');
-    await eski.ifade(7, 'a', 'ben', '👍');
+    await eski.ifade(7, 'a', 'ben', '👍', z(3));
     await eski.duzenle(7, 'b', 'giden', 'Selamlar', z(3));
     await eski.kaydet(7, { mesaj_id: 'c', yon: 'giden', zaman: z(4), durum: 'gonderiliyor', metin: 'Yolda' });
     const dosyali: DepoKayit = {

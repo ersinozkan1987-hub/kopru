@@ -277,6 +277,27 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     await a.c.mesaj.ifadeBirak(bId, yanit.kayit.mesaj_id, '👍');
     const ifade = await b.olay('mesaj_ifade', (o) => o.mesaj_id === yanit.kayit.mesaj_id);
     expect(ifade.ifadeler).toEqual({ karsi: '👍' });
+
+    // Listede son hareket ifadedir: iki tarafta da kimin bıraktığı yazar; sıra, saat ve okunmamış sayısı değişmez.
+    const satir = (i: Istemci, id: number) => i.c.kisiListesi().ozetler[id];
+    const okunmamis = b.c.kisiListesi().okunmamis[aId];
+    expect(satir(a, bId)).toMatchObject({ metin: 'Siz 👍 bıraktınız: ve aleyküm selam', giden: false });
+    await bekle(() => satir(b, aId)?.metin === `${a.c.ben!.ad} 👍 bıraktı: ve aleyküm selam`, 'ifade satırı');
+    expect(satir(b, aId)!.zaman).toBe((await b.c.mesaj.gecmis(aId)).at(-1)!.zaman);
+    expect(b.c.kisiListesi().okunmamis[aId]).toBe(okunmamis);
+
+    // İfade kaldırılınca satır son mesaja döner.
+    await a.c.mesaj.ifadeBirak(bId, yanit.kayit.mesaj_id, '');
+    expect(satir(a, bId)).toMatchObject({ metin: 've aleyküm selam', giden: false });
+    await bekle(() => satir(b, aId)?.metin === 've aleyküm selam' && satir(b, aId)!.giden, 'ifadesiz satır');
+
+    // Yeni mesaj ifadenin yerini alır.
+    await a.c.mesaj.ifadeBirak(bId, yanit.kayit.mesaj_id, '❤️');
+    await b.olay('mesaj_ifade', (o) => o.ifadeler.karsi === '❤️');
+    await b.c.mesaj.mesajGonder(aId, 'sağ olun');
+    await a.olay('mesaj', (o) => o.kayit.metin === 'sağ olun');
+    expect(satir(b, aId)).toMatchObject({ metin: 'sağ olun', giden: true });
+    expect(satir(a, bId)).toMatchObject({ metin: 'sağ olun', giden: false });
   });
 
   it('dosya şifreli gider, alıcıda aynı içerikle açılır', async () => {
@@ -395,6 +416,9 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     await a.olay('mesaj_durum', (o) => o.kisi_id === -g.id && o.mesaj_id === gelen.kayit.mesaj_id && o.durum === 'teslim');
     await b.c.mesaj.okundu(-g.id);
     await a.olay('mesaj_durum', (o) => o.kisi_id === -g.id && o.mesaj_id === gelen.kayit.mesaj_id && o.durum === 'okundu');
+
+    await b.c.mesaj.ifadeBirak(-g.id, gelen.kayit.mesaj_id, '👍');
+    await bekle(() => a.c.kisiListesi().ozetler[-g.id]?.metin === `${b.c.ben!.ad} 👍 bıraktı: ekibe duyuru`, 'grupta ifade satırı');
   });
 
   it('çoklu sohbete her üye kişi ekler; eklenen yalnızca sonraki mesajları alır', async () => {
@@ -472,7 +496,7 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     await hazir(b2);
     await b2.olay('mesaj', (o) => o.kayit.metin === 'yokken yazdım');
     const gecmis = await b2.c.mesaj.gecmis(aId);
-    expect(gecmis.map((m) => m.metin ?? m.dosya?.ad)).toEqual(['selam', 've aleyküm selam', 'rapor.txt', 'yokken yazdım']);
+    expect(gecmis.map((m) => m.metin ?? m.dosya?.ad)).toEqual(['selam', 've aleyküm selam', 'sağ olun', 'rapor.txt', 'yokken yazdım']);
     b = b2;
   });
 
@@ -570,7 +594,7 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     await bekle(() => a.c.mesaj.anahtarlar.cihazlar(aId)?.length === 2, 'onaylayan yeni cihazı öğrendi');
     expect(a.c.mesaj.anahtarlar.yeniCihazlar()).toEqual([]);
     expect(a.bildirimler).not.toContain('Yeni bilgisayar');
-    expect((await a2.c.mesaj.gecmis(bId)).map((m) => m.metin ?? m.dosya?.ad)).toEqual(['selam', 've aleyküm selam', 'rapor.txt', 'yokken yazdım']);
+    expect((await a2.c.mesaj.gecmis(bId)).map((m) => m.metin ?? m.dosya?.ad)).toEqual(['selam', 've aleyküm selam', 'sağ olun', 'rapor.txt', 'yokken yazdım']);
 
     // Burak, Ayşe'nin yeni cihazını öğrenir (sohbete bilgi satırı düşer) ve mesajı iki cihaza da şifreler.
     await b.olay('mesaj', (o) => o.kayit.yon === 'bilgi' && o.kisi_id === aId);

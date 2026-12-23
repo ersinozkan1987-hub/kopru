@@ -73,7 +73,7 @@ const LISTE: KisiListesi = {
     [-2]: { metin: 'Zeynep: Toplantı notlarını ekledim.', zaman: once(18), giden: false },
     [-3]: { metin: 'Elif: Ben hazırlıyorum, öğleden sonra gönderirim.', zaman: once(6), giden: false },
     4: { metin: 'Dosyayı gönderdim, bakabilir misiniz?', zaman: once(35), giden: false },
-    3: { metin: 'Tamamdır.', zaman: once(60 * 26), giden: false },
+    3: { metin: 'Siz 🙏 bıraktınız: Tamamdır.', zaman: once(60 * 26), giden: false },
   },
   tumu: [],
   // Vakıf grubu sessizde: bildirim gelmez, okunmamış sayısı gri görünür.

@@ -79,15 +79,52 @@ describe('geçmiş dosyası', async () => {
     const dizin = await mkdtemp(join(tmpdir(), 'sydv-gecmis-'));
     const k = yerelAnahtarUret();
     const g = new Gecmis(dizin, k);
-    await g.kaydet(3, { mesaj_id: 'm', yon: 'gelen', zaman: new Date().toISOString(), durum: 'gonderildi', metin: 'a' });
-    expect(await g.ifade(3, 'm', 'ben', '👍')).toEqual({ ben: '👍' });
-    expect(await g.ifade(3, 'm', 'ben', '👍')).toBeUndefined(); // değişiklik yok
-    expect(await g.ifade(3, 'm', 'karsi', '❤️')).toEqual({ ben: '👍', karsi: '❤️' });
-    expect(await g.ifade(3, 'm', 'ben', '')).toEqual({ karsi: '❤️' });
-    expect(await g.ifade(3, 'yok', 'ben', '👍')).toBeUndefined();
+    const z = (dk: number) => new Date(Date.UTC(2026, 0, 1, 10, dk)).toISOString();
+    await g.kaydet(3, { mesaj_id: 'm', yon: 'gelen', zaman: z(0), durum: 'gonderildi', metin: 'a' });
+    expect(await g.ifade(3, 'm', 'ben', '👍', z(1))).toEqual({ ben: '👍' });
+    expect(await g.ifade(3, 'm', 'ben', '👍', z(1))).toBeUndefined(); // değişiklik yok
+    expect(await g.ifade(3, 'm', 'karsi', '❤️', z(1))).toEqual({ ben: '👍', karsi: '❤️' });
+    expect(await g.ifade(3, 'm', 'ben', '', z(1))).toEqual({ karsi: '❤️' });
+    expect(await g.ifade(3, 'yok', 'ben', '👍', z(1))).toBeUndefined();
     expect((await new Gecmis(dizin, k).liste(3))[0].ifadeler).toEqual({ karsi: '❤️' });
-    await g.ifade(3, 'm', 'karsi', '');
+    await g.ifade(3, 'm', 'karsi', '', z(1));
     expect((await new Gecmis(dizin, k).liste(3))[0].ifadeler).toBeUndefined();
+    await rm(dizin, { recursive: true, force: true });
+  });
+
+  it('sohbetin sonu: son mesajdan sonra bırakılan son ifade; yeni mesaj, kaldırma ve silme onu düşürür, yeniden açılınca korunur', async () => {
+    await hazir;
+    const dizin = await mkdtemp(join(tmpdir(), 'sydv-gecmis-'));
+    const k = yerelAnahtarUret();
+    const g = new Gecmis(dizin, k);
+    const z = (dk: number) => new Date(Date.UTC(2026, 0, 1, 10, dk)).toISOString();
+    const sonu = async (x = g) => {
+      const s = await x.sonu(3);
+      return s && [s.mesaj.mesaj_id, s.ifade && [s.ifade.mesaj.mesaj_id, s.ifade.kim, s.ifade.ifade]];
+    };
+    expect(await sonu()).toBeUndefined();
+    await g.kaydet(3, { mesaj_id: 'bilgi', yon: 'bilgi', zaman: z(9), durum: 'gonderildi', metin: 'Grubu siz kurdunuz' });
+    expect(await sonu()).toBeUndefined();
+    await g.kaydet(3, { mesaj_id: 'a', yon: 'giden', zaman: z(10), durum: 'gonderildi', metin: 'ilk' });
+    await g.kaydet(3, { mesaj_id: 'b', yon: 'gelen', zaman: z(20), durum: 'gonderildi', metin: 'ikinci' });
+    expect(await sonu()).toEqual(['b', undefined]);
+    // Bu bilgisayarın saati geri: ifade, görülen son mesajdan önce sayılmaz.
+    await g.ifade(3, 'b', 'ben', '🙏', z(15));
+    expect(await sonu()).toEqual(['b', ['b', 'ben', '🙏']]);
+    // Eski bir mesaja sonradan bırakılan ifade de son harekettir; başka alan yeniden yazılırken (silme) korunur.
+    await g.ifade(3, 'a', '7', '👍', z(25));
+    expect(await sonu()).toEqual(['b', ['a', '7', '👍']]);
+    expect(await sonu(new Gecmis(dizin, k))).toEqual(['b', ['a', '7', '👍']]);
+    await g.kaydet(3, { mesaj_id: 'c', yon: 'gelen', zaman: z(26), durum: 'gonderildi', metin: 'üçüncü' });
+    expect(await sonu()).toEqual(['c', undefined]);
+    await g.mesajSil(3, 'c');
+    expect(await sonu(new Gecmis(dizin, k))).toEqual(['b', ['a', '7', '👍']]);
+    // Kaldırılınca bir önceki ifade, o da kaldırılınca son mesaj kalır.
+    await g.ifade(3, 'a', '7', '', z(27));
+    expect(await sonu()).toEqual(['b', ['b', 'ben', '🙏']]);
+    await g.ifade(3, 'b', 'ben', '', z(28));
+    expect(await sonu()).toEqual(['b', undefined]);
+    expect((await g.liste(3)).some((m) => 'ifade_zaman' in m)).toBe(false);
     await rm(dizin, { recursive: true, force: true });
   });
 
@@ -109,7 +146,7 @@ describe('geçmiş dosyası', async () => {
     expect(await g.duzenle(3, 'benim', 'giden', 'merhaba', z(5))).toBeUndefined(); // değişiklik yok
     expect(await g.duzenle(3, 'benim', 'giden', 'eski', z(3))).toBeUndefined(); // geç gelen eski düzenleme
     expect((await g.duzenle(3, 'onun', 'gelen', 'selam!', z(6)))?.duzenlendi).toBe(z(6));
-    expect(await g.sonMu(3, 'dosya')).toBe(true);
+    expect((await g.sonu(3))?.mesaj.mesaj_id).toBe('dosya');
     const l = await new Gecmis(dizin, k).liste(3);
     expect(l.map((m) => [m.metin, m.duzenlendi])).toEqual([
       ['merhaba', z(4)],
@@ -310,7 +347,7 @@ describe('geçmiş dosyası', async () => {
     expect(silindi).toBe(true);
     expect(await g.mesajSil(3, 'c')).toBe(false);
     // Silinene ifade bırakılmaz; aynı mesaj yeniden gelse de kaydedilmez.
-    expect(await g.ifade(3, 'a', 'karsi', '❤️')).toBeUndefined();
+    expect(await g.ifade(3, 'a', 'karsi', '❤️', new Date().toISOString())).toBeUndefined();
     expect(await g.kaydet(3, { mesaj_id: 'a', yon: 'giden', zaman: z(0), durum: 'teslim', metin: 'geri geldi' })).toBe(false);
 
     expect(await new Gecmis(dizin, k).liste(3)).toEqual([

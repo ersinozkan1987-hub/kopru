@@ -444,7 +444,8 @@ html:has(.karsilama), body:has(.karsilama), html:has(.giris-adim), body:has(.gir
 .grup-baslik:hover { color: var(--yazi); }
 .grup-baslik-satir { display: flex; align-items: flex-end; gap: 6px; }
 .grup-baslik-satir .grup-baslik { flex: 1; }
-.grup-baslik-satir .hepsine-yaz { flex: none; height: 28px; margin-bottom: 2px; padding: 0 10px; font-size: 12px; gap: 5px; }
+/* Başlıktaki küçük düğme: ünvandakilerin hepsine yaz, yeni grup. */
+.grup-baslik-satir > .dugme { flex: none; height: 28px; margin-bottom: 2px; padding: 0 10px; font-size: 12px; gap: 5px; }
 .grup-baslik .sayi { letter-spacing: 0; text-transform: none; font-weight: 500; display: inline-flex; align-items: center; gap: 4px; }
 .grup-baslik .ikon { transition: transform 0.15s; }
 .grup-baslik.kapali .ikon { transform: rotate(-90deg); }
@@ -936,8 +937,6 @@ select.girdi:invalid { color: var(--pasif); }
 .avatar-yuz.grup-yuz { background: var(--vurgu-golge); color: var(--vurgu-koyu); display: flex; align-items: center; justify-content: center; }
 .avatar-yuz.grup-yuz.coklu { background: #e0e7ff; color: #3730a3; }
 .coklu-uyari { color: #3730a3; }
-.avatar-yuz.grup-yuz.arti { background: transparent; border: 1.5px dashed var(--cizgi-koyu); color: var(--soluk); }
-.satir.grup-yeni { width: 100%; border: 0; background: transparent; text-align: left; font: inherit; color: var(--yazi-2); }
 .grup-kisi-liste { display: flex; flex-direction: column; max-height: 190px; overflow-y: auto; margin: 0 -4px; }
 .grup-kisi-liste.uzun { max-height: 260px; }
 .grup-kisi-liste button.satir { width: 100%; border: 0; background: transparent; text-align: left; font: inherit; color: inherit; }

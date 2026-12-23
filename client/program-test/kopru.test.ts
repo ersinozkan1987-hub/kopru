@@ -114,6 +114,14 @@ describe('lisans bildirimi', () => {
   });
 });
 
+/** Mesajın üzerindeki "İfade bırak" düğmesinden hazır ifadelerden birini seçer (`ifade`: düğmenin adı). */
+async function ifadeBirak(s: Page, metin: string, ifade: string) {
+  const satir = s.locator('.balon-satir', { hasText: metin }).last();
+  await satir.hover();
+  await satir.getByRole('button', { name: 'İfade bırak' }).click();
+  await s.getByRole('menuitem', { name: ifade }).click();
+}
+
 /** Sayfanın penceresinin boyutu: [genişlik, yükseklik]. */
 const pencereBoyutu = (p: Program, s: Page) =>
   p.app.evaluate(({ BrowserWindow }, adres) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === adres)?.getSize(), s.url());
@@ -135,6 +143,17 @@ describe('mesajlaşma', () => {
     await burakinSohbeti.locator('.balon.gelen', { hasText: 'Dosya hazır mı?' }).waitFor();
     await mesajYaz(burakinSohbeti, 'Hazır, gönderiyorum');
     await ayseninSohbeti.locator('.balon.gelen', { hasText: 'Hazır, gönderiyorum' }).waitFor();
+  });
+
+  it('son mesajdan sonra bırakılan ifade iki tarafın listesinde de yazar', async () => {
+    await ifadeBirak(ayseninSohbeti, 'Hazır, gönderiyorum', 'Teşekkürler');
+    await kisiSatiri(ayse, 'Burak DENEME').locator('.alt-yazi', { hasText: 'Siz 🙏 bıraktınız: Hazır, gönderiyorum' }).waitFor();
+    await kisiSatiri(burak, 'Ayşe DENEME').locator('.alt-yazi', { hasText: 'Ayşe 🙏 bıraktı: Hazır, gönderiyorum' }).waitFor();
+    await deneGorseli(ayse.ana, 'liste-ifade-birakan');
+    await deneGorseli(burak.ana, 'liste-ifade-alan');
+    // Aynı ifadeye yeniden basmak onu kaldırır: satır son mesaja döner.
+    await ifadeBirak(ayseninSohbeti, 'Hazır, gönderiyorum', 'Teşekkürler');
+    await kisiSatiri(burak, 'Ayşe DENEME').locator('.alt-yazi', { hasText: 'Siz: Hazır, gönderiyorum' }).waitFor();
   });
 
   it('mesajdaki adres bağlantı olur: tıklanınca varsayılan tarayıcıda açılır, sohbet penceresi olduğu yerde kalır', async () => {
@@ -1221,6 +1240,8 @@ describe('yeniden başlatma', () => {
   beforeAll(async () => {
     await durumSec(ayse, 'cevrimici');
     await kisiDurumu(burak, 'Ayşe DENEME', 'cevrimici');
+    await mesajYaz(ayseninSohbeti, 'Kapanmadan önceki son mesaj');
+    await ifadeBirak(ayseninSohbeti, 'Kapanmadan önceki son mesaj', 'Beğen');
     // Ekran kilitlenir (kendiliğinden Dışarıda), bilgisayar bu hâlde kapatılır ve yeniden açılır.
     await ayse.ekraniKilitle();
     await kisiDurumu(burak, 'Ayşe DENEME', 'disarida');
@@ -1233,6 +1254,7 @@ describe('yeniden başlatma', () => {
 
   it('yeniden açılan program aynı hesapla, PIN ile açılır ve eski yazışmayı gösterir', async () => {
     await ayse.ana.locator('.profil-ad', { hasText: 'Ayşe DENEME' }).waitFor();
+    await kisiSatiri(ayse, 'Burak DENEME').locator('.alt-yazi', { hasText: 'Siz 👍 bıraktınız: Kapanmadan önceki son mesaj' }).waitFor();
     const sohbet = await sohbetAc(ayse, 'Burak DENEME');
     await sohbet.locator('.balon.gelen', { hasText: 'Hazır, gönderiyorum' }).waitFor();
     // Kapanmadan önce verilen boyut ("mesajlaşma") yeni açılışta da geçerlidir.

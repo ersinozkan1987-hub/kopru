@@ -103,7 +103,7 @@ export function HepsineYaz({ vakif, unvan, kisiler, benId }: { vakif: string; un
   };
   return (
     <>
-      <button className="dugme ikincil kucuk hepsine-yaz" title={`${unvan} ünvanındaki herkesle çoklu sohbet açar`} onClick={() => setSor(true)}>
+      <button className="dugme ikincil kucuk" title={`${unvan} ünvanındaki herkesle çoklu sohbet açar`} onClick={() => setSor(true)}>
         <Ikon ad="mesaj" boyut={14} /> Hepsine yaz
       </button>
       {sor && (

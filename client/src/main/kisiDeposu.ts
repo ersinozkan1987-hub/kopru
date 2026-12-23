@@ -1,12 +1,12 @@
 import { grupMu, sohbetGrubu, type Durum, type Grup, type Kisi, type ListeKisi } from '@sydv/shared';
 import type { GecmisKayit, KisiListesi, SohbetOzeti } from '../ortak';
+import type { SohbetSonu } from './gecmis';
 
-/** Kişi listesinde gösterilen son mesaj özeti. */
-const ozet = (m: GecmisKayit): SohbetOzeti => ({
-  metin: m.silindi ? 'Bu mesaj silindi' : m.dosya ? `Dosya: ${m.dosya.ad}` : (m.metin ?? '').replace(/\s+/g, ' ').slice(0, 120),
-  zaman: m.zaman,
-  giden: m.yon === 'giden',
-});
+const mesajYazisi = (m: GecmisKayit) =>
+  m.silindi ? 'Bu mesaj silindi' : m.dosya ? `Dosya: ${m.dosya.ad}` : (m.metin ?? '').replace(/\s+/g, ' ').slice(0, 120);
+
+/** Listedeki satırın kaynağı: son mesaj ve ondan sonra bırakılmış ifade. İfadeyi bırakanın adı liste verilirken yazılır. */
+type Ozet = SohbetOzeti & { ifade?: { kim: string; ifade: string; metin: string } };
 
 /**
  * Ana penceredeki listenin durumu: bilinen kişiler (favoriler, sohbet edilenler, "Tüm kullanıcılar"),
@@ -24,7 +24,7 @@ export class KisiDeposu {
   private sohbetler: number[] = [];
   /** Geçici "Tüm kullanıcılar" listesi. */
   private tumu: number[] = [];
-  private ozetler = new Map<number, SohbetOzeti>();
+  private ozetler = new Map<number, Ozet>();
   private okunmamis = new Map<number, number>();
 
   liste(): Omit<KisiListesi, 'sessiz'> {
@@ -34,7 +34,7 @@ export class KisiDeposu {
       eskiGruplar: this.eskiGruplar(),
       sohbetler: this.sohbetler,
       okunmamis: Object.fromEntries(this.okunmamis),
-      ozetler: Object.fromEntries(this.ozetler),
+      ozetler: Object.fromEntries([...this.ozetler].map(([id, o]) => [id, this.satir(id, o)])),
       tumu: this.tumu,
     };
   }
@@ -106,15 +106,32 @@ export class KisiDeposu {
     return true;
   }
 
-  /** Son mesaj yoksa (hepsi silindi) özet kalkar. */
-  ozetAyarla(id: number, son: GecmisKayit | undefined) {
-    if (son) this.ozetler.set(id, ozet(son));
-    else this.ozetler.delete(id);
+  /** Son mesaj yoksa (hepsi silindi) özet kalkar. Zaman hep son mesajındır: ifade sohbetin listedeki sırasını değiştirmez. */
+  ozetAyarla(id: number, son: SohbetSonu | undefined) {
+    if (!son) return void this.ozetler.delete(id);
+    const { mesaj, ifade } = son;
+    this.ozetler.set(id, {
+      metin: mesajYazisi(mesaj),
+      zaman: mesaj.zaman,
+      giden: mesaj.yon === 'giden',
+      ...(ifade && { ifade: { kim: ifade.kim, ifade: ifade.ifade, metin: mesajYazisi(ifade.mesaj) } }),
+    });
+  }
+
+  private satir(id: number, { ifade, ...son }: Ozet): SohbetOzeti {
+    if (!ifade) return son;
+    const birakan = ifade.kim === 'ben' ? undefined : (this.kisiler.get(ifade.kim === 'karsi' ? id : Number(ifade.kim))?.ad ?? 'Bir üye');
+    return { metin: `${birakan ? `${birakan} ${ifade.ifade} bıraktı` : `Siz ${ifade.ifade} bıraktınız`}: ${ifade.metin}`, zaman: son.zaman, giden: false };
+  }
+
+  /** Satırında ifadesi yazan ama adı henüz bilinmeyen grup üyeleri. */
+  adsizlar(): number[] {
+    return [...this.ozetler.values()].map((o) => Number(o.ifade?.kim)).filter((id) => id > 0 && !this.kisiler.has(id));
   }
 
   /** Sohbet en üste alınır (son mesaj verilirse özeti de güncellenir). */
   sohbeteEkle(id: number, son?: GecmisKayit) {
-    if (son) this.ozetAyarla(id, son);
+    if (son) this.ozetAyarla(id, { mesaj: son });
     if (this.sohbetler[0] !== id) this.sohbetler = [id, ...this.sohbetler.filter((x) => x !== id)];
   }
 

@@ -665,13 +665,15 @@ export class Mesajlasma {
         await this.duzenlemeyiUygula(sohbetId, i.hedef_mesaj_id, kendi ? 'giden' : 'gelen', i.metin, zaman);
       },
       ifade: async (i) => {
-        const ifadeler = await g.ifade(sohbetId, i.hedef_mesaj_id, kendi ? 'ben' : grupta ? String(gonderen) : 'karsi', i.ifade);
+        const ifadeler = await g.ifade(sohbetId, i.hedef_mesaj_id, kendi ? 'ben' : grupta ? String(gonderen) : 'karsi', i.ifade, zaman);
         if (!ifadeler) return;
         this.b.yay({ t: 'mesaj_ifade', kisi_id: sohbetId, mesaj_id: i.hedef_mesaj_id, ifadeler });
+        // Grupta bırakanın adı listedeki satırda ve bildirimde yazar.
+        const kisi = kendi ? undefined : grupta ? await this.b.kisiyiTani(gonderen) : this.kisiler.get(sohbetId);
+        await this.ozetiTazele(sohbetId);
         // Karşı taraf benim mesajıma ifade bıraktıysa haber verilir (okunmamış sayılmaz).
         const hedef = await g.bul(sohbetId, i.hedef_mesaj_id);
         if (kendi || !i.ifade || hedef?.yon !== 'giden' || this.b.ondeki() === sohbetId || this.sessiz(sohbetId)) return;
-        const kisi = grupta ? await this.b.kisiyiTani(gonderen) : this.kisiler.get(sohbetId);
         const ad = kisi ? `${kisi.ad} ${kisi.soyad}` : '';
         this.b.bildirim({
           sohbetId,
@@ -699,21 +701,22 @@ export class Mesajlasma {
     for (const id of mesajIdler) if ((await this.g.bul(sohbetId, id))?.yon === yon) await this.durumGuncelle(sohbetId, id, durum);
   }
 
-  /** Silinen mesaj pencerelere bildirilir; listedeki özet sohbetin kalan son mesajına göre yeniden kurulur. */
-  private async silmeyiDuyur(sohbetId: number, mesajId: string, herkesten: boolean) {
-    this.b.yay({ t: 'mesaj_silindi', kisi_id: sohbetId, mesaj_id: mesajId, herkesten });
-    this.kisiler.ozetAyarla(sohbetId, (await this.g.liste(sohbetId)).filter((m) => m.yon !== 'bilgi').at(-1));
+  /** Listedeki satır sohbetin son hareketine göre yeniden kurulur (silme, düzenleme, ifade). */
+  private async ozetiTazele(sohbetId: number) {
+    this.kisiler.ozetAyarla(sohbetId, await this.g.sonu(sohbetId));
     this.b.kisileriYay();
   }
 
+  /** Silinen mesaj pencerelere ve listeye bildirilir. */
+  private async silmeyiDuyur(sohbetId: number, mesajId: string, herkesten: boolean) {
+    this.b.yay({ t: 'mesaj_silindi', kisi_id: sohbetId, mesaj_id: mesajId, herkesten });
+    await this.ozetiTazele(sohbetId);
+  }
+
   private async duzenlemeyiUygula(sohbetId: number, mesajId: string, yon: 'giden' | 'gelen', metin: string, zaman: string): Promise<boolean> {
-    const m = await this.g.duzenle(sohbetId, mesajId, yon, metin, zaman);
-    if (!m) return false;
+    if (!(await this.g.duzenle(sohbetId, mesajId, yon, metin, zaman))) return false;
     this.b.yay({ t: 'mesaj_duzenle', kisi_id: sohbetId, mesaj_id: mesajId, metin, duzenlendi: zaman });
-    if (await this.g.sonMu(sohbetId, mesajId)) {
-      this.kisiler.ozetAyarla(sohbetId, m);
-      this.b.kisileriYay();
-    }
+    await this.ozetiTazele(sohbetId);
     return true;
   }
 
@@ -992,10 +995,12 @@ export class Mesajlasma {
   /** Mesaja ifade bırakır (boş ifade kaldırır); karşı tarafa ve kendi diğer cihazlarıma gider. */
   async ifadeBirak(sohbetId: number, mesajId: string, ifade: string) {
     this.kendisiDegil(sohbetId);
-    const ifadeler = await this.g.ifade(sohbetId, mesajId, 'ben', ifade);
+    const i = this.icerikOlustur(sohbetId, { tur: 'ifade', hedef_mesaj_id: mesajId, ifade });
+    const ifadeler = await this.g.ifade(sohbetId, mesajId, 'ben', ifade, i.zaman);
     if (!ifadeler) return;
     this.b.yay({ t: 'mesaj_ifade', kisi_id: sohbetId, mesaj_id: mesajId, ifadeler });
-    void this.hat.gonder(sohbetId, this.icerikOlustur(sohbetId, { tur: 'ifade', hedef_mesaj_id: mesajId, ifade }));
+    void this.hat.gonder(sohbetId, i);
+    await this.ozetiTazele(sohbetId);
   }
 
   /** Kendi metin mesajımı düzenler; karşı tarafa ve kendi diğer cihazlarıma gider. */

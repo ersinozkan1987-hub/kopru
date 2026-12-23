@@ -7,10 +7,23 @@ import { atomikYaz, kilitliyseYineDene } from './atomik';
 import { gunluk, yutVeKaydet } from './gunluk';
 import { yerelCoz, yerelSifrele } from './kripto';
 
-/** `duzenleme`: mesajın kaç kez düzenlendiği (bkz. DUZENLEME_UST). */
-export type DepoKayit = GecmisKayit & { dosya_gizli?: { anahtar: string; sha256: string }; duzenleme?: number };
+/**
+ * `duzenleme`: mesajın kaç kez düzenlendiği (bkz. DUZENLEME_UST). `ifade_zaman`: duran ifadelerin bırakıldığı an (kim →
+ * zaman); 0.1.99'a kadar bırakılanlarda yoktur.
+ */
+export type DepoKayit = GecmisKayit & {
+  dosya_gizli?: { anahtar: string; sha256: string };
+  duzenleme?: number;
+  ifade_zaman?: Record<string, string>;
+};
 
-const disari = ({ dosya_gizli: _, duzenleme: __, ...m }: DepoKayit): GecmisKayit => m;
+const disari = ({ dosya_gizli: _, duzenleme: __, ifade_zaman: ___, ...m }: DepoKayit): GecmisKayit => m;
+
+/** Sohbetin son hareketi: son mesaj ve ondan sonra bırakılmış bir ifade varsa o (kim: Ifadeler'deki anahtar). */
+export interface SohbetSonu {
+  mesaj: DepoKayit;
+  ifade?: { mesaj: DepoKayit; kim: string; ifade: string };
+}
 
 /**
  * Bir mesaj en çok bu kadar kez düzenlenir. Her düzenleme kayıt dosyasına bir satır ekler ve bildirim çıkarmaz:
@@ -21,7 +34,7 @@ export const DUZENLEME_UST = 50;
 type Satir =
   | { k: 'm'; m: DepoKayit }
   | { k: 'd'; mesaj_id: string; durum: MesajDurumu }
-  | { k: 'i'; mesaj_id: string; kim: string; ifade: string }
+  | { k: 'i'; mesaj_id: string; kim: string; ifade: string; zaman?: string }
   | { k: 'e'; mesaj_id: string; metin: string; zaman: string }
   | { k: 'u'; mesaj_id: string; kim: string; durum: 'teslim' | 'okundu' };
 
@@ -35,12 +48,24 @@ function duzenlemeUygula(m: DepoKayit, metin: string, zaman: string): boolean {
 }
 
 /** Boş ifade kaldırmadır; hiç ifade kalmazsa alan silinir. */
-function ifadeUygula(m: DepoKayit, kim: string, ifade: string) {
+function ifadeUygula(m: DepoKayit, kim: string, ifade: string, zaman?: string) {
   const yeni: Ifadeler = { ...m.ifadeler };
+  const zamanlar = { ...m.ifade_zaman };
   if (ifade) yeni[kim] = ifade;
   else delete yeni[kim];
+  if (ifade && zaman) zamanlar[kim] = zaman;
+  else delete zamanlar[kim];
   if (Object.keys(yeni).length) m.ifadeler = yeni;
   else delete m.ifadeler;
+  if (Object.keys(zamanlar).length) m.ifade_zaman = zamanlar;
+  else delete m.ifade_zaman;
+}
+
+/** Bilgi satırları ("grubu kurdu" gibi) mesaj sayılmaz. */
+function sonMesaj(h: Map<string, DepoKayit>): DepoKayit | undefined {
+  let son: DepoKayit | undefined;
+  for (const m of h.values()) if (m.yon !== 'bilgi' && (!son || m.zaman >= son.zaman)) son = m;
+  return son;
 }
 
 const SON = 500;
@@ -155,7 +180,7 @@ export class Gecmis {
         else {
           const m = harita.get(x.mesaj_id);
           if (m && x.k === 'd') m.durum = x.durum;
-          else if (m && x.k === 'i') ifadeUygula(m, x.kim, x.ifade);
+          else if (m && x.k === 'i') ifadeUygula(m, x.kim, x.ifade, x.zaman);
           else if (m && x.k === 'e') duzenlemeUygula(m, x.metin, x.zaman);
           else if (m && x.k === 'u') m.uyeler = { ...m.uyeler, [x.kim]: x.durum };
         }
@@ -280,13 +305,18 @@ export class Gecmis {
     });
   }
 
-  /** Mesaja ifade bırakır/kaldırır; mesaj yoksa ya da değişiklik yoksa undefined, varsa yeni ifadeler. */
-  ifade(sohbetId: number, mesajId: string, kim: string, ifade: string): Promise<Ifadeler | undefined> {
+  /**
+   * Mesaja ifade bırakır/kaldırır; mesaj yoksa ya da değişiklik yoksa undefined, varsa yeni ifadeler. Gelen mesajın zamanı
+   * sunucunun, benim ifademinki bu bilgisayarın saatidir: saat geriyse ifade, görülen son mesajdan önce bırakılmış sayılmaz.
+   */
+  ifade(sohbetId: number, mesajId: string, kim: string, ifade: string, zaman: string): Promise<Ifadeler | undefined> {
     return this.kayitlarla(sohbetId, async (h) => {
       const m = h.get(mesajId);
       if (!m || m.yon === 'bilgi' || m.silindi || (m.ifadeler?.[kim] ?? '') === ifade) return undefined;
-      await this.ekle(sohbetId, h, { k: 'i', mesaj_id: mesajId, kim, ifade });
-      ifadeUygula(m, kim, ifade);
+      const son = sonMesaj(h)?.zaman ?? zaman;
+      const an = son > zaman ? son : zaman;
+      await this.ekle(sohbetId, h, { k: 'i', mesaj_id: mesajId, kim, ifade, zaman: an });
+      ifadeUygula(m, kim, ifade, an);
       return m.ifadeler ?? {};
     });
   }
@@ -333,12 +363,20 @@ export class Gecmis {
     });
   }
 
-  /** Sohbetteki en son mesaj mı (liste önizlemesi güncellensin mi). */
-  sonMu(sohbetId: number, mesajId: string): Promise<boolean> {
+  /** Sohbetin son hareketi (listedeki satır bundan kurulur); sohbette mesaj yoksa undefined. */
+  sonu(sohbetId: number): Promise<SohbetSonu | undefined> {
     return this.kayitlarla(sohbetId, (h) => {
-      let son: DepoKayit | undefined;
-      for (const m of h.values()) if (m.yon !== 'bilgi' && (!son || m.zaman >= son.zaman)) son = m;
-      return son?.mesaj_id === mesajId;
+      const mesaj = sonMesaj(h);
+      if (!mesaj) return undefined;
+      let an = mesaj.zaman;
+      let ifade: SohbetSonu['ifade'];
+      for (const m of h.values())
+        for (const [kim, zaman] of Object.entries(m.ifade_zaman ?? {}))
+          if (zaman >= an && m.ifadeler?.[kim]) {
+            an = zaman;
+            ifade = { mesaj: m, kim, ifade: m.ifadeler[kim] };
+          }
+      return { mesaj, ...(ifade && { ifade }) };
     });
   }
 

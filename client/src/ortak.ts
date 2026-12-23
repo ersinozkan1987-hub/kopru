@@ -221,9 +221,12 @@ export interface KilitBilgisi {
   kaldirma: KaldirmaBilgisi;
 }
 
+/** Listedeki satır: son mesaj ya da ondan sonra bırakılmış ifade ("Siz 👍 bıraktınız: …"). */
 export interface SohbetOzeti {
   metin: string;
+  /** Son mesajın zamanı. */
   zaman: string;
+  /** Satır benim mesajım: başına "Siz:" yazılır. */
   giden: boolean;
 }
 
