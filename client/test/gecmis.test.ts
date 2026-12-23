@@ -298,7 +298,7 @@ describe('geçmiş dosyası', async () => {
 
   it('hesap kaldırılınca süren iş silinen geçmişi yeniden oluşturmaz', async () => {
     await hazir;
-    const { chmod } = await import('node:fs/promises');
+    const { chmod, rename } = await import('node:fs/promises');
     const dizin = await mkdtemp(join(tmpdir(), 'sydv-gecmis-'));
     const g = new Gecmis(dizin, yerelAnahtarUret());
     const m = (id: string) => ({ mesaj_id: id, yon: 'gelen' as const, zaman: new Date().toISOString(), durum: 'gonderildi' as const, metin: id });
@@ -308,11 +308,14 @@ describe('geçmiş dosyası', async () => {
     const isleme = g.diskeIsle();
     await new Promise((r) => setTimeout(r, 60));
     g.kapat();
-    await chmod(join(dizin, '3.log'), 0o666);
-    await rm(dizin, { recursive: true, force: true });
+    // Klasör tek adımda ortadan kalkar: dosya önce yazılabilir yapılsaydı, silinmeden denenen işleme başarılı olurdu.
+    const silinen = `${dizin}-silinen`;
+    await rename(dizin, silinen);
     expect(await isleme).toEqual(new Set([3]));
     await expect(g.kaydet(3, m('y'))).rejects.toThrow();
     expect(existsSync(dizin)).toBe(false);
+    await chmod(join(silinen, '3.log'), 0o666);
+    await rm(silinen, { recursive: true, force: true });
   });
 
   it('mesaj silme: yalnızca kendi yönündeki mesaj herkesten silinir, silinen içerik diskte kalmaz, aynı mesaj geri gelmez', async () => {

@@ -162,12 +162,13 @@ export class Ag extends EventEmitter<{
   }
 
   indir(dosyaId: string, hedef: string): Promise<void> {
-    return this.akisAl(`/api/dosya/${dosyaId}`, hedef, 'Dosya indirilemedi (30 günden eski dosyalar silinir)');
+    return this.akisAl(`/api/dosya/${dosyaId}`, hedef, 'Dosya indirilemedi; biraz sonra yeniden deneyin', 'Dosya sunucuda artık yok (30 gün dolmuş ya da gönderen silmiş)');
   }
 
-  private async akisAl(uc: string, hedef: string, hata: string): Promise<void> {
+  /** `yok`: sunucu dosyanın bulunmadığını söylerse (404) gösterilen metin. */
+  private async akisAl(uc: string, hedef: string, hata: string, yok = hata): Promise<void> {
     const r = await this.getir(uc);
-    if (!r.ok || !r.body) throw new AgHatasi(hata, r.status);
+    if (!r.ok || !r.body) throw new AgHatasi(r.status === 404 ? yok : hata, r.status);
     await pipeline(Readable.fromWeb(r.body as import('node:stream/web').ReadableStream), createWriteStream(hedef));
   }
 

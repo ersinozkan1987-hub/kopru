@@ -751,9 +751,15 @@ export class Mesajlasma {
     this.b.kisileriYay();
   }
 
-  /** Gelen metin ya da dosya: geçmişe yazılır, listeye eklenir, gerekirse bildirim çıkar. `zaman`: zarfın sunucuya ulaştığı an. */
-  private async gelenKaydet(sohbetId: number, kendi: boolean, i: Icerik, zaman: string, alanlar: Partial<DepoKayit>, bildirimMetni: string) {
+  /**
+   * Gelen metin ya da dosya: geçmişe yazılır, listeye eklenir, gerekirse bildirim çıkar. `sunucuda`: zarfın sunucuya
+   * ulaştığı an; başkasının mesajında zaman budur (gönderenin bildirdiğine güvenilmez). Öteki bilgisayarımda yazdığım
+   * mesaj orada yazıldığı anla durur: alıcısını beklemiş mesaj iki bilgisayarımda farklı saatle görünmesin. Sunucuya
+   * ulaştığı andan sonrası olamaz: oradaki saat ileriyse sunucunun zamanı geçerlidir.
+   */
+  private async gelenKaydet(sohbetId: number, kendi: boolean, i: Icerik, sunucuda: string, alanlar: Partial<DepoKayit>, bildirimMetni: string) {
     const grupta = grupMu(sohbetId);
+    const zaman = kendi && Date.parse(i.zaman) < Date.parse(sunucuda) ? i.zaman : sunucuda;
     const kayit: DepoKayit = {
       mesaj_id: i.mesaj_id,
       yon: kendi ? 'giden' : 'gelen',

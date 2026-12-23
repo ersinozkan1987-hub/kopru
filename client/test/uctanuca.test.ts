@@ -661,6 +661,16 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     expect(await readFile(hedef, 'utf8')).toBe('eski içerik');
   });
 
+  it('sunucuda olmayan dosya indirilirken neden yalnızca süreye bağlanmaz: gönderen silmiş de olabilir', async () => {
+    const [aId, bId] = [a.c.ben!.id, b.c.ben!.id];
+    const kaynak = join(a.dizin, 'yok-olan.txt');
+    await writeFile(kaynak, 'içerik');
+    await a.c.mesaj.dosyaGonder(bId, kaynak);
+    const m = await b.olay('mesaj', (o) => o.kayit.dosya?.ad === 'yok-olan.txt');
+    await db.query('DELETE FROM dosya WHERE id = $1', [m.kayit.dosya!.dosya_id]);
+    await expect(b.c.mesaj.dosyaKaydet(aId, m.kayit.mesaj_id, join(b.dizin, 'yok.txt'))).rejects.toThrow('Dosya sunucuda artık yok (30 gün dolmuş ya da gönderen silmiş)');
+  });
+
   it('herkesten silme alıcıya ve kendi diğer bilgisayarıma ulaşır; dosyanın sunucudaki kopyası hemen silinir', async () => {
     const [aId, bId] = [a.c.ben!.id, b.c.ben!.id];
     // Ayşe'nin yeni cihaz testinde açılan ikinci bilgisayarı.
@@ -1505,6 +1515,60 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
       const g3 = await yenidenGir();
       await g3.olay('mesaj', (o) => o.kayit.mesaj_id === ikinci && o.kayit.metin === 'kapanmadan önce');
       await bekle(async () => (await durum(a, ikinci)) === 'teslim', 'yeniden açılıştan sonra bekleyen mesaj teslim edildi');
+    },
+  );
+
+  it(
+    'bilgisayarı kalmayan kişiyle sohbette silme, ifade ve okundu öteki bilgisayarıma ulaşır; bekleyen mesaj iki bilgisayarımda aynı saatle durur',
+    { timeout: 60_000 },
+    async () => {
+      const g = await uye(81, 'Oya');
+      const h = await uye(82, 'Sedat', true);
+      const [gId, hId] = [g.c.ben!.id, h.c.ben!.id];
+      const g2 = await istemci();
+      await g2.c.katil({ tc: tc(81), ad: 'Oya', soyad: 'Deneme', unvan: 'Büro Görevlisi', vakif_id: vakifId });
+      const istek = await bekle(async () => (await g.c.sunucu.cihazIstekleri())[0], 'cihaz isteği');
+      expect(await g.c.cihazOnayla(istek.id, false, PIN)).toEqual({ ok: true });
+      await bekle(() => g2.c.asama === 'pin_olustur', 'onay');
+      await g2.c.pinOlustur(PIN);
+      await hazir(g2);
+      await bekle(() => g.c.mesaj.anahtarlar.cihazlar(gId)?.length === 2, 'ikinci bilgisayar bilindi');
+
+      const kaynak = join(g.dizin, 'ekran.txt');
+      await writeFile(kaynak, 'ekran görüntüsü');
+      await g.c.mesaj.dosyaGonder(hId, kaynak);
+      const dosya = await g2.olay('mesaj', (o) => o.kayit.dosya?.ad === 'ekran.txt');
+      await h.olay('mesaj', (o) => o.kayit.mesaj_id === dosya.kayit.mesaj_id);
+      await h.c.mesaj.mesajGonder(gId, 'tamamdır');
+      const gelen = await g.olay('mesaj', (o) => o.kayit.metin === 'tamamdır');
+      await g2.olay('mesaj', (o) => o.kayit.metin === 'tamamdır');
+      const okunmamis = (i: Istemci) => i.c.kisiListesi().okunmamis[hId] ?? 0;
+      expect(okunmamis(g2)).toBe(1);
+
+      // Sedat hesabını tek bilgisayarından kaldırır; Oya dosyayı ondan sonra herkesten siler.
+      await h.c.kaldir();
+      await g.olay('bilgisayar', (o) => o.kisi_id === hId && !o.var);
+      await g.c.mesaj.okundu(hId);
+      await g.c.mesaj.ifadeBirak(hId, gelen.kayit.mesaj_id, '👍');
+      await g.c.mesaj.herkestenSil(hId, dosya.kayit.mesaj_id);
+      await g2.olay('mesaj_silindi', (o) => o.mesaj_id === dosya.kayit.mesaj_id && o.herkesten);
+      await g2.olay('mesaj_ifade', (o) => o.mesaj_id === gelen.kayit.mesaj_id && o.ifadeler.ben === '👍');
+      await bekle(() => okunmamis(g2) === 0, 'okundu öteki bilgisayarda da işlendi');
+      expect((await g2.c.mesaj.gecmis(hId)).find((m) => m.mesaj_id === dosya.kayit.mesaj_id)).toMatchObject({ yon: 'giden', silindi: true });
+
+      // Yazılan mesaj yazıldığı bilgisayarda bekler; Sedat girince gider ve öteki bilgisayarda da yazıldığı saatle durur.
+      await g.c.mesaj.mesajGonder(hId, 'sizi bekledi');
+      const bekleyen = (await g.c.mesaj.gecmis(hId)).find((m) => m.metin === 'sizi bekledi')!;
+      expect(bekleyen.durum).toBe('bekliyor');
+      const h2 = await istemci();
+      await h2.c.katil({ tc: tc(82), ad: 'Sedat', soyad: 'Deneme', unvan: 'Büro Görevlisi', kod: await davet(true) });
+      await h2.c.pinOlustur(PIN);
+      await hazir(h2);
+      const ulasan = await h2.olay('mesaj', (o) => o.kayit.mesaj_id === bekleyen.mesaj_id);
+      const oteki = await g2.olay('mesaj', (o) => o.kayit.mesaj_id === bekleyen.mesaj_id);
+      expect(oteki.kayit.zaman).toBe(bekleyen.zaman);
+      // Alıcıda zaman sunucununkidir: gönderenin bildirdiğine güvenilmez.
+      expect(ulasan.kayit.zaman > bekleyen.zaman).toBe(true);
     },
   );
 

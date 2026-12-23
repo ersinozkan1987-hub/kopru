@@ -143,16 +143,19 @@ export class MesajHatti {
     if (kayitli(b.icerik)) await this.sonucuYaz(b.sohbetId, mesajId, 'hata');
   }
 
+  /** Cihazı olmayan alıcıyı bekleyen içerik: yazılan mesaj ve onun düzenlemesi. Ötekilerin alıcının yeni cihazında karşılığı yoktur. */
+  private aliciyiBekler(i: Icerik) {
+    return kayitli(i) || (i.tur === 'duzenle' && !!this.bekleyen.get(i.hedef_mesaj_id)?.aliciYok);
+  }
+
   /**
    * Alıcının (grupta diğer üyelerin) hiç cihazı yok: mesaj kimse için şifrelenemez, sunucuda da bekleyemez. Kullanıcının
    * yazdığı mesaj kuyrukta "bekliyor" olarak kalır; alıcı giriş yapınca (`alicilariDene`), bağlantı yeniden kurulunca ya
-   * da program açılınca gönderilir. Bekleyen mesajın düzenlemesi de onunla bekler ve ardından gider. Diğer içeriklerin
-   * (okundu, ifade, silme) alıcının yeni cihazında karşılığı yoktur; süresi dolan mesaj gibi bırakılırlar.
+   * da program açılınca gönderilir. Bekleyen mesajın düzenlemesi de onunla bekler ve ardından gider (bkz. aliciyiBekler).
    */
   private async aliciyiBekle(mesajId: string, b: Bekleyen) {
     const i = b.icerik;
-    const bekler = kayitli(i) || (i.tur === 'duzenle' && !!this.bekleyen.get(i.hedef_mesaj_id)?.aliciYok);
-    if (!bekler || Date.now() - Date.parse(i.zaman) > ALICI_BEKLEME_MS) return this.birak(mesajId, b);
+    if (Date.now() - Date.parse(i.zaman) > ALICI_BEKLEME_MS) return this.birak(mesajId, b);
     b.aliciYok = true;
     if (kayitli(i)) await this.b.durumGuncelle(b.sohbetId, mesajId, 'bekliyor');
   }
@@ -204,8 +207,9 @@ export class MesajHatti {
 
   /**
    * Bağlantı yoksa sessizce bekler (bağlanınca denenir); anahtar ya da oturum o an alınamadıysa bir süre sonra yeniden
-   * denenir. Alıcının hiç cihazı yoksa mesaj alıcıyı bekler (bkz. aliciyiBekle); alıcı kendi hesabımsa beklemez,
-   * "gönderilemedi" olur. `sorulan`: bu toplu denemede cihaz listesi yeniden sorulmuş sohbetler.
+   * denenir. Alıcının hiç cihazı yoksa mesaj alıcıyı bekler (bkz. aliciyiBekle); silme, ifade, okundu ve gitmiş mesajın
+   * düzenlemesi beklemez, yalnızca kendi öteki cihazlarıma gider. Alıcı kendi hesabımsa mesaj "gönderilemedi" olur.
+   * `sorulan`: bu toplu denemede cihaz listesi yeniden sorulmuş sohbetler.
    */
   dene(mesajId: string, sorulan = new Set<number>(), hatayiDondur = false): Promise<void> {
     return this.b.sirala('gönderim', () =>
@@ -241,11 +245,11 @@ export class MesajHatti {
     // hepsine gider.
     const kendime = i.tur === 'gecmis' || i.tur === 'gecmis_iste' || i.tur === 'hatirlatici';
     if (!kendime && !alici) return this.sonraDene();
-    if (!kendime && !alici!.some((c) => c.kullanici_id !== ben.kullanici_id)) {
-      // Kendi hesabıma adresli içeriği okuyabilecek başka kimse hiç olmayacak: beklemez. Aşağıdaki "yalnızca kendi
-      // cihazlarıma gidecekse gönderilmez" kuralına takılır; bırakılmazsa sonsuza dek yeniden denenir.
-      return b.sohbetId === ben.kullanici_id ? this.birak(mesajId, b) : this.aliciyiBekle(mesajId, b);
-    }
+    const alicisiz = !kendime && !alici!.some((c) => c.kullanici_id !== ben.kullanici_id);
+    // Kendi hesabıma adresli içeriği okuyabilecek başka kimse hiç olmayacak: beklemez, bırakılır (yoksa sonsuza dek
+    // yeniden denenirdi).
+    if (alicisiz && b.sohbetId === ben.kullanici_id) return this.birak(mesajId, b);
+    if (alicisiz && this.aliciyiBekler(i)) return this.aliciyiBekle(mesajId, b);
     // Alıcı giriş yaptı: mesaj artık onu değil, gönderimi bekliyor.
     if (b.aliciYok) {
       b.aliciYok = false;
@@ -258,8 +262,9 @@ export class MesajHatti {
       : yalnizAliciya
         ? alici!
         : [...alici!, ...digerCihazlarim];
-    // Öteki bilgisayarım kalmadıysa hatırlatıcı değişikliği beklemez: sonradan eklenen bilgisayar hepsini geçmişle alır.
-    if (hedefler.length === 0) return i.tur === 'hatirlatici' ? this.birak(mesajId, b) : this.sonraDene();
+    // Öteki bilgisayarım yoksa ona gidecek değişiklik (hatırlatıcı; alıcının cihazı yokken silme, ifade…) beklemez:
+    // sonradan eklenen bilgisayar hepsini geçmişle alır.
+    if (hedefler.length === 0) return i.tur === 'hatirlatici' || alicisiz ? this.birak(mesajId, b) : this.sonraDene();
 
     const metin = new TextEncoder().encode(JSON.stringify(b.icerik));
     const kopyalar: { cihaz_id: number; govde: string }[] = [];
@@ -280,8 +285,9 @@ export class MesajHatti {
         for (const p of paketler) await signal.oturumKur(kul, p, ben.kullanici_id, ben.cihaz_id).catch(yutVeKaydet('Signal oturumu kurma'));
       }
       const hazir = hedefler.filter((c) => signal.oturumVar(c.kullanici_id, c.cihaz_id));
-      // Yalnızca kendi cihazlarıma gidecekse gönderilmez: sunucu "gönderildi" der ama alıcıya hiçbir şey ulaşmaz.
-      if (!kendime && !hazir.some((c) => c.kullanici_id !== ben.kullanici_id)) return;
+      // Alıcının cihazı var ama oturumu kurulamadı: yalnızca kendi cihazlarıma gönderilmez, sunucu "gönderildi" der ama
+      // alıcıya hiçbir şey ulaşmazdı.
+      if (!kendime && !alicisiz && !hazir.some((c) => c.kullanici_id !== ben.kullanici_id)) return;
       for (const c of hazir) {
         const z = await signal.sifrele(metin, c.kullanici_id, c.cihaz_id, ben.kullanici_id, ben.cihaz_id);
         kopyalar.push({ cihaz_id: c.cihaz_id, govde: JSON.stringify(z) });

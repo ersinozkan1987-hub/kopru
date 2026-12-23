@@ -307,7 +307,7 @@ describe('MesajHatti (giden kuyruk)', () => {
     ]);
   });
 
-  it('cihazı olmayan alıcıyı yalnızca yazılan mesaj ve onun düzenlemesi bekler; okundu, ifade ve başka mesajın düzenlemesi bırakılır', async () => {
+  it('cihazı olmayan alıcıyı yalnızca yazılan mesaj ve onun düzenlemesi bekler; silme, okundu, ifade ve başka mesajın düzenlemesi kendi öteki cihazıma hemen gider', async () => {
     const { d, hat, bekle } = sahte();
     d.cihazlar[KARSI] = [];
     const i = metin();
@@ -316,8 +316,13 @@ describe('MesajHatti (giden kuyruk)', () => {
     const okundu = { ...metin(), tur: 'okundu', mesaj_idler: ['x'] } as Icerik;
     const ifade = { ...metin(), tur: 'ifade', hedef_mesaj_id: 'x', ifade: '👍' } as Icerik;
     const eskiDuzenleme = { ...metin(), tur: 'duzenle', hedef_mesaj_id: 'teslim-edilmis', metin: 'x' } as Icerik;
-    for (const x of [duzenleme, okundu, ifade, eskiDuzenleme]) await hat.gonder(KARSI, x);
-    expect([duzenleme, okundu, ifade, eskiDuzenleme].map((x) => hat.bekliyorMu(x.mesaj_id))).toEqual([true, false, false, false]);
+    const silme = { ...metin(), tur: 'sil', hedef_mesaj_id: 'teslim-edilmis' } as Icerik;
+    const kendime = [okundu, ifade, eskiDuzenleme, silme];
+    for (const x of [duzenleme, ...kendime]) await hat.gonder(KARSI, x);
+    expect(d.giden.map((z) => [z.mesaj_id, z.alici_kullanici_id, z.kopyalar.map((k) => k.cihaz_id)])).toEqual(kendime.map((x) => [x.mesaj_id, KARSI, [11]]));
+    for (const x of kendime) await hat.gonderildi(x.mesaj_id);
+    expect([duzenleme, ...kendime].map((x) => hat.bekliyorMu(x.mesaj_id))).toEqual([true, false, false, false, false]);
+    d.giden.length = 0;
     // Geçmişe yalnızca mesajın durumu yazılır.
     expect(d.durumlar).toEqual([[KARSI, i.mesaj_id, 'bekliyor']]);
     // Alıcı giriş yapınca önce mesaj, ardından düzenlemesi gider.
@@ -326,6 +331,21 @@ describe('MesajHatti (giden kuyruk)', () => {
     await bekle();
     await bekle();
     expect(d.giden.map((z) => z.mesaj_id)).toEqual([i.mesaj_id, duzenleme.mesaj_id]);
+  });
+
+  it('alıcının cihazı, benim de öteki cihazım yoksa silme bırakılır; teslim bilgisi kendi öteki cihazıma gitmez', async () => {
+    const { d, hat } = sahte();
+    d.cihazlar[KARSI] = [];
+    const teslim = { ...metin(), tur: 'teslim', mesaj_idler: ['x'] } as Icerik;
+    await hat.gonder(KARSI, teslim);
+    d.cihazlar[BEN.kullanici_id] = [{ kullanici_id: 1, cihaz_id: 10, kimlik_pub: 'a' }];
+    const { d: d2, hat: hat2 } = sahte();
+    d2.cihazlar[KARSI] = [];
+    d2.cihazlar[BEN.kullanici_id] = [{ kullanici_id: 1, cihaz_id: 10, kimlik_pub: 'a' }];
+    const silme = { ...metin(), tur: 'sil', hedef_mesaj_id: 'x' } as Icerik;
+    await hat2.gonder(KARSI, silme);
+    expect([hat.bekliyorMu(teslim.mesaj_id), hat2.bekliyorMu(silme.mesaj_id)]).toEqual([false, false]);
+    expect([d.giden, d2.giden, d2.zamanlayicilar]).toEqual([[], [], []]);
   });
 
   it('kendi hesabıma adresli içerik beklemez: "gönderilemedi" olur, anahtar paketi istenmez, yeniden denenmez', async () => {

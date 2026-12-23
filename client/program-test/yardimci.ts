@@ -89,6 +89,19 @@ export interface Program {
 
 const acikProgramlar = new Set<Program>();
 const dizinler = new Set<string>();
+/** Açılışı süren bir program: hangi adımda olduğu ve o adıma ne zaman girdiği. */
+interface Acilis {
+  adim: string;
+  zaman: number;
+  app?: ElectronApplication;
+}
+/**
+ * Açılışı henüz bitmemiş programlar (veri klasörüne göre). Açılışta takılan program `acikProgramlar`'a hiç girmez;
+ * tanı onu buradan yazar (hataDurumu).
+ */
+const acilanlar = new Map<string, Acilis>();
+/** Temizlik başladı: açılışı bundan sonra biten program hemen kapanır (yoksa süreci testlerden sonra açık kalırdı). */
+let temizleniyor = false;
 
 interface YanipSonme {
   /** Pencerenin sayfa adresi (`Page.url()` ile aynı). */
@@ -112,6 +125,17 @@ type AnaSurecDurumu = {
 export async function programAc(sunucu: Sunucu, dizin?: string, ayar: Record<string, string> = {}): Promise<Program> {
   dizin ??= await mkdtemp(join(tmpdir(), 'kopru-program-'));
   dizinler.add(dizin);
+  const acilis: Acilis = { adim: 'Electron başlatılıyor', zaman: Date.now() };
+  acilanlar.set(dizin, acilis);
+  try {
+    return await programiBaslat(sunucu, dizin, ayar, acilis);
+  } finally {
+    acilanlar.delete(dizin);
+  }
+}
+
+async function programiBaslat(sunucu: Sunucu, dizin: string, ayar: Record<string, string>, acilis: Acilis): Promise<Program> {
+  const adim = (ad: string) => Object.assign(acilis, { adim: ad, zaman: Date.now() });
   // Geliştirme ortamından kalan değişkenler programı başka sunucuya ya da profile yöneltmesin: sunucu yalnız deneme sunucusudur.
   const ortam = Object.fromEntries(
     Object.entries(process.env).filter(
@@ -122,7 +146,13 @@ export async function programAc(sunucu: Sunucu, dizin?: string, ayar: Record<str
     args: [ISTEMCI, `--user-data-dir=${dizin}`, '--mute-audio'],
     env: { ...ortam, ...ayar, SUNUCU_ADRESI: sunucu.adres },
   });
+  acilis.app = app;
+  if (temizleniyor) {
+    await app.close();
+    throw new Error('Testler bitti; açılışı geç biten program kapatıldı');
+  }
   // Program gerçekten bu klasörü kullanıyor olmalı: yoksa test, bu bilgisayardaki gerçek Köprü profiline yazardı.
+  adim('veri klasörü soruluyor');
   const kullanilan = await app.evaluate(({ app: a }) => a.getPath('userData'));
   if (resolve(kullanilan) !== resolve(dizin)) {
     await app.close();
@@ -130,6 +160,7 @@ export async function programAc(sunucu: Sunucu, dizin?: string, ayar: Record<str
   }
   // Bildirimler ekrana çıkmaz, kaydedilir. Boşta kalma süresi testin elindedir: yoksa sonuç, testin çalıştığı
   // bilgisayarın o an kullanılıp kullanılmadığına bağlı olurdu (10 dakikadır dokunulmamış bilgisayarda herkes Dışarıda).
+  adim('ana süreç deneme ayarları kuruluyor');
   await app.evaluate(({ BrowserWindow, Notification, powerMonitor }) => {
     const g = globalThis as unknown as AnaSurecDurumu;
     g.__bildirimler = [];
@@ -160,6 +191,7 @@ export async function programAc(sunucu: Sunucu, dizin?: string, ayar: Record<str
       rozetKoy.call(this, resim, aciklama);
     };
   });
+  adim('ilk pencere bekleniyor');
   const ana = await app.firstWindow();
   const p: Program = {
     app,
@@ -184,7 +216,8 @@ export async function programAc(sunucu: Sunucu, dizin?: string, ayar: Record<str
 
 /**
  * Kırılan testin tanısı: açık programların her penceresinin ekran görüntüsünü ve görünen metnini, ardından programın
- * hata günlüğünün sonunu `program-test/hata/` altına yazar (kopru.test.ts → afterEach). Günlük, pencerede görünmeyeni
+ * hata günlüğünün sonunu `program-test/hata/` altına yazar (kopru.test.ts → afterEach). Açılışı bitmemiş program da
+ * yazılır: hangi açılış adımında, kaç saniyedir beklediği (test içinde açılan bir programın takılması böyle görünür). Günlük, pencerede görünmeyeni
  * gösterir: yutulan hataları ve iş sırasında takılan işi ("sıra bekliyor…", bkz. src/main/sira.ts). CI bu klasörü yapıt
  * olarak yükler (.github/workflows/denetim.yml): test yerelde geçip CI'da kırıldığında takılan adım buradan okunur.
  * İçerik deneme hesaplarıdır; klasör depoya girmez.
@@ -200,27 +233,40 @@ export async function hataDurumu(testAdi: string): Promise<void> {
   const on = `${String(++hataNo).padStart(2, '0')}-${testAdi.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 60)}`;
   const satirlar = [`test: ${testAdi}`];
   let pn = 0;
-  for (const p of acikProgramlar) {
+  /** Programın ana süreci, her penceresi (görüntü ve metin) ve hata günlüğünün sonu. */
+  const programiYaz = async (dizin: string, app: ElectronApplication | undefined, ek = '') => {
     pn++;
-    const ana = await sureli(p.app.evaluate(({ BrowserWindow }) => `${BrowserWindow.getAllWindows().length} pencere`)).catch((e) => `ANA SÜREÇ: ${hata(e)}`);
-    satirlar.push('', `program ${pn} (${p.dizin}): ${ana}`);
+    const ana = app
+      ? await sureli(app.evaluate(({ BrowserWindow }) => `${BrowserWindow.getAllWindows().length} pencere`)).catch((e) => `ANA SÜREÇ: ${hata(e)}`)
+      : 'Electron süreci henüz başlamadı';
+    satirlar.push('', `program ${pn} (${dizin}): ${ek}${ana}`);
     let wn = 0;
-    for (const w of p.app.windows()) {
+    for (const w of app?.windows() ?? []) {
       wn++;
       const dosya = `${on}-p${pn}-w${wn}.png`;
       const metin = await sureli(w.evaluate(() => document.body.innerText.slice(0, 1500))).catch((e) => `(${hata(e)})`);
       const goruntu = await sureli(w.screenshot({ path: join(HATA_DIZINI, dosya) })).then(() => dosya, (e) => `(${hata(e)})`);
       satirlar.push(`  pencere ${wn}: ${w.url()}`, `    görüntü: ${goruntu}`, `    metin: ${metin.replace(/\s*\n+\s*/g, ' ⏎ ')}`);
     }
-    const gunluk = (await readFile(join(p.dizin, 'hata.log'), 'utf8').catch(() => '')).trimEnd();
+    const gunluk = (await readFile(join(dizin, 'hata.log'), 'utf8').catch(() => '')).trimEnd();
     satirlar.push(`  hata.log (son ${GUNLUK_SATIRI} satır):`, ...(gunluk ? gunluk.split('\n').slice(-GUNLUK_SATIRI) : ['(boş)']).map((l) => `    ${l}`));
+  };
+  for (const p of acikProgramlar) await programiYaz(p.dizin, p.app);
+  // Açılışı bitmemiş programlar: takıldıkları adım ve o adımda ne kadar süredir bekledikleri.
+  for (const [dizin, a] of acilanlar) {
+    const pid = a.app?.process().pid;
+    const sn = Math.round((Date.now() - a.zaman) / 1000);
+    await programiYaz(dizin, a.app, `AÇILIŞI BİTMEDİ: "${a.adim}" adımında ${sn} sn'dir${pid ? ` (süreç ${pid})` : ''}; `);
   }
   await writeFile(join(HATA_DIZINI, `${on}.txt`), satirlar.join('\n') + '\n');
 }
 
 /** Açık kalan programları kapatır, veri klasörlerini siler (afterAll). */
 export async function temizle() {
+  temizleniyor = true;
   for (const p of [...acikProgramlar]) await p.kapat().catch(() => {});
+  // Açılışta takılıp kalan program da kapanır; Electron'u henüz başlamamış olan, başlayınca kendini kapatır.
+  for (const a of acilanlar.values()) await a.app?.close().catch(() => {});
   for (const d of dizinler) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
   dizinler.clear();
 }
