@@ -16,6 +16,9 @@ import type {
   Kisi,
   KisiBilgi,
   KopruYonetimOzeti,
+  KvkkBasvuru,
+  KvkkBasvuruKaydi,
+  KvkkTur,
   ListeKisi,
   Unvan,
   UnvanGrubu,
@@ -316,6 +319,10 @@ export interface Ben extends Kisi {
   yetki: Yetki;
   /** Kabul ettiği metin sürümü (bkz. KOSUL_SURUM); bu alanı bilmeyen eski kayıtlı listede yoktur. */
   kosul?: number;
+  /** Kişisel veri başvurularıma gelen, henüz görmediğim cevap sayısı (ana ekrandaki şerit). Eski sunucu göndermez. */
+  kvkk_yanit?: number;
+  /** Yalnızca kurucuda (veri sorumlusu): cevap bekleyen kişisel veri başvurusu sayısı. */
+  kvkk_bekleyen?: number;
 }
 
 /** Vakfın yetkilisi: müdürü ya da vakıf sorumlusu; vakıf yönetimini açar, vakfına duyuru yazar. */
@@ -332,6 +339,8 @@ export type Olay =
   | { t: 'yeni_cihazlar'; liste: number[] }
   /** Müdüre: başvuru geldi ya da biri katıldı; yönetim ekranı yenilenir. */
   | { t: 'yonetim' }
+  /** Kişisel veri başvurusu geldi ya da cevaplandı; açık başvuru penceresi listesini yeniler. */
+  | { t: 'kvkk' }
   /** Tepsiden "Programı kapat" seçildi: ana pencere onay sorar. */
   | { t: 'kapat_sor' }
   /** Yalnızca açık fotoğraf penceresine: başka bir fotoğrafa tıklandı, ona geç. */
@@ -409,6 +418,12 @@ export interface Api {
   vakifDegistir(vakifId: number, unvan: Unvan): Promise<void>;
   basvurum(): Promise<Basvurum | null>;
   basvurudanVazgec(): Promise<void>;
+  /** Kişisel veri başvurularım (KVKK m.13) ve cevapları; liste alınınca cevaplar görülmüş sayılır. */
+  kvkkBasvurularim(): Promise<KvkkBasvuru[]>;
+  kvkkBasvur(tur: KvkkTur, metin: string): Promise<KvkkBasvuru>;
+  /** Yalnızca kurucu (veri sorumlusu): bütün başvurular. Cevap bir kez yazılır. */
+  kvkkListe(): Promise<KvkkBasvuruKaydi[]>;
+  kvkkCevapla(id: number, cevap: string): Promise<void>;
   /* Aşağıdakiler müdür içindir (kendi vakfı). Köprü yöneticisi `vakifId` vererek herhangi bir vakıf için kullanır. */
   yonetim(vakifId?: number): Promise<YonetimOzeti>;
   basvuruOnayla(id: number, bilgi: BasvuruBilgi, vakifId?: number): Promise<void>;
@@ -593,7 +608,7 @@ export const KANALLAR = [
   'favoriCikar', 'engelle', 'engelKaldir', 'engellenenler', 'durumAyarla', 'sohbetAc', 'bilgisayariVar', 'gecmis', 'mesajGonder',
   'yenidenGonder', 'dosyalariGonder', 'yuklemeler', 'yuklemeIptal', 'dosyaKaydet', 'dosyaAc', 'fotografAc', 'fotografOku', 'okundu', 'okunmamisSayisi', 'kilitBilgisi', 'foto', 'fotoDegistir', 'fotoKaldir', 'sohbetSil',
   'guvenlikNumarasi', 'bekleme', 'cihazIstekleri', 'cihazOnayla', 'cihazReddet', 'cihazlarim', 'yeniCihazlar', 'cihazlariTanidim', 'cihazKapat', 'gecmisAktar', 'ifadeBirak',
-  'mesajDuzenle', 'mesajSil', 'herkestenSil', 'mesajIlet', 'sessizeAl', 'vakifAra', 'saklanan', 'kodKullan', 'vakifDegistir', 'basvurum', 'basvurudanVazgec', 'yonetim',
+  'mesajDuzenle', 'mesajSil', 'herkestenSil', 'mesajIlet', 'sessizeAl', 'vakifAra', 'saklanan', 'kodKullan', 'vakifDegistir', 'basvurum', 'basvurudanVazgec', 'kvkkBasvurularim', 'kvkkBasvur', 'kvkkListe', 'kvkkCevapla', 'yonetim',
   'basvuruOnayla', 'basvuruReddet', 'davetUret', 'davetIptal', 'uyeDuzelt', 'uyeCikar',
   'yoneticiVakiflar', 'yoneticiOzet', 'mudurAyarla', 'sorumluAyarla', 'grup', 'eskiGrup', 'grupOlustur', 'grupAdDegistir', 'grupUyeEkle', 'grupUyeCikar',
   'duyurular', 'duyuruYaz', 'duyuruOkundu', 'duyuruSil', 'duyuruDosyaSec', 'duyuruDosyaKaydet', 'duyuruOkudum', 'duyuruOy', 'duyuruSabitle', 'duyuruOkuma', 'duyuruDuzenle', 'baglantiAc',

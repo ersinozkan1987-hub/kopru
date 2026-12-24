@@ -16,6 +16,9 @@ import type {
   Unvan,
   UnvanGrubu,
   KopruYonetimOzeti,
+  KvkkBasvuru,
+  KvkkBasvuruKaydi,
+  KvkkTur,
   YoneticiOzeti,
   YoneticilerOzeti,
   YonetimOzeti,
@@ -128,6 +131,28 @@ export class SunucuIstekleri {
 
   yoneticiOzet() {
     return this.ag().istek<KopruYonetimOzeti>('/api/yonetici/ozet');
+  }
+
+  /* Kişisel veri başvurusu (KVKK m.13). */
+  kvkkBasvurularim() {
+    return this.ag().istek<KvkkBasvuru[]>('/api/kvkk/basvurularim');
+  }
+
+  kvkkBasvur(tur: KvkkTur, metin: string) {
+    return this.ag().istek<KvkkBasvuru>('/api/kvkk/basvuru', 'POST', { tur, metin });
+  }
+
+  async kvkkGoruldu() {
+    await this.ag().istek('/api/kvkk/goruldu', 'POST');
+  }
+
+  /** Kurucu (veri sorumlusu): bütün başvurular. */
+  kvkkListe() {
+    return this.ag().istek<KvkkBasvuruKaydi[]>('/api/kurucu/kvkk');
+  }
+
+  async kvkkCevapla(id: number, cevap: string) {
+    await this.ag().istek(`/api/kurucu/kvkk/${id}/cevap`, 'POST', { cevap });
   }
 
   /** Kurucu: yöneticiler ve işlem kaydı. */

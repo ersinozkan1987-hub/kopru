@@ -27,6 +27,8 @@ export interface Sunucu {
   davet(mudur?: boolean, vakif?: 'deneme' | 'yenikent'): Promise<string>;
   /** Hesabı (ad, soyad büyük harfle) genel yönetici yapar; program yeni yetkiyi bir sonraki açılışında görür. */
   yoneticiYap(ad: string, soyad: string): Promise<void>;
+  /** Hesabı kurucu (veri sorumlusu) yapar; program yeni yetkiyi bir sonraki açılışında görür. */
+  kurucuYap(ad: string, soyad: string): Promise<void>;
   kapat(): Promise<void>;
 }
 
@@ -47,6 +49,12 @@ export async function sunucuBaslat(): Promise<Sunucu> {
       (await davetOlustur(db, SIR, { vakifId: vakif === 'deneme' ? vakifId : yenikentId, olusturanId: null, mudur })).kod,
     yoneticiYap: async (ad, soyad) => {
       await db.query('UPDATE kullanici SET yonetici = true, y_duyuru = true, y_uyelik = true, y_iller = NULL WHERE ad = $1 AND soyad = $2', [ad, soyad]);
+    },
+    kurucuYap: async (ad, soyad) => {
+      await db.query(
+        'UPDATE kullanici SET kurucu = true, yonetici = true, y_duyuru = true, y_uyelik = true, y_iller = NULL WHERE ad = $1 AND soyad = $2',
+        [ad, soyad],
+      );
     },
     kapat: async () => {
       await app.close();

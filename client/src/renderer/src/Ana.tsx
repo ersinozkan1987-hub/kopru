@@ -15,6 +15,7 @@ import { Arama } from './Arama';
 import { Duyurular } from './Duyurular';
 import { tekUcus } from './duyuruYenileme';
 import { Yoneticiler } from './Yoneticiler';
+import { KvkkBasvurum, KvkkYonetim } from './Kvkk';
 
 /** Listedeki eylemleri çalıştırır; hata olursa ana pencerenin üstünde gösterilir. */
 export type Islem = (f: () => Promise<unknown>) => () => void;
@@ -46,6 +47,8 @@ export function Ana() {
   const [yoneticiPaneli, setYoneticiPaneli] = useState(false);
   const yonetici = !!ben?.yetki?.uyelik;
   const [yoneticilerPaneli, setYoneticilerPaneli] = useState(false);
+  // Kişisel veri başvurusu: üyenin kendi başvuruları ya da (kurucuda) bütün başvurular.
+  const [kvkk, setKvkk] = useState<'basvuru' | 'yonetim' | null>(null);
   const bekleyenYenile = useCallback(
     () =>
       void api
@@ -239,6 +242,20 @@ export function Ana() {
           <span className="sag">Göster</span>
         </button>
       )}
+      {!!ben?.kvkk_bekleyen && (
+        <button className="okunmamis-serit" onClick={() => setKvkk('yonetim')}>
+          <Ikon ad="belge" boyut={16} />
+          {ben.kvkk_bekleyen} kişisel veri başvurusu bekliyor
+          <span className="sag">Göster</span>
+        </button>
+      )}
+      {!!ben?.kvkk_yanit && (
+        <button className="okunmamis-serit" onClick={() => setKvkk('basvuru')}>
+          <Ikon ad="belge" boyut={16} />
+          Kişisel veri başvurunuz cevaplandı
+          <span className="sag">Oku</span>
+        </button>
+      )}
       {hata && (
         <div className="serit hata" role="alert" style={{ marginTop: 8 }}>
           <Ikon ad="uyari" boyut={15} />
@@ -269,6 +286,7 @@ export function Ana() {
           yoneticiBekleyen={yoneticiBekleyen}
           yoneticiyiAc={() => (setAyarlar(false), setYoneticiPaneli(true))}
           yoneticileriAc={() => (setAyarlar(false), setYoneticilerPaneli(true))}
+          kvkkAc={(n) => (setAyarlar(false), setKvkk(n))}
         />
       )}
       {bilgisayarlar && <Bilgisayarlarim kapat={() => setBilgisayarlar(false)} />}
@@ -279,6 +297,8 @@ export function Ana() {
         <Yoneticiler derece={yetkiDerecesi(ben.yetki)} kapat={() => setYoneticilerPaneli(false)} />
       )}
       {yonetim && ozet && <Yonetim ozet={ozet} yenile={ozetYenile} kapat={() => setYonetim(false)} benMudur={!!ben?.mudur} />}
+      {kvkk === 'basvuru' && <KvkkBasvurum kapat={() => setKvkk(null)} />}
+      {kvkk === 'yonetim' && ben?.yetki?.kurucu && <KvkkYonetim kapat={() => setKvkk(null)} />}
       {duyuruPaneli && ben && <Duyurular ben={ben} liste={duyurular} yenile={duyuruYenile} kapat={() => setDuyuruPaneli(false)} />}
       {onay === 'kaldir' && <KaldirOnayi ben={ben} kapat={onayKapat} />}
       {ben?.kosul !== undefined && ben.kosul < KOSUL_SURUM && <MetinKabul guncellendi={ben.kosul > 0} />}

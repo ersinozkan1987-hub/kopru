@@ -1,6 +1,6 @@
 // Kılavuz ekran görüntüleri için örnek veri ve sahte api. Kişiler ve yazışmalar uydurmadır.
 // Tipler gerçek arayüzle aynıdır: Api değişirse tip denetimi burada da uyarır, görüntüler yeniden alınır.
-import type { Cihazim, Duyuru, Grup, GrupAyrinti, KopruYonetimOzeti, ListeKisi, Vakif, Yetki, YonetimOzeti, YoneticiOzeti, YoneticilerOzeti, YoneticiVakif } from '@sydv/shared';
+import type { Cihazim, Duyuru, Grup, GrupAyrinti, KopruYonetimOzeti, KvkkBasvuruKaydi, ListeKisi, Vakif, Yetki, YonetimOzeti, YoneticiOzeti, YoneticilerOzeti, YoneticiVakif } from '@sydv/shared';
 import { KOSUL_SURUM } from '@sydv/shared';
 import { okunmamisToplami, type Api, type Asama, type Bekleme, type Ben, type GecmisKayit, type KilitNedeni, type KisiListesi, type Olay } from '../src/ortak';
 import { ilkZaman, type Hatirlatici, type HatirlaticiGirdi } from '../src/hatirlatma';
@@ -52,6 +52,43 @@ const YETKILER: Record<string, Yetki> = {
   // Hem vakıf müdürü hem genel yönetici (kaldırma penceresinde düşecek yetki).
   genel: { kurucu: false, duyuru: true, uyelik: true, iller: null },
 };
+
+/** Kişisel veri başvuruları: Ali'nin cevaplanmış bir başvurusu; kurucunun listesinde ayrıca cevap bekleyen iki başvuru. */
+const KVKK: KvkkBasvuruKaydi[] = [
+  {
+    id: 3,
+    ad: 'Zeynep',
+    soyad: 'ARSLAN',
+    vakif: 'KÖRFEZ',
+    tur: 'bilgi',
+    metin: 'Hakkımda hangi verilerin tutulduğunu ve giriş kayıtlarımın ne kadar saklandığını öğrenmek istiyorum.',
+    zaman: once(60 * 24 * 26),
+    cevap: null,
+    cevap_zaman: null,
+  },
+  {
+    id: 2,
+    ad: 'Mehmet',
+    soyad: 'KAYA',
+    vakif: 'GEBZE',
+    tur: 'duzeltme',
+    metin: 'Ünvanım yanlış görünüyor; “Büro Görevlisi” olarak düzeltilmesini rica ederim.',
+    zaman: once(60 * 24 * 3),
+    cevap: null,
+    cevap_zaman: null,
+  },
+  {
+    id: 1,
+    ad: 'Ali',
+    soyad: 'YILMAZ',
+    vakif: 'DERİNCE',
+    tur: 'silme',
+    metin: 'Profil fotoğrafımın sunucudan silinmesini istiyorum.',
+    zaman: once(60 * 24 * 12),
+    cevap: 'Fotoğrafınız sunucudan silindi. Yedeklerden en geç 14 gün içinde çıkar.',
+    cevap_zaman: once(60 * 24 * 10),
+  },
+];
 
 const benKim = (rol: string): Ben => ({
   id: 1,
@@ -363,7 +400,13 @@ export function sahteApi(q: URLSearchParams): Api {
   // ?kabul=bekliyor: metinleri henüz kabul etmemiş üye (kabul penceresi görünür); ?kabul=guncellendi: önceki sürümü
   // kabul etmiş üye (pencere metinlerin güncellendiğini söyler).
   const kabul = q.get('kabul');
-  const ben: Ben = { ...benKim(rol), kosul: kabul === 'bekliyor' ? 0 : kabul === 'guncellendi' ? KOSUL_SURUM - 1 : KOSUL_SURUM };
+  // ?kvkk=cevap: kişisel veri başvurusu cevaplandı (ana ekranda şerit); kurucu rolünde iki başvuru cevap bekler.
+  const ben: Ben = {
+    ...benKim(rol),
+    kosul: kabul === 'bekliyor' ? 0 : kabul === 'guncellendi' ? KOSUL_SURUM - 1 : KOSUL_SURUM,
+    kvkk_yanit: q.get('kvkk') === 'cevap' ? 1 : 0,
+    ...(rol === 'kurucu' ? { kvkk_bekleyen: KVKK.filter((b) => b.cevap === null).length } : {}),
+  };
   const cihazlar = q.get('diger') === 'yok' ? CIHAZLAR.filter((c) => c.bu) : CIHAZLAR;
   const asama: Asama = sahne === 'giris' ? 'giris' : sahne === 'bekleme' ? 'onay_bekliyor' : sahne === 'pin' ? 'kilitli' : sahne === 'pin_olustur' ? 'pin_olustur' : 'hazir';
   const dinleyenler = new Set<(o: Olay) => void>();
@@ -379,6 +422,10 @@ export function sahteApi(q: URLSearchParams): Api {
     bildirimSesi: async () => true,
     bekleme: async () => bekleme,
     basvurum: async () => null,
+    kvkkBasvurularim: async () => KVKK.filter((b) => b.ad === 'Ali'),
+    kvkkBasvur: async (tur, metin) => ({ id: 9, tur, metin, zaman: new Date().toISOString(), cevap: null, cevap_zaman: null }),
+    kvkkListe: async () => KVKK,
+    kvkkCevapla: async () => {},
     vakifAra: async () => [DERINCE, KORFEZ, GEBZE].map((v) => ({ ...v, mudur_var: v.id !== 3 })),
     // ?saklanan=1: oturumu uzun süre açılmadığı için kapanmış hesabın geçmişi bu bilgisayarda duruyor.
     saklanan: async (sil) => !sil && q.has('saklanan'),

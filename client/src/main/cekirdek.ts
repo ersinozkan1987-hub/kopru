@@ -10,6 +10,7 @@ import {
   type Durum,
   type Duyuru,
   KOSUL_SURUM,
+  KVKK_CEVAP_GUN,
   type Grup,
   type GrupAyrinti,
   type KayitYanit,
@@ -598,6 +599,22 @@ export class Cekirdek extends EventEmitter<{
     await this.benYenile();
   }
 
+  /** Kişisel veri başvurularım. Pencere açılınca gelen cevaplar görülmüş sayılır: ana ekrandaki şerit kalkar. */
+  async kvkkBasvurularim() {
+    const liste = await this.sunucu.kvkkBasvurularim();
+    if (this.ben?.kvkk_yanit) {
+      await this.sunucu.kvkkGoruldu();
+      await this.benYenile();
+    }
+    return liste;
+  }
+
+  /** Veri sorumlusunun cevabı; bekleyen başvuru sayısı (rozet) yenilenir. */
+  async kvkkCevapla(id: number, cevap: string) {
+    await this.sunucu.kvkkCevapla(id, cevap);
+    await this.benYenile();
+  }
+
   /** Hesabı sunucudan siler; bu bilgisayardaki kimlik ve geçmiş de silinir. Önce PIN doğrulanır. */
   async hesapSil(pin: string): Promise<PinSonucu> {
     const r = await this.pinDenetle(pin);
@@ -1042,6 +1059,12 @@ export class Cekirdek extends EventEmitter<{
       case 'yonetim':
         this.genelBildirim(...yonetimBildirimi(m));
         return this.yay({ t: 'yonetim' });
+      case 'kvkk':
+        // Bildirim içerik taşımaz: başvurunun konusu ve cevabı yalnızca pencerede görünür.
+        if (m.olay === 'basvuru') this.genelBildirim('Kişisel veri başvurusu', `Yeni bir başvuru geldi. ${KVKK_CEVAP_GUN} gün içinde cevaplanmalı.`);
+        else this.genelBildirim('Kişisel veri başvurunuz cevaplandı', 'Cevabı Ayarlar → Kişisel veri başvurusu’nda okuyabilirsiniz.');
+        await this.benYenile();
+        return this.yay({ t: 'kvkk' });
       case 'cihazlar_degisti':
         return this.mesaj.cihazlarDegisti(m.kullanici_id);
       case 'duyuru': {

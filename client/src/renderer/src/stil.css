@@ -525,6 +525,13 @@ html:has(.karsilama), body:has(.karsilama), html:has(.giris-adim), body:has(.gir
 }
 .pencerecik h3 { margin: 0; font-size: 17px; }
 .pencerecik .ortala { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+/* Kişisel veri başvurusu: konu ve tarih, durum etiketi, başvuru metni, varsa cevap. */
+.kvkk-basvuru { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--cizgi); border-radius: 14px; }
+.kvkk-ust { display: flex; align-items: flex-start; gap: 8px; }
+.kvkk-ust .satir-ad, .kvkk-ust .alt-yazi { white-space: normal; }
+.kvkk-ust .etiket { white-space: nowrap; }
+.kvkk-metin { margin: 0; font-size: 13.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.kvkk-cevap { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 10px; background: var(--zemin); }
 /* Bir işlem için PIN penceresi: başlık, neyin onaylandığı, PIN. */
 .pin-penceresi { max-width: 360px; }
 .pin-penceresi-ust { align-self: stretch; display: flex; align-items: center; gap: 12px; text-align: left; }

@@ -1365,6 +1365,75 @@ describe('Köprü yönetimi', () => {
   afterAll(() => kerem?.kapat());
 });
 
+describe('kişisel veri başvurusu', () => {
+  const serit = (p: Program, metin: string) => p.ana.locator('.okunmamis-serit').filter({ hasText: metin });
+
+  it('üye programdan başvurur; kurucuya haber gider ve o cevaplar; üye cevabı ana ekrandaki şeritten açıp okur', { timeout: 150_000 }, async () => {
+    const veli = await programAc(sunucu);
+    let selin = await programAc(sunucu);
+    await kayitOl(veli, { tc: tc(14), ad: 'Veli', soyad: 'Deneme', kod: await sunucu.davet() });
+    await kayitOl(selin, { tc: tc(15), ad: 'Selin', soyad: 'Deneme', kod: await sunucu.davet() });
+    // Kurucu (veri sorumlusu) yapılır; program yetkiyi yeniden açılınca alır.
+    await sunucu.kurucuYap('Selin', 'DENEME');
+    await selin.kapat();
+    selin = await programAc(sunucu, selin.dizin);
+    await kilidiAc(selin);
+
+    // Üye: Ayarlar → Kişisel veri başvurusu. İlk başvuruda form doğrudan açıktır.
+    const TALEP = 'Ünvanım yanlış görünüyor, düzeltilmesini istiyorum.';
+    await veli.ana.getByRole('button', { name: 'Ayarlar', exact: true }).click();
+    await veli.ana.getByRole('button', { name: /Kişisel veri başvurusu/ }).click();
+    const basvuru = veli.ana.getByRole('dialog', { name: 'Kişisel veri başvurusu' });
+    const gonder = basvuru.getByRole('button', { name: 'Başvuruyu gönder' });
+    expect(await gonder.isDisabled()).toBe(true);
+    await basvuru.getByLabel('Konu').selectOption('duzeltme');
+    await basvuru.getByLabel('Talebiniz').fill(TALEP);
+    const bildirimOnce = (await selin.bildirimler()).length;
+    await gonder.click();
+    // Başvuru listeye girer: konu, metin ve cevabın en geç verileceği gün.
+    await basvuru.getByText(TALEP).waitFor();
+    await basvuru.getByText(/^Düzeltme · /).waitFor();
+    await basvuru.getByText(/^En geç /).waitFor();
+    await deneGorseli(veli.ana, 'kvkk-basvuru-yapildi');
+    await basvuru.getByRole('button', { name: 'Kapat' }).click();
+    await basvuru.waitFor({ state: 'detached' });
+
+    // Kurucu: şerit ve içeriksiz bildirim; pencerede başvuran ve talebi görünür.
+    await serit(selin, '1 kişisel veri başvurusu bekliyor').waitFor();
+    expect((await selin.bildirimler()).slice(bildirimOnce)).toContainEqual({ baslik: 'Kişisel veri başvurusu', metin: expect.stringContaining('30 gün') });
+    await serit(selin, '1 kişisel veri başvurusu bekliyor').click();
+    const yonetim = selin.ana.getByRole('dialog', { name: 'Kişisel veri başvuruları' });
+    await yonetim.getByText('Veli DENEME · DENEME').waitFor();
+    await yonetim.getByText(TALEP).waitFor();
+    await yonetim.getByText('30 gün kaldı').waitFor();
+    await yonetim.getByRole('button', { name: 'Cevapla' }).click();
+    const CEVAP = 'Ünvanınızı vakıf müdürünüz düzeltebilir; kendisine ilettim.';
+    await yonetim.getByLabel('Veli DENEME için cevap').fill(CEVAP);
+    await deneGorseli(selin.ana, 'kvkk-cevap-yaziliyor');
+    const veliBildirimOnce = (await veli.bildirimler()).length;
+    await yonetim.getByRole('button', { name: 'Cevabı gönder' }).click();
+    await yonetim.getByText('Cevaplandı').waitFor();
+    await yonetim.getByText(CEVAP).waitFor();
+    // Cevap bir kez yazılır: "Cevapla" düğmesi kalkar, kurucunun şeridi söner.
+    await yonetim.getByRole('button', { name: 'Cevapla' }).waitFor({ state: 'detached' });
+    await yonetim.getByRole('button', { name: 'Kapat' }).click();
+    await serit(selin, 'kişisel veri başvurusu bekliyor').waitFor({ state: 'detached' });
+
+    // Üye: şerit ve bildirim; bildirim cevabın metnini taşımaz. Şeritten açınca cevap okunur, şerit söner.
+    await serit(veli, 'Kişisel veri başvurunuz cevaplandı').waitFor();
+    const gelen = (await veli.bildirimler()).slice(veliBildirimOnce);
+    expect(gelen).toContainEqual({ baslik: 'Kişisel veri başvurunuz cevaplandı', metin: expect.stringContaining('Ayarlar') });
+    expect(gelen.some((b) => b.metin.includes(CEVAP))).toBe(false);
+    await deneGorseli(veli.ana, 'kvkk-cevap-seridi');
+    await serit(veli, 'Kişisel veri başvurunuz cevaplandı').click();
+    await basvuru.getByText(CEVAP).waitFor();
+    await basvuru.getByText('Cevaplandı').waitFor();
+    await deneGorseli(veli.ana, 'kvkk-cevap-okundu');
+    await basvuru.getByRole('button', { name: 'Kapat' }).click();
+    await serit(veli, 'Kişisel veri başvurunuz cevaplandı').waitFor({ state: 'detached' });
+  });
+});
+
 describe('ilk giriş', () => {
   it('ilk okumanın geciken yanıtı, o arada olayla gelen profilin ve bağlantı bilgisinin üstüne yazmaz', async () => {
     const yeni = await programAc(sunucu);

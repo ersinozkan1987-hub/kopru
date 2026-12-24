@@ -29,6 +29,8 @@ import {
   DuyuruOySema,
   DuyuruYazSema,
   KisiBilgiSema,
+  KvkkBasvuruSema,
+  KvkkCevapSema,
   UNVANLAR,
   UYE_UNVANLARI,
   YoneticiAyarSema,
@@ -814,6 +816,13 @@ tut('sorumluAyarla', (uye: unknown, sorumlu: unknown, pin: unknown, v: unknown) 
 // Onay arayüzde sorulur (KaldirOnayi).
 tut('kaldir', () => cekirdek.kaldir());
 tut('kosulKabul', () => cekirdek.kosulKabul());
+tut('kvkkBasvurularim', () => cekirdek.kvkkBasvurularim());
+tut('kvkkBasvur', (tur: unknown, m: unknown) => {
+  const g = KvkkBasvuruSema.parse({ tur, metin: m });
+  return cekirdek.sunucu.kvkkBasvur(g.tur, g.metin);
+});
+tut('kvkkListe', () => cekirdek.sunucu.kvkkListe());
+tut('kvkkCevapla', (id: unknown, cevap: unknown) => cekirdek.kvkkCevapla(sayi(id), KvkkCevapSema.parse({ cevap }).cevap));
 tut('hesapSil', (pin: unknown) => cekirdek.hesapSil(metin(pin)));
 tut('cihazIstekleri', () => cekirdek.sunucu.cihazIstekleri());
 tut('cihazOnayla', (id: unknown, tasin: unknown, pin: unknown) => cekirdek.cihazOnayla(sayi(id), tasin === true, metin(pin)));

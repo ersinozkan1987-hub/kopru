@@ -124,6 +124,51 @@ export type AnahtarPaketi = z.infer<typeof AnahtarPaketiSema>;
 
 export const OnanahtarYukleSema = z.object({ onanahtarlar: z.array(OnanahtarSema).min(1).max(200) });
 
+/* ---------- Kişisel veri başvurusu (KVKK m.11 ve m.13) ---------- */
+
+/**
+ * Üye, Kanun'un 11. maddesindeki haklarıyla ilgili talebini program içinden veri sorumlusuna iletir (Başvuru Tebliği
+ * m.5: "başvuru amacına yönelik geliştirilmiş bir yazılım ya da uygulama"). Başvuruyu ve cevabı yalnızca başvuran ve
+ * veri sorumlusu (kurucu) görür.
+ */
+export const KVKK_TURLERI = ['bilgi', 'duzeltme', 'silme', 'itiraz', 'diger'] as const;
+export type KvkkTur = (typeof KVKK_TURLERI)[number];
+export const KVKK_TUR_ADI: Record<KvkkTur, string> = {
+  bilgi: 'Verilerim hakkında bilgi',
+  duzeltme: 'Düzeltme',
+  silme: 'Silme ya da yok etme',
+  itiraz: 'İtiraz',
+  diger: 'Diğer',
+};
+export const KVKK_METIN_ALT = 10;
+export const KVKK_METIN_UST = 2000;
+export const KVKK_CEVAP_UST = 4000;
+/** Başvuru en geç bu kadar günde cevaplanır (Başvuru Tebliği m.6/5). */
+export const KVKK_CEVAP_GUN = 30;
+/** Başvuru ve cevabı, cevaptan (cevap yoksa başvurudan) sonra bu kadar gün saklanır; hesap silinse de. */
+export const KVKK_SAKLAMA_GUN = 730;
+/** Bir üyenin aynı anda cevap bekleyen başvurusu en çok bu kadardır. */
+export const KVKK_ACIK_UST = 3;
+
+export const KvkkBasvuruSema = z.object({ tur: z.enum(KVKK_TURLERI), metin: z.string().trim().min(KVKK_METIN_ALT).max(KVKK_METIN_UST) });
+export const KvkkCevapSema = z.object({ cevap: z.string().trim().min(1).max(KVKK_CEVAP_UST) });
+
+export interface KvkkBasvuru {
+  id: number;
+  tur: KvkkTur;
+  metin: string;
+  zaman: string;
+  cevap: string | null;
+  cevap_zaman: string | null;
+}
+
+/** Veri sorumlusunun gördüğü başvuru: başvuranın başvuru günündeki adı ve vakfı (hesap silinse de kayıtta kalır). */
+export interface KvkkBasvuruKaydi extends KvkkBasvuru {
+  ad: string;
+  soyad: string;
+  vakif: string;
+}
+
 /**
  * Üyelik isteği. T.C. doğrulanmaz; hesabın değişmeyen anahtarıdır (vakıf ya da cihaz değişse de aynı hesap).
  * Davet kodu varsa `kod`, yoksa başvurulan vakıf `vakif_id` ile verilir.
@@ -811,7 +856,12 @@ export type SunucuMesaj =
    * davranır.
    */
   | { t: 'etkin_cihaz'; cihaz_id: number | null; ad: string | null }
-  | { t: 'profil_degisti'; kisi: Kisi };
+  | { t: 'profil_degisti'; kisi: Kisi }
+  /**
+   * Kişisel veri başvurusu: `basvuru` veri sorumlusuna (kurucu) yeni başvuru geldiğini, `cevap` başvurana cevabın
+   * yazıldığını bildirir. İçerik taşımaz; program profilini yeniler (bkz. Ben.kvkk_yanit, Ben.kvkk_bekleyen).
+   */
+  | { t: 'kvkk'; olay: 'basvuru' | 'cevap' };
 
 /* ---------- Uçtan uca şifreli içerik (sunucu görmez) ---------- */
 

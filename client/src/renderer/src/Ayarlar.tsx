@@ -23,6 +23,7 @@ export function Ayarlar({
   yoneticiBekleyen,
   yoneticiyiAc,
   yoneticileriAc,
+  kvkkAc,
 }: {
   ben: Ben;
   kapat: () => void;
@@ -34,6 +35,8 @@ export function Ayarlar({
   yoneticiBekleyen: number;
   yoneticiyiAc: () => void;
   yoneticileriAc: () => void;
+  /** Kişisel veri başvurusu penceresi: üyenin kendi başvuruları ya da (kurucuda) bütün başvurular. */
+  kvkkAc: (n: 'basvuru' | 'yonetim') => void;
 }) {
   const [surum, setSurum] = useState('');
   const [ses, setSes] = useState(true);
@@ -142,6 +145,11 @@ export function Ayarlar({
                 Köprü yönetimi
               </AyarSatiri>
             )}
+            {ben.yetki?.kurucu && (
+              <AyarSatiri ikon="belge" ton="vurgu" deger="Başvurular, cevaplar" rozet={ben.kvkk_bekleyen ?? 0} onClick={() => kvkkAc('yonetim')}>
+                Kişisel veri başvuruları
+              </AyarSatiri>
+            )}
             {vakifYetkilisi(ben) && (
               <AyarSatiri ikon="bina" ton="vurgu" deger="Başvurular, davet kodları" rozet={basvuruSayisi} onClick={yonetimiAc}>
                 Vakıf yönetimi
@@ -184,6 +192,9 @@ export function Ayarlar({
           </AyarSatiri>
           <AyarSatiri ikon="belge" son="disari" onClick={() => void api.baglantiAc(AYDINLATMA_ADRESI)}>
             Aydınlatma metni ve kullanım koşulları
+          </AyarSatiri>
+          <AyarSatiri ikon="kalkan" aciklama="Verilerinizle ilgili talebinizi iletin" rozet={ben.kvkk_yanit ?? 0} onClick={() => kvkkAc('basvuru')}>
+            Kişisel veri başvurusu
           </AyarSatiri>
           <AyarSatiri ikon="kod" onClick={() => setLisans(true)}>
             Lisans ve kaynak kodu
