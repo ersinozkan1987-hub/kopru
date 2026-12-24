@@ -667,8 +667,11 @@ export function MetinBaglantisi({ adres, children }: { adres: string; children: 
   );
 }
 
-/** Metinleri henüz kabul etmemiş (ya da eski sürümünü kabul etmiş) üyeye açılışta gösterilir; kabul edilmeden kapanmaz. */
-export function MetinKabul() {
+/**
+ * Metinleri henüz kabul etmemiş (ya da eski sürümünü kabul etmiş) üyeye açılışta gösterilir; kabul edilmeden kapanmaz.
+ * `guncellendi`: üye önceki bir sürümü kabul etmişti; pencere metinlerin değiştiğini ve değişikliğin nerede yazdığını söyler.
+ */
+export function MetinKabul({ guncellendi }: { guncellendi: boolean }) {
   const [bekle, setBekle] = useState(false);
   const [hata, setHata] = useState('');
   const kabul = () => {
@@ -685,8 +688,9 @@ export function MetinKabul() {
         <div className="onay-metin">
           <h2>Aydınlatma Metni ve Kullanım Koşulları</h2>
           <p>
-            Köprü’nün kişisel verilerinizi nasıl işlediğini ve kullanım kurallarını iki metinde topladık. Devam etmek için metinleri okuyup kabul
-            edin.
+            {guncellendi
+              ? 'Aydınlatma Metni’ni ve Kullanım Koşulları’nı güncelledik. Neyin değiştiği iki metnin de “Değişiklikler” bölümünde yazar. Devam etmek için metinleri okuyup kabul edin.'
+              : 'Köprü’nün kişisel verilerinizi nasıl işlediğini ve kullanım kurallarını iki metinde topladık. Devam etmek için metinleri okuyup kabul edin.'}
           </p>
         </div>
         <div className="metin-satirlari">

@@ -132,7 +132,7 @@ export const OnanahtarYukleSema = z.object({ onanahtarlar: z.array(OnanahtarSema
  * Aydınlatma Metni ve Kullanım Koşulları'nın yürürlükteki sürümü. Metin esaslı biçimde değişince artırılır:
  * kayıt bu sürümün kabulünü ister, eski sürümü kabul etmiş üyeye metinler yeniden gösterilir.
  */
-export const KOSUL_SURUM = 1;
+export const KOSUL_SURUM = 2;
 export const KOSUL_ADRESI = 'https://mesaj.ersinozkan.com/yardim/kosullar.html';
 export const AYDINLATMA_ADRESI = 'https://mesaj.ersinozkan.com/yardim/aydinlatma.html';
 

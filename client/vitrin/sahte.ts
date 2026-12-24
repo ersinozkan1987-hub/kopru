@@ -354,14 +354,16 @@ const YONETICILER: YoneticilerOzeti = {
 
 const CIHAZLAR: Cihazim[] = [
   { id: 1, ad: 'DERINCE-PC-02', olusturma: once(60 * 24 * 40), son_gorulme: once(1), bu: true, bagli: true, etkin: true },
-  { id: 2, ad: 'EV-DIZUSTU', olusturma: once(60 * 24 * 9), son_gorulme: once(60 * 14), bu: false, bagli: false, etkin: false },
+  { id: 2, ad: 'DIZUSTU-02', olusturma: once(60 * 24 * 9), son_gorulme: once(60 * 14), bu: false, bagli: false, etkin: false },
 ];
 
 export function sahteApi(q: URLSearchParams): Api {
   const sahne = q.get('sahne') ?? 'ana';
   const rol = q.get('rol') ?? 'uye';
-  // ?kabul=bekliyor: metinleri henüz kabul etmemiş üye (kabul penceresi görünür).
-  const ben: Ben = { ...benKim(rol), kosul: q.get('kabul') === 'bekliyor' ? 0 : KOSUL_SURUM };
+  // ?kabul=bekliyor: metinleri henüz kabul etmemiş üye (kabul penceresi görünür); ?kabul=guncellendi: önceki sürümü
+  // kabul etmiş üye (pencere metinlerin güncellendiğini söyler).
+  const kabul = q.get('kabul');
+  const ben: Ben = { ...benKim(rol), kosul: kabul === 'bekliyor' ? 0 : kabul === 'guncellendi' ? KOSUL_SURUM - 1 : KOSUL_SURUM };
   const cihazlar = q.get('diger') === 'yok' ? CIHAZLAR.filter((c) => c.bu) : CIHAZLAR;
   const asama: Asama = sahne === 'giris' ? 'giris' : sahne === 'bekleme' ? 'onay_bekliyor' : sahne === 'pin' ? 'kilitli' : sahne === 'pin_olustur' ? 'pin_olustur' : 'hazir';
   const dinleyenler = new Set<(o: Olay) => void>();
@@ -384,7 +386,7 @@ export function sahteApi(q: URLSearchParams): Api {
     kisiler: async () => (ben.mudur ? { ...LISTE, gruplar: [VAKIF_GRUBU, IL_GRUBU, INCELEME, COKLU] } : LISTE),
     // Kilit ekranında "3 yeni mesaj bekliyor" yazar.
     okunmamisSayisi: async () => okunmamisToplami(LISTE),
-    // Kilit ekranı: ?neden=bosta|ekran|elle (yoksa açılış), ?hak=1..5 (kalan yanlış PIN hakkı), ?etkin=EV-DIZUSTU (Köprü
+    // Kilit ekranı: ?neden=bosta|ekran|elle (yoksa açılış), ?hak=1..5 (kalan yanlış PIN hakkı), ?etkin=DIZUSTU-02 (Köprü
     // öteki bilgisayarda kullanılıyor), ?diger=yok (son bilgisayar), ?diger=bilinmiyor (bağlantı yok: öteki bilgisayarlar
     // sorulamadı). Bu sorgular "Hesabımı bu bilgisayardan kaldır" penceresine de uyar (bkz. cihazlarim).
     kilitBilgisi: async () => ({

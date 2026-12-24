@@ -281,7 +281,7 @@ export function Ana() {
       {yonetim && ozet && <Yonetim ozet={ozet} yenile={ozetYenile} kapat={() => setYonetim(false)} benMudur={!!ben?.mudur} />}
       {duyuruPaneli && ben && <Duyurular ben={ben} liste={duyurular} yenile={duyuruYenile} kapat={() => setDuyuruPaneli(false)} />}
       {onay === 'kaldir' && <KaldirOnayi ben={ben} kapat={onayKapat} />}
-      {ben?.kosul !== undefined && ben.kosul < KOSUL_SURUM && <MetinKabul />}
+      {ben?.kosul !== undefined && ben.kosul < KOSUL_SURUM && <MetinKabul guncellendi={ben.kosul > 0} />}
       {istekler[0] && <CihazIstegiOnayi key={istekler[0].id} istek={istekler[0]} kapat={() => setIstekler((l) => l.filter((x) => x.id !== istekler[0]!.id))} />}
       {onay === 'kapat' && <KapatOnayi kapat={onayKapat} />}
     </div>

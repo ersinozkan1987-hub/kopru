@@ -456,6 +456,7 @@ export function DuyuruYaz({
               satir={7}
               uzunluk={metin.length}
             />
+            <p className="not">Duyurular şifreli değildir. Vatandaşlara ait kişisel veri yazmayın, ek olarak da göndermeyin.</p>
 
             <h4>Ekler</h4>
             {t.dosyalar.map((f) => (
