@@ -237,7 +237,7 @@ export interface SohbetOzeti {
 export interface KisiListesi {
   /** Favoriler ve sohbet edilen kişiler. */
   kisiler: ListeKisi[];
-  /** Üyesi olduğum gruplar (vakıf grubu önce). */
+  /** Üyesi olduğum gruplar (vakıf grubu, sonra il grubu önce). */
   gruplar: Grup[];
   /**
    * Üyesi olmadığım ama bu bilgisayarda yazışması duran gruplar (ayrıldım, çıkarıldım ya da sohbet kapandı), son
@@ -433,7 +433,7 @@ export interface Api {
    * PIN ister. `vakifId`: yönetici olarak seçilen vakıf; müdür kendi vakfı için vermez.
    */
   sorumluAyarla(uyeId: number, sorumlu: boolean, pin: string, vakifId?: number): Promise<PinSonucu>;
-  /* Gruplar. Vakıf grubu yönetilmez; serbest grubu yöneticisi yönetir. */
+  /* Gruplar. Vakıf ve il grubu yönetilmez; serbest grubu yöneticisi yönetir. */
   /** Üyesi değilsem null. */
   grup(grupId: number): Promise<GrupAyrinti | null>;
   /**

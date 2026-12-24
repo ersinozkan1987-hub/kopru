@@ -10,7 +10,7 @@ import { Logo } from './Ikon';
 export function Guncelleme() {
   const [d, setD] = useState<GuncellemeDurumu | null>(null);
   useEffect(() => {
-    void api.guncellemeDurumu().then(setD);
+    void api.guncellemeDurumu().then((d) => setD((v) => v ?? d));
     return api.olay((o) => {
       if (o.t === 'guncelleme') {
         const { t: _, ...durum } = o;

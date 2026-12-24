@@ -422,8 +422,13 @@ export const GrupUyeSema = z.object({ kullanici_id: z.number().int().positive() 
 export interface Grup {
   id: number;
   ad: string;
-  /** Vakıf grubu: üyeleri vakfın personelidir, kendiliğinden güncellenir; ayrılınamaz, yönetilemez. */
+  /**
+   * Göreve bağlı grup: üyeleri vakfın personelidir (`mudurler` ise ildeki vakıfların müdürleri), kendiliğinden güncellenir;
+   * ayrılınamaz, yönetilemez.
+   */
   vakif: boolean;
+  /** İl grubu. Bu alanı bilmeyen 0.1.101 ve öncesi il grubunu vakıf grubu gibi gösterir; onların sakladığı listede yoktur. */
+  mudurler?: boolean;
   /** Tek seferlik çoklu sohbet: yöneticisi yok, her üyesi kişi ekleyebilir, penceresini kapatan çıkar. */
   coklu: boolean;
   /** Bakan kişi bu grubun yöneticisi mi (üye ekler, çıkarır, adını değiştirir). */

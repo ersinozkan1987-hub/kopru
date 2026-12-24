@@ -232,8 +232,8 @@ export function YeniGrup({ benId, oneri, kapat }: { benId: number; oneri: ListeK
 
 /**
  * Grup penceresindeki üye listesi. Serbest grupta yönetici üye ekler, çıkarır, adı değiştirir; herkes
- * ayrılabilir. Çoklu sohbette her üye kişi ekler, kimse çıkarılamaz. Vakıf grubunun üyeleri vakfın personelidir,
- * burada değiştirilemez. `ekleAcik`: pencere kişi seçici açık gelir (üst şeritteki "Kişi ekle").
+ * ayrılabilir. Çoklu sohbette her üye kişi ekler, kimse çıkarılamaz. Vakıf ve il grubunun üyeleri görevlerine
+ * göre belirlenir, burada değiştirilemez. `ekleAcik`: pencere kişi seçici açık gelir (üst şeritteki "Kişi ekle").
  */
 export function GrupUyeleri({ grup, benId, ekleAcik = false, kapat }: { grup: GrupAyrinti; benId: number; ekleAcik?: boolean; kapat: () => void }) {
   const [hata, setHata] = useState('');
@@ -263,11 +263,13 @@ export function GrupUyeleri({ grup, benId, ekleAcik = false, kapat }: { grup: Gr
         </label>
       )}
       <p className="not">
-        {grup.vakif
-          ? 'Vakıf grubunun üyeleri vakfın Köprü’deki personelidir; vakfa katılan kendiliğinden eklenir.'
-          : grup.coklu
-            ? `${grup.uye_sayisi} üye. Çoklu sohbetin yöneticisi yoktur; herkes kişi ekleyebilir, kimse çıkarılamaz. Pencereyi kapatan sohbetten çıkar. ${COKLU_SOHBET_GUN} gün yazılmazsa sohbet kapanır.`
-            : `${grup.uye_sayisi} üye. ${yonetir ? 'Yönetici olarak üye ekleyip çıkarabilirsiniz.' : 'Üyeleri grubun yöneticisi ekler ve çıkarır.'}`}
+        {grup.mudurler
+          ? `${grup.uye_sayisi} üye. İl grubunun üyeleri ildeki vakıfların Köprü’deki müdürleridir. Müdür olan kendiliğinden eklenir, müdürlüğü biten çıkar.`
+          : grup.vakif
+            ? 'Vakıf grubunun üyeleri vakfın Köprü’deki personelidir; vakfa katılan kendiliğinden eklenir.'
+            : grup.coklu
+              ? `${grup.uye_sayisi} üye. Çoklu sohbetin yöneticisi yoktur; herkes kişi ekleyebilir, kimse çıkarılamaz. Pencereyi kapatan sohbetten çıkar. ${COKLU_SOHBET_GUN} gün yazılmazsa sohbet kapanır.`
+              : `${grup.uye_sayisi} üye. ${yonetir ? 'Yönetici olarak üye ekleyip çıkarabilirsiniz.' : 'Üyeleri grubun yöneticisi ekler ve çıkarır.'}`}
       </p>
       <div className="grup-kisi-liste uzun">
         {grup.uyeler.map((k) => (
@@ -277,7 +279,7 @@ export function GrupUyeleri({ grup, benId, ekleAcik = false, kapat }: { grup: Gr
               <span className="satir-ad">
                 {tamAd(k)} {k.id === benId && <small>(siz)</small>}
               </span>
-              <span className="satir-bilgi">{grup.vakif ? k.unvan : `${k.unvan} · ${vakifSatiri(k)}`}</span>
+              <span className="satir-bilgi">{grup.vakif && !grup.mudurler ? k.unvan : `${k.unvan} · ${vakifSatiri(k)}`}</span>
             </div>
             {k.yonetici && <span className="etiket">Yönetici</span>}
             {yonetir && k.id !== benId && (

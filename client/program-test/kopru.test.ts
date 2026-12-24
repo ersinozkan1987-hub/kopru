@@ -1364,3 +1364,33 @@ describe('Köprü yönetimi', () => {
 
   afterAll(() => kerem?.kapat());
 });
+
+describe('ilk giriş', () => {
+  it('ilk okumanın geciken yanıtı, o arada olayla gelen profilin ve bağlantı bilgisinin üstüne yazmaz', async () => {
+    const yeni = await programAc(sunucu);
+    try {
+      // PIN belirlenince ana ekran, bağlantı kurulmadan açılır ve profili sorar: o anki yanıt boştur, profil az sonra
+      // olayla gelir. Yanıt ile olayın sırası garanti değildir; burada yanıt bilerek olaydan sonra ulaştırılır.
+      await yeni.app.evaluate(({ ipcMain }) => {
+        type Isleyici = (...a: unknown[]) => Promise<unknown>;
+        const isleyiciler = (ipcMain as unknown as { _invokeHandlers: Map<string, Isleyici> })._invokeHandlers;
+        for (const kanal of ['ben', 'bagli']) {
+          const asil = isleyiciler.get(kanal)!;
+          isleyiciler.set(kanal, async (...a) => {
+            const yanit = await asil(...a);
+            await new Promise((ok) => setTimeout(ok, 1500));
+            return yanit;
+          });
+        }
+      });
+      await kayitOl(yeni, { tc: tc(13), ad: 'Seda', soyad: 'Deneme', kod: await sunucu.davet() });
+      const ayarlar = yeni.ana.getByRole('button', { name: 'Ayarlar', exact: true });
+      await ayarlar.waitFor({ timeout: 10_000 });
+      await new Promise((r) => setTimeout(r, 2000));
+      expect(await ayarlar.count()).toBe(1);
+      expect(await yeni.ana.locator('.ana').innerText()).toContain('Sunucuya bağlı');
+    } finally {
+      await yeni.kapat();
+    }
+  });
+});

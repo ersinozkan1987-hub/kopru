@@ -24,7 +24,8 @@ export function Uygulama() {
   const acildi = useRef(false);
 
   useEffect(() => {
-    void api.asama().then(setAsama);
+    // Geciken yanıt, o arada olayla gelen aşamanın üstüne yazmaz (ekran eski aşamada takılırdı; bkz. Ana.tsx).
+    void api.asama().then((a) => setAsama((v) => v ?? a));
     return api.olay((o) => {
       if (o.t !== 'asama') return;
       setAsama(o.asama);

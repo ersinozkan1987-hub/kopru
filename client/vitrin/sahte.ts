@@ -33,9 +33,14 @@ const ZEYNEP = kisi(4, 'Zeynep', 'ARSLAN', 'Sosyal Yardım ve İnceleme Görevli
 const HASAN = kisi(5, 'Hasan', 'ÇELİK', 'Sosyal Yardım ve İnceleme Görevlisi', GEBZE, { durum: 'cevrimdisi', son_gorulme: once(190) });
 const ELIF = kisi(6, 'Elif', 'ŞAHİN', 'Büro Görevlisi', KORFEZ);
 const MURAT = kisi(8, 'Murat', 'ÖZTÜRK', 'Büro Görevlisi', KORFEZ, { durum: 'cevrimdisi', son_gorulme: once(45) });
+// Yalnızca müdür rolündeki il grubunda görünürler.
+const FATMA = kisi(9, 'Fatma', 'AYDIN', 'Vakıf Müdürü', GEBZE);
+const CEMAL = kisi(10, 'Cemal', 'KOÇ', 'Vakıf Müdürü', KORFEZ, { durum: 'disarida' });
 const KISILER = [AYSE, MEHMET, ZEYNEP, HASAN, ELIF];
 
 const VAKIF_GRUBU: Grup = { id: 1, ad: 'DERİNCE SYDV', vakif: true, coklu: false, yonetici: false, uye_sayisi: 3 };
+/** Yalnızca müdür rolünde listelenir. */
+const IL_GRUBU: Grup = { id: 4, ad: 'Kocaeli Vakıf Müdürleri', vakif: true, mudurler: true, coklu: false, yonetici: false, uye_sayisi: 3 };
 const INCELEME: Grup = { id: 2, ad: 'Kocaeli inceleme görevlileri', vakif: false, coklu: false, yonetici: true, uye_sayisi: 3 };
 /** Vakıf ekranında "Hepsine yaz" ile açılmış çoklu sohbet. */
 const COKLU: Grup = { id: 3, ad: 'KÖRFEZ SYDV · Büro Görevlisi', vakif: false, coklu: true, yonetici: false, uye_sayisi: 3 };
@@ -114,6 +119,11 @@ const GECMIS: Record<number, GecmisKayit[]> = {
     { mesaj_id: 'c2', yon: 'gelen', zaman: once(6), durum: 'okundu', metin: 'Ben hazırlıyorum, öğleden sonra gönderirim.', gonderen: 6 },
     { mesaj_id: 'c3', yon: 'giden', zaman: once(5), durum: 'teslim', metin: 'Teşekkürler Elif Hanım.', uyeler: { 6: 'teslim', 8: 'teslim' } },
   ],
+  [-4]: [
+    { mesaj_id: 'i1', yon: 'gelen', zaman: once(70), durum: 'okundu', metin: 'Arkadaşlar, il toplantısının gündemine eklemek istediğiniz konu var mı?', gonderen: 9 },
+    { mesaj_id: 'i2', yon: 'giden', zaman: once(55), durum: 'okundu', metin: 'Hane ziyareti takvimini konuşabiliriz.', uyeler: { 9: 'okundu', 10: 'teslim' } },
+    { mesaj_id: 'i3', yon: 'gelen', zaman: once(20), durum: 'okundu', metin: 'Bizim için de uygun.', gonderen: 10 },
+  ],
   // Arama, silme ve iletme görüntüleri: iletilmiş dosya, silinmiş mesaj, "rapor" dört mesajda geçer.
   4: [
     { mesaj_id: 'z1', yon: 'gelen', zaman: once(52), durum: 'okundu', metin: 'Merhaba Ali Bey, Derince’ye taşınan ailenin hane ziyaret raporu bizde.' },
@@ -129,6 +139,7 @@ const GRUPLAR: Record<number, GrupAyrinti> = {
   1: { ...VAKIF_GRUBU, uyeler: [AYSE, MEHMET].map((k) => ({ ...k, yonetici: false })) },
   2: { ...INCELEME, uyeler: [ZEYNEP, HASAN].map((k) => ({ ...k, yonetici: false })) },
   3: { ...COKLU, uyeler: [ELIF, MURAT].map((k) => ({ ...k, yonetici: false })) },
+  4: { ...IL_GRUBU, uyeler: [CEMAL, FATMA].map((k) => ({ ...k, yonetici: false })) },
 };
 
 const dkSonra = (dk: number) => Date.now() + dk * 60_000;
@@ -370,7 +381,7 @@ export function sahteApi(q: URLSearchParams): Api {
     // ?saklanan=1: oturumu uzun süre açılmadığı için kapanmış hesabın geçmişi bu bilgisayarda duruyor.
     saklanan: async (sil) => !sil && q.has('saklanan'),
     ben: async () => ben,
-    kisiler: async () => LISTE,
+    kisiler: async () => (ben.mudur ? { ...LISTE, gruplar: [VAKIF_GRUBU, IL_GRUBU, INCELEME, COKLU] } : LISTE),
     // Kilit ekranında "3 yeni mesaj bekliyor" yazar.
     okunmamisSayisi: async () => okunmamisToplami(LISTE),
     // Kilit ekranı: ?neden=bosta|ekran|elle (yoksa açılış), ?hak=1..5 (kalan yanlış PIN hakkı), ?etkin=EV-DIZUSTU (Köprü

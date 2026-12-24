@@ -7,6 +7,7 @@ import {
   Avatar,
   BaglamMenusu,
   DurumEtiketi,
+  grupTuru,
   kimlikSatiri,
   Onay,
   sonGorulmeKisa,
@@ -145,14 +146,14 @@ export function KisiListesi({ liste, islem, benId }: { liste: Liste; islem: Isle
 }
 
 /**
- * Vakıf grubu, üyesi olduğum serbest gruplar ve çoklu sohbetler. "Yeni grup" düğmesi başlıkta durur: listede bir sohbet
+ * Vakıf grubu, müdürsem il grubu, üyesi olduğum serbest gruplar ve çoklu sohbetler. "Yeni grup" düğmesi başlıkta durur: listede bir sohbet
  * kadar yer tutmaz, bölüm kapalıyken de görünür.
  * `ustte`: "Okunmamış" bölümünde gösterilen sohbetler; burada yinelenmez.
  */
 function GrupBolumu({ liste, ustte, islem, benId }: { liste: Liste; ustte: Set<number>; islem: Islem; benId: number }) {
   const [yeni, setYeni] = useState(false);
   const kapat = useCallback(() => setYeni(false), []);
-  // Tek kişilik vakıf grubunda yazışacak kimse yoktur.
+  // Tek kişilik vakıf ve il grubunda yazışacak kimse yoktur.
   // Henüz yazılmamış çoklu sohbet (açılıp yazılmadan kapatılan) listede gösterilmez.
   const gorunen = liste.gruplar.filter(
     (g) => (!g.vakif || g.uye_sayisi > 1) && (!g.coklu || liste.ozetler[grupSohbeti(g.id)]) && !ustte.has(grupSohbeti(g.id)),
@@ -244,7 +245,6 @@ function GrupSatiri({
   const silKapat = useCallback(() => setSilSor(false), []);
   const [cikSor, setCikSor] = useState(false);
   const cikKapat = useCallback(() => setCikSor(false), []);
-  const tur = grup.vakif ? 'Vakıf grubu' : grup.coklu ? 'Çoklu sohbet' : 'Grup';
   const id = grupSohbeti(grup.id);
   const ac = () => void api.sohbetAc(id);
   const durum = eski ? (grup.coklu ? 'çıktınız' : 'üyesi değilsiniz') : `${grup.uye_sayisi} üye`;
@@ -264,7 +264,7 @@ function GrupSatiri({
           <span className="satir-ad">{grup.ad}</span>
           {ozet && <span className="satir-zaman">{zamanKisa(ozet.zaman)}</span>}
         </div>
-        <span className="satir-bilgi">{`${tur} · ${durum}`}</span>
+        <span className="satir-bilgi">{`${grupTuru(grup)} · ${durum}`}</span>
         {ozet && (
           <div className="satir-alt">
             <span className="alt-yazi">{`${ozet.giden ? 'Siz: ' : ''}${ozet.metin}`}</span>

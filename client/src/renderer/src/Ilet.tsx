@@ -4,7 +4,7 @@ import { ILETME_UST, type GecmisKayit, type KisiListesi } from '../../ortak';
 import { sohbetApi } from './api';
 import { GrupAvatar } from './Grup';
 import { Ikon, Tik } from './Ikon';
-import { Avatar, HataKutusu, Pencerecik, tamAd, useGonderim, vakifSatiri } from './ortak';
+import { Avatar, grupTuru, HataKutusu, Pencerecik, tamAd, useGonderim, vakifSatiri } from './ortak';
 
 /** İletilebilecek sohbet: kişi ya da üyesi olduğum grup (sohbet kimliğiyle). */
 interface Aday {
@@ -67,7 +67,7 @@ export function IletPenceresi({
     const yerel = new Map<number, Aday>();
     for (const g of liste.gruplar)
       if (!g.vakif || g.uye_sayisi > 1)
-        yerel.set(grupSohbeti(g.id), { id: grupSohbeti(g.id), ad: g.ad, alt: g.vakif ? 'Vakıf grubu' : g.coklu ? 'Çoklu sohbet' : 'Grup', coklu: g.coklu });
+        yerel.set(grupSohbeti(g.id), { id: grupSohbeti(g.id), ad: g.ad, alt: grupTuru(g), coklu: g.coklu });
     for (const k of liste.kisiler) if (k.id !== benId && !k.engelli) yerel.set(k.id, kisiAdayi(k));
     yerel.delete(haric);
     const sira = new Map(liste.sohbetler.map((id, i) => [id, i]));

@@ -5,7 +5,7 @@ import { baglantiParcalari, bulunanParcalar } from './bicim';
 import { Ikon, Tik } from './Ikon';
 import { IfadeSimge, ifadeAdi } from './IfadeSimge';
 import { GrupAvatar } from './Grup';
-import { AdresBaglantisi, Avatar, BaglamMenusu, boyutYaz, DurumCipi, sydv, vakifSatiri, tamAd } from './ortak';
+import { AdresBaglantisi, Avatar, BaglamMenusu, boyutYaz, DurumCipi, grupTuru, sydv, vakifSatiri, tamAd } from './ortak';
 
 /* Sohbet penceresinin durum tutmayan parçaları; durum ve olaylar Sohbet.tsx'te. */
 
@@ -353,7 +353,7 @@ export function SohbetUstu({
           <div className="profil-bilgi">
             <div className="profil-ad">{grup.ad}</div>
             <div className="alt-yazi">
-              {`${grup.vakif ? 'Vakıf grubu' : grup.coklu ? 'Çoklu sohbet' : 'Grup'} · ${uyeDegil ? (grup.coklu ? 'çıktınız' : 'üyesi değilsiniz') : `${grup.uye_sayisi} üye`}`}
+              {`${grupTuru(grup)} · ${uyeDegil ? (grup.coklu ? 'çıktınız' : 'üyesi değilsiniz') : `${grup.uye_sayisi} üye`}`}
             </div>
             {/* Üye değilken eldeki liste yalnızca yazışmada mesajı olanlardır; üye listesi gibi gösterilmez. */}
             {!uyeDegil && (

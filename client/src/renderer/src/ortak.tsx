@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { AYDINLATMA_ADRESI, DURUM_ADI, KOSUL_ADRESI, ONAYCI_GUN, type Durum, type Kisi, type ListeKisi, type Vakif } from '@sydv/shared';
+import { AYDINLATMA_ADRESI, DURUM_ADI, KOSUL_ADRESI, ONAYCI_GUN, type Durum, type Grup, type Kisi, type ListeKisi, type Vakif } from '@sydv/shared';
 import { createPortal } from 'react-dom';
 import { kaldirmaBilgisi, type KaldirmaBilgisi } from '../../kaldirma';
 import { ALICI_BEKLEME_GUN, type Ben } from '../../ortak';
@@ -83,6 +83,9 @@ export const yerAdi = (s: string) =>
 
 /** Vakfın görünen adı: "Gebze SYDV". */
 export const sydv = (ad: string) => `${yerAdi(ad)} SYDV`;
+
+/** Grubun türü, satırlarda ve sohbet penceresinin başında görünen adıyla. */
+export const grupTuru = (g: Grup) => (g.mudurler ? 'İl grubu' : g.vakif ? 'Vakıf grubu' : g.coklu ? 'Çoklu sohbet' : 'Grup');
 
 /** İl, vakıf adıyla aynıysa (il merkezi vakfı) ikinci kez yazılmaz. */
 const ilAyri = (v: Vakif) => !!v.il && v.il.toLocaleUpperCase('tr-TR') !== v.ad.toLocaleUpperCase('tr-TR');

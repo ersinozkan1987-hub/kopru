@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CIHAZ_UST, DERECE, DURUM_ADI, DURUMLAR, KOSUL_SURUM, yetkiDerecesi, type Durum } from '@sydv/shared';
 import type { CihazIstegi, Duyuru, YonetimOzeti } from '@sydv/shared';
-import { DUYURU_GECIKME_UST, okunmamisDuyurular, okunmamisUygula, vakifYetkilisi, type Ben, type KisiListesi as Liste, type YeniSurum } from '../../ortak';
+import { DUYURU_GECIKME_UST, okunmamisDuyurular, okunmamisUygula, vakifYetkilisi, type Ben, type KisiListesi as Liste, type Olay, type YeniSurum } from '../../ortak';
 import { vadesiGelenler, type Hatirlatici } from '../../hatirlatma';
 import { api, hataMetni } from './api';
 import { Ikon } from './Ikon';
@@ -119,19 +119,27 @@ export function Ana() {
   const aramaRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    void api.ben().then(setBen);
-    void api.kisiler().then(setListe);
+    // Yanıt ile olayın geliş sırası garanti değildir: yanıt yoldayken gelen olay daha yenidir, ilk okuma üstüne yazmaz.
+    // İlk girişte ekran bağlantıdan önce açılır; geciken boş profil yanıtı, olayla gelen profili (ve Ayarlar'ı) siliyordu.
+    const gelen = new Set<Olay['t']>();
+    const ilk =
+      <T,>(olay: Olay['t'], yaz: (v: T) => void) =>
+      (v: T) =>
+        void (gelen.has(olay) || yaz(v));
+    void api.ben().then(ilk('ben', setBen));
+    void api.kisiler().then(ilk('kisiler', setListe));
     // Kilit açılınca pencere yeniden kurulur; bağlantı o sırada zaten açık ya da kopuk olabilir.
-    void api.bagli().then(setBagli);
+    void api.bagli().then(ilk('baglanti', setBagli));
     void api
       .cihazIstekleri()
-      .then(setIstekler)
+      .then(ilk('cihaz_istekleri', setIstekler))
       .catch(() => {});
     void api
       .yeniCihazlar()
-      .then(setYeniCihazlar)
+      .then(ilk('yeni_cihazlar', setYeniCihazlar))
       .catch(() => {});
     return api.olay((o) => {
+      gelen.add(o.t);
       if (o.t === 'ben') setBen(o.ben);
       if (o.t === 'kisiler') setListe(o);
       if (o.t === 'baglanti') setBagli(o.bagli);
@@ -348,7 +356,7 @@ function YeniSurumSeridi() {
   const [durum, setDurum] = useState('');
   const [hata, setHata] = useState('');
   useEffect(() => {
-    void api.yeniSurum().then(setYeni);
+    void api.yeniSurum().then((y) => setYeni((v) => v ?? y));
     // Açılışta indirilemeyen güncelleme: program açıldı, şerit nedenini söyler.
     void api.guncellemeDurumu().then((d) => d?.durum === 'hata' && setHata('Güncelleme indirilemedi'));
     return api.olay((o) => {
