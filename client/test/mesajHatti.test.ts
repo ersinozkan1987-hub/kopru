@@ -60,7 +60,10 @@ function sahte() {
       if (kul === d.paketYok) throw new Error('geçici');
       return ids.map((cihaz_id) => ({ cihaz_id }) as never);
     },
-    gonder: (m) => void (m.t === 'zarf_gonder' && giden.push(m)),
+    gonder: (m) => {
+      if (m.t === 'zarf_gonder') giden.push(m);
+      return true;
+    },
     sirala: <T,>(_ad: string, f: () => Promise<T>) => {
       const p = sira.then(f);
       sira = p.catch(() => {});
@@ -393,16 +396,23 @@ describe('MesajHatti (giden kuyruk)', () => {
     expect(d.giden[0]!.mesaj_id).toBe(i.mesaj_id);
   });
 
-  it('hatayı isteyen çağırana (geçmiş aktarımı) hata döner; içerik yine kuyrukta kalır ve yeniden denenir', async () => {
-    const { d, hat } = sahte();
-    const hata = new Error("EPERM: operation not permitted, rename 'signal.bin.yeni'");
-    d.yazmaHatasi = hata;
-    const i = metin();
-    // Ayarlar "N mesaj gönderildi" dememeli: paket gitmedi.
-    await expect(hat.gonder(KARSI, i, { hatayiDondur: true })).rejects.toBe(hata);
-    expect(d.giden).toHaveLength(0);
-    expect(hat.bekliyorMu(i.mesaj_id)).toBe(true);
-    expect(d.zamanlayicilar).toHaveLength(1);
+  it('çağıran (geçmiş aktarımı) içeriğin şimdi gidip gitmediğini öğrenir; gitmeyen kuyrukta kalır', async () => {
+    // Ayarlar "N mesaj gönderildi" dememeli: bağlantı kopuk, yeni bilgisayarın anahtarı alınamadı ya da disk hata verdi.
+    const engeller: ((d: ReturnType<typeof sahte>['d']) => void)[] = [
+      (d) => (d.bagli = false),
+      (d) => (d.paketYok = KARSI),
+      (d) => (d.yazmaHatasi = new Error("EPERM: operation not permitted, rename 'signal.bin.yeni'")),
+    ];
+    for (const engelle of engeller) {
+      const { d, hat } = sahte();
+      engelle(d);
+      const i = metin();
+      expect(await hat.gonder(KARSI, i)).toBe(false);
+      expect(d.giden).toHaveLength(0);
+      expect(hat.bekliyorMu(i.mesaj_id)).toBe(true);
+    }
+    const { hat } = sahte();
+    expect(await hat.gonder(KARSI, metin())).toBe(true);
   });
 
   it('bağlanınca toplu denemede biri hata verirse ötekiler yine gider; hata veren sonra yeniden denenir', async () => {

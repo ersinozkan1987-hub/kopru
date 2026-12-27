@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
+import WebSocket from 'ws';
 import type { Durum } from '@sydv/shared';
 import { pgliteDb, semaKur } from '../../server/src/db.js';
 import { davetOlustur, vakifOlustur } from '../../server/src/uyelik.js';
@@ -31,6 +32,24 @@ export interface Sunucu {
   kurucuYap(ad: string, soyad: string): Promise<void>;
   kapat(): Promise<void>;
 }
+
+/**
+ * Durum yayınlarının izi: sunucunun yolladığı ve programların pencerelerine ilettiği son durumlar, saatleriyle. Kırılan
+ * testte yazılır (hataDurumu) ve geciken durumun nerede beklediğini gösterir: sunucuda mı, programın ana sürecinde mi,
+ * pencerede mi. Yalnızca kaydeder; programı yoklamaz, çünkü yoklama uyuyan ana süreci uyandırıp gecikmeyi gizler.
+ */
+const IZ_UZUNLUGU = 12;
+const sunucuIzi: string[] = [];
+const saat = (ms: number) => new Date(ms).toISOString().slice(11, 23);
+const gonder = WebSocket.prototype.send;
+WebSocket.prototype.send = function (this: WebSocket, ...a: Parameters<typeof gonder>) {
+  if (typeof a[0] === 'string' && a[0].startsWith('{"t":"durum"')) {
+    const m = JSON.parse(a[0]) as { kullanici_id: number; durum: Durum };
+    sunucuIzi.push(`${saat(Date.now())} ${m.kullanici_id}:${m.durum}`);
+    sunucuIzi.splice(0, sunucuIzi.length - IZ_UZUNLUGU);
+  }
+  return gonder.apply(this, a);
+} as typeof gonder;
 
 export async function sunucuBaslat(): Promise<Sunucu> {
   const lite = new PGlite();
@@ -124,6 +143,7 @@ type AnaSurecDurumu = {
   __onde: string | null;
   __rozetler: string[];
   __yananlar: YanipSonme[];
+  __iletilenler: { zaman: number; kisiler: string }[];
 };
 
 /**
@@ -169,7 +189,7 @@ async function programiBaslat(sunucu: Sunucu, dizin: string, ayar: Record<string
   // Bildirimler ekrana çıkmaz, kaydedilir. Boşta kalma süresi testin elindedir: yoksa sonuç, testin çalıştığı
   // bilgisayarın o an kullanılıp kullanılmadığına bağlı olurdu (10 dakikadır dokunulmamış bilgisayarda herkes Dışarıda).
   adim('ana süreç deneme ayarları kuruluyor');
-  await app.evaluate(({ BrowserWindow, Notification, powerMonitor }) => {
+  await app.evaluate(({ app: a, BrowserWindow, Notification, powerMonitor, webContents }, uzunluk) => {
     const g = globalThis as unknown as AnaSurecDurumu;
     g.__bildirimler = [];
     g.__kapananlar = [];
@@ -177,6 +197,20 @@ async function programiBaslat(sunucu: Sunucu, dizin: string, ayar: Record<string
     g.__onde = null;
     g.__rozetler = [];
     g.__yananlar = [];
+    g.__iletilenler = [];
+    const izle = (w: Electron.WebContents) => {
+      const ilet = w.send.bind(w);
+      w.send = (kanal, ...arg) => {
+        const o = arg[0] as { t?: string; kisiler?: { id: number; durum: string }[] } | undefined;
+        if (o?.t === 'kisiler') {
+          g.__iletilenler.push({ zaman: Date.now(), kisiler: o.kisiler!.map((k) => `${k.id}:${k.durum}`).join(' ') });
+          g.__iletilenler.splice(0, g.__iletilenler.length - uzunluk);
+        }
+        ilet(kanal, ...arg);
+      };
+    };
+    webContents.getAllWebContents().forEach(izle);
+    a.on('web-contents-created', (_, w) => izle(w));
     Notification.prototype.show = function () {
       g.__bildirimler.push({ baslik: this.title, metin: this.body });
     };
@@ -198,7 +232,7 @@ async function programiBaslat(sunucu: Sunucu, dizin: string, ayar: Record<string
       g.__rozetler.push(aciklama);
       rozetKoy.call(this, resim, aciklama);
     };
-  });
+  }, IZ_UZUNLUGU);
   adim('ilk pencere bekleniyor');
   const ana = await app.firstWindow();
   const p: Program = {
@@ -239,7 +273,7 @@ export async function hataDurumu(testAdi: string): Promise<void> {
   const hata = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n', 1)[0]!;
   await mkdir(HATA_DIZINI, { recursive: true });
   const on = `${String(++hataNo).padStart(2, '0')}-${testAdi.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 60)}`;
-  const satirlar = [`test: ${testAdi}`];
+  const satirlar = [`test: ${testAdi}`, `yazılmaya başlandı: ${saat(Date.now())} (UTC)`, `sunucunun son yolladığı durumlar: ${sunucuIzi.join(' | ') || '(yok)'}`];
   let pn = 0;
   /** Programın ana süreci, her penceresi (görüntü ve metin) ve hata günlüğünün sonu. */
   const programiYaz = async (dizin: string, app: ElectronApplication | undefined, ek = '') => {
@@ -248,6 +282,8 @@ export async function hataDurumu(testAdi: string): Promise<void> {
       ? await sureli(app.evaluate(({ BrowserWindow }) => `${BrowserWindow.getAllWindows().length} pencere`)).catch((e) => `ANA SÜREÇ: ${hata(e)}`)
       : 'Electron süreci henüz başlamadı';
     satirlar.push('', `program ${pn} (${dizin}): ${ek}${ana}`);
+    const iletilen = app ? await sureli(app.evaluate(() => (globalThis as unknown as Partial<AnaSurecDurumu>).__iletilenler ?? [])).catch(() => []) : [];
+    satirlar.push(`  pencerelere son iletilen kişi durumları: ${iletilen.map((i) => `${saat(i.zaman)} ${i.kisiler}`).join(' | ') || '(yok)'}`);
     let wn = 0;
     for (const w of app?.windows() ?? []) {
       wn++;

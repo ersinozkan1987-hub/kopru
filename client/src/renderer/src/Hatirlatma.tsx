@@ -3,7 +3,7 @@ import { ertelemeSecenekleri, ONEM_ADLARI, siradaki, tekrarMetni, vadesiGelenler
 import { hatirlatmaApi as api, hataMetni } from './api';
 import { girdidenZaman, saatGirdisi, tarihGirdisi, zamanEtiketi } from './bicim';
 import { Ikon } from './Ikon';
-import { HataKutusu, useDakika } from './ortak';
+import { HataKutusu, tekTik, useDakika } from './ortak';
 
 /**
  * Zamanı gelen hatırlatıcıların küçük penceresi: her biri Tamamla ya da Ertele denene kadar burada durur.
@@ -64,14 +64,14 @@ function Kart({ h, simdi, calistir }: { h: Hatirlatici; simdi: number; calistir:
       <div className="hatirlatma-dugmeler">
         {baska === null ? (
           <>
-            <button className="dugme kucuk" onClick={() => calistir(api.hatirlaticiTamamla(h.id))}>
+            <button className="dugme kucuk" {...tekTik(() => calistir(api.hatirlaticiTamamla(h.id, h.zaman)))}>
               <Ikon ad="onay" boyut={15} />
               Tamamla
             </button>
             {secenekler
               .filter((s) => s.ad in TEK_TIK)
               .map((s) => (
-                <button key={s.ad} className="dugme kucuk ikincil" aria-label={`${s.ad} ertele`} title={`${s.ad} ertele`} onClick={() => calistir(api.hatirlaticiErtele(h.id, s.zaman))}>
+                <button key={s.ad} className="dugme kucuk ikincil" aria-label={`${s.ad} ertele`} title={`${s.ad} ertele`} {...tekTik(() => calistir(api.hatirlaticiErtele(h.id, s.zaman)))}>
                   {TEK_TIK[s.ad]}
                 </button>
               ))}

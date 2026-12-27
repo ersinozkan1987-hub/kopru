@@ -270,11 +270,16 @@ export class Hatirlaticilar {
     });
   }
 
-  /** Tamamlar (tekrarlıda sıradaki zamana ilerletir); `geriAl`: tamamlanmışı yeniden bekleyene çevirir. */
-  tamamla(id: unknown, geriAl?: unknown): Promise<void> {
+  /**
+   * Tamamlar (tekrarlıda sıradaki zamana ilerletir); `geriAl`: tamamlanmışı yeniden bekleyene çevirir. `zaman`:
+   * kullanıcının gördüğü kaydın zamanı. Kayıt artık o zamanda değilse istek o tekrar için değildir, yok sayılır: çift
+   * tıklama bir sonraki tekrarı da tamamlamasın.
+   */
+  tamamla(id: unknown, zaman: unknown, geriAl?: unknown): Promise<void> {
+    const gorulen = Zaman.parse(zaman);
     return this.degistir((liste, simdi) => {
       const eski = bul(liste, id);
-      if ((eski.tamamlandi !== undefined) !== (geriAl === true)) return liste;
+      if (eski.zaman !== gorulen || (eski.tamamlandi !== undefined) !== (geriAl === true)) return liste;
       let yeni: Hatirlatici;
       if (geriAl === true) {
         const { tamamlandi: _, ...h } = eski;
@@ -391,6 +396,8 @@ export class Hatirlaticilar {
   /**
    * `f`, yazmadan hemen önce o anki listeyle çalışır; aynı listeyi döndürürse hiçbir şey yazılmaz. Değişen kayda son
    * değişiklik anı yazılır, silinenin izi tutulur; ikisi de öteki bilgisayarlara gönderilmek üzere işaretlenir.
+   * Değişiklik, üstüne yapıldığı hâlden her zaman yenidir: bu bilgisayarın saati geri, ötekininki ileri olsa da
+   * kullanıcının son düzenlemesi (silmesi) iki bilgisayarda da geçerli olur.
    */
   private degistir(f: (liste: Hatirlatici[], simdi: number) => Hatirlatici[]): Promise<void> {
     return this.yaz((d, simdi) => {
@@ -400,14 +407,15 @@ export class Hatirlaticilar {
       const kalan = new Set<string>();
       const liste = yeni.map((h) => {
         kalan.add(h.id);
-        if (eski.get(h.id) === h) return h;
+        const onceki = eski.get(h.id);
+        if (onceki === h) return h;
         d.gonderilecek.add(h.id);
         d.silinenler.delete(h.id);
-        return { ...h, degisti: simdi };
+        return { ...h, degisti: onceki ? Math.max(simdi, sonDegisim(onceki) + 1) : simdi };
       });
-      for (const id of eski.keys())
+      for (const [id, onceki] of eski)
         if (!kalan.has(id)) {
-          d.silinenler.set(id, simdi);
+          d.silinenler.set(id, Math.max(simdi, sonDegisim(onceki)));
           d.gonderilecek.add(id);
         }
       return { ...d, liste };

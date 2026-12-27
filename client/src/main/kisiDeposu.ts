@@ -1,6 +1,6 @@
 import { grupMu, sohbetGrubu, type Durum, type Grup, type Kisi, type ListeKisi } from '@sydv/shared';
 import type { GecmisKayit, KisiListesi, SohbetOzeti } from '../ortak';
-import type { SohbetSonu } from './gecmis';
+import { zamanSirasi, type SohbetSonu } from './gecmis';
 
 const mesajYazisi = (m: GecmisKayit) =>
   m.silindi ? 'Bu mesaj silindi' : m.dosya ? `Dosya: ${m.dosya.ad}` : (m.metin ?? '').replace(/\s+/g, ' ').slice(0, 120);
@@ -33,7 +33,9 @@ export class KisiDeposu {
       gruplar: [...this.gruplar.values()],
       eskiGruplar: this.eskiGruplar(),
       sohbetler: this.sohbetler,
-      okunmamis: Object.fromEntries(this.okunmamis),
+      // Engellenen kişinin satırı listede yoktur: okunmamışı da sayılmaz (görev çubuğu, tepsi, kilit ekranı), yoksa sayı
+      // hiç sönmezdi. Engel kalkınca satırıyla birlikte geri gelir.
+      okunmamis: Object.fromEntries([...this.okunmamis].filter(([id]) => !this.kisiler.get(id)?.engelli)),
       ozetler: Object.fromEntries([...this.ozetler].map(([id, o]) => [id, this.satir(id, o)])),
       tumu: this.tumu,
     };
@@ -88,6 +90,16 @@ export class KisiDeposu {
   tumunuAyarla(liste: ListeKisi[]) {
     for (const k of liste) this.kisiler.set(k.id, k);
     this.tumu = liste.map((k) => k.id);
+  }
+
+  /**
+   * Sohbetleri son mesajın zamanına göre, yeniden eskiye sıralar ve sırayı döndürür. Diskten gelen sıra dosyanın değişme
+   * zamanınadır: eski bir mesaja gelen ifade ya da okundu bilgisi sohbeti öne geçirirdi. Özeti olmayanlar sonda, kendi
+   * sırasıyla kalır.
+   */
+  sohbetleriSirala(): number[] {
+    const zaman = (id: number) => ({ zaman: this.ozetler.get(id)?.zaman ?? '' });
+    return (this.sohbetler = [...this.sohbetler].sort((a, b) => zamanSirasi(zaman(b), zaman(a))));
   }
 
   /** Bilinen bir kişinin durumu değişti; bilinmiyorsa false. */
@@ -149,6 +161,11 @@ export class KisiDeposu {
   okunmamisAyarla(id: number, sayi: number) {
     if (sayi > 0) this.okunmamis.set(id, sayi);
     else this.okunmamis.delete(id);
+  }
+
+  /** Okunmamış mesajı olan sohbetler. */
+  okunmamisOlanlar(): number[] {
+    return [...this.okunmamis.keys()];
   }
 
   okunmamisSayisi(id: number) {

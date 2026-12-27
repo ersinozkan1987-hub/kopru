@@ -31,7 +31,7 @@ import { GORUNTU_UST, goruntuTuru, ILETME_UST, ulasmadi, type GecmisKayit, type 
 import { AgHatasi, type Ag } from './ag';
 import { AnahtarDefteri } from './anahtarlar';
 import { kimlikYaz, type Kimlik } from './depo';
-import { DUZENLEME_UST, GecmisPaketSema, type DepoKayit, type Gecmis, type GecmisPaketi } from './gecmis';
+import { DUZENLEME_UST, GecmisPaketSema, zamanSirasi, type DepoKayit, type Gecmis, type GecmisPaketi } from './gecmis';
 import { yutVeKaydet } from './gunluk';
 import type { HatirlaticiDegisimi } from './hatirlatici';
 import type { KisiDeposu } from './kisiDeposu';
@@ -215,7 +215,7 @@ export class Mesajlasma {
               throw e;
             }),
       paketAl: (kul, cihazlar) => this.ag.istek<CihazPaketi[]>(`/api/paket/${kul}`, 'POST', { cihazlar }),
-      gonder: (m) => (this.kapali ? undefined : b.ag.gonder(m)),
+      gonder: (m) => !this.kapali && b.ag.gonder(m),
       sirala: (ad, f) => b.sirala(ad, f),
       durumGuncelle: (sohbetId, mesajId, durum) => this.durumGuncelle(sohbetId, mesajId, durum),
       zamanla: (f, ms) => setTimeout(f, ms),
@@ -848,11 +848,9 @@ export class Mesajlasma {
     const cihazlar = await this.anahtarlar.getir(ben.kullanici_id);
     if (!cihazlar.some((c) => c.cihaz_id === cihazId)) throw new Error('Bu bilgisayar hesabınızda onaylı değil');
     const icerik = this.icerikOlustur(ben.kullanici_id, { tur: 'gecmis', hedef_cihaz_id: cihazId, dosya: { dosya_id, anahtar }, ...(s.tasinma && { tasinma: true }) });
-    // Paket yalnızca bellekteki kuyrukta yeniden denenir: gitmediyse Ayarlar "gönderildi" dememeli. Ham dosya hatası
-    // pencereye gitmez (günlüğe yazıldı). Alan bilgisayar aynı mesajı iki kez kaydetmez; yeniden göndermek zararsızdır.
-    await this.hat.gonder(ben.kullanici_id, icerik, { hatayiDondur: true }).catch((e: unknown) => {
-      throw new Error('Geçmiş şu an gönderilemedi; Köprü yarım dakika sonra yeniden deneyecek', { cause: e });
-    });
+    // Gitmeyen paket (bağlantı yok, anahtar alınamadı, disk hatası) yalnızca bellekteki kuyrukta bekler: Ayarlar
+    // "gönderildi" dememeli. Alan bilgisayar aynı mesajı iki kez kaydetmez; yeniden göndermek zararsızdır.
+    if (!(await this.hat.gonder(ben.kullanici_id, icerik))) throw new Error('Geçmiş şu an gönderilemedi. Köprü açık kaldıkça kendiliğinden yeniden dener.');
     return sayi;
   }
 
@@ -877,7 +875,10 @@ export class Mesajlasma {
     const paket = GecmisPaketSema.parse(JSON.parse(acik.toString('utf8'))) as unknown as GecmisPaketi;
     let sayi = 0;
     let kuyruga = 0;
-    for (const s of paket.sohbetler)
+    // Son yazışılan sohbetin dosyası en son yazılır: sohbetler dosyanın değişme zamanıyla seçilir (bkz. Gecmis.sohbetIdleri).
+    // Paketteki sırayla (yeniden eskiye) yazılsaydı en eski sohbet en yeni görünürdü.
+    const sirali = paket.sohbetler.map((s) => ({ ...s, zaman: s.kayitlar.reduce((en, k) => (k.yon !== 'bilgi' && k.zaman > en ? k.zaman : en), '') })).sort(zamanSirasi);
+    for (const s of sirali)
       for (const k of s.kayitlar) {
         if (!(await this.g.kaydet(s.id, k))) continue;
         sayi++;

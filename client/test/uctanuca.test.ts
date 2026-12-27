@@ -126,7 +126,7 @@ const ic = (i: Istemci) =>
       ag: {
         on(olay: 'mesaj', f: (m: GelenMesaj) => void): void;
         emit(olay: 'oturum_gecersiz' | 'bagli'): void;
-        gonder(m: { t: string; zarf_idler?: number[]; kopyalar?: { cihaz_id: number }[] }): void;
+        gonder(m: { t: string; zarf_idler?: number[]; kopyalar?: { cihaz_id: number }[] }): boolean;
       };
     };
   };
@@ -139,7 +139,7 @@ function onaylariIzle(i: Istemci): number[][] {
   const asil = ag.gonder.bind(ag);
   ag.gonder = (m) => {
     if (m.t === 'ack') onaylar.push(m.zarf_idler!);
-    asil(m);
+    return asil(m);
   };
   return onaylar;
 }
@@ -519,6 +519,12 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     await hazir(alan2);
     expect(alan2.c.kisiListesi().okunmamis).toEqual({ [gId]: 2 });
 
+    // Engellenen kişinin satırı listeden kalkar: sayısı da (görev çubuğunda) kalmaz, engel kalkınca geri gelir.
+    await alan2.c.engelle(gId);
+    expect(alan2.c.kisiListesi().okunmamis).toEqual({});
+    await alan2.c.engelKaldir(gId);
+    expect(alan2.c.kisiListesi().okunmamis).toEqual({ [gId]: 2 });
+
     // Okunan sohbetin sayısı sıfırlanır; yeniden açılınca geri gelmez.
     await alan2.c.mesaj.okundu(gId);
     expect(alan2.c.kisiListesi().okunmamis).toEqual({});
@@ -595,6 +601,13 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     expect(a.c.mesaj.anahtarlar.yeniCihazlar()).toEqual([]);
     expect(a.bildirimler).not.toContain('Yeni bilgisayar');
     expect((await a2.c.mesaj.gecmis(bId)).map((m) => m.metin ?? m.dosya?.ad)).toEqual(['selam', 've aleyküm selam', 'sağ olun', 'rapor.txt', 'yokken yazdım']);
+    // Sohbetler yeni bilgisayarda da son yazışılan önce sıralanır (tersine dönmez). Dosyalar da bu sırayla yazılmıştır;
+    // art arda yazılan iki dosyanın zamanı aynı olabilir (Windows'un saat adımı).
+    const sira = a.c.kisiListesi().sohbetler;
+    expect(sira.length).toBeGreaterThan(1);
+    expect(a2.c.kisiListesi().sohbetler).toEqual(sira);
+    const zamanlar = await Promise.all(sira.map(async (id) => (await stat(join(a2.dizin, 'gecmis', `${id}.log`))).mtimeMs));
+    expect(zamanlar).toEqual([...zamanlar].sort((x, y) => y - x));
 
     // Burak, Ayşe'nin yeni cihazını öğrenir (sohbete bilgi satırı düşer) ve mesajı iki cihaza da şifreler.
     await b.olay('mesaj', (o) => o.kayit.yon === 'bilgi' && o.kisi_id === aId);
@@ -1142,7 +1155,8 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     expect((await b.c.hatirlatici.hepsi()).map((h) => h.baslik)).toEqual(['Açıkken gelen', 'Gizli kalacak']);
     // Dosya şifrelidir: başlık diskte açık durmaz.
     expect(await readFile(join(b.dizin, 'hatirlaticilar.bin'), 'utf8')).not.toContain('Gizli');
-    await b.c.hatirlatici.tamamla((await b.c.hatirlatici.hepsi())[0]!.id);
+    const [ilk] = await b.c.hatirlatici.hepsi();
+    await b.c.hatirlatici.tamamla(ilk!.id, ilk!.zaman);
     expect(b.c.bekleyenHatirlatici).toBe(1);
   });
 
@@ -1587,7 +1601,8 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
       await h.olay('mesaj_durum', (o) => o.mesaj_id === bekleyen && o.durum === 'bekliyor');
       // Hatırlatıcılar: biri tekrarlı ve bekliyor, biri tamamlanmış; ikisi de taşınır.
       await h.c.hatirlatici.kaydet({ baslik: 'Taşınacak iş', onem: 'onemli', baslangic: Date.now() + 3_600_000, tekrar: { t: 'gun', her: 1 } });
-      await h.c.hatirlatici.tamamla(await h.c.hatirlatici.kaydet({ baslik: 'Bitmiş iş', onem: 'normal', baslangic: Date.now() + 3_600_000 }));
+      const biten = Date.now() + 3_600_000;
+      await h.c.hatirlatici.tamamla(await h.c.hatirlatici.kaydet({ baslik: 'Bitmiş iş', onem: 'normal', baslangic: biten }), biten);
       const hatirlaticilar = structuredClone(await h.c.hatirlatici.hepsi());
       expect(hatirlaticilar).toHaveLength(2);
 
@@ -1644,7 +1659,7 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
       const asil = ag.gonder.bind(ag);
       ag.gonder = (m) => {
         if (m.t === 'zarf_gonder') gidenler.push(m.kopyalar!.map((k) => k.cihaz_id));
-        asil(m);
+        return asil(m);
       };
       // Hatırlatıcılar bilgisayarlar arasında eşitlenir: hesabın öteki bilgisayarına hemen, yeni bilgisayara geçmişle gider.
       await a2.c.hatirlatici.kaydet({ baslik: 'İkinci bilgisayarda yazıldı', onem: 'normal', baslangic: Date.now() + 3_600_000 });

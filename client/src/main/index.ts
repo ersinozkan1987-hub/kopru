@@ -65,6 +65,7 @@ import { Guncelleyici } from './guncelleme';
 import { ZodError } from 'zod';
 import { gunluk, gunlukKur, hataMetni, yutVeKaydet } from './gunluk';
 import { dahaYeni, sonucsuz } from './kurulumDenemesi';
+import { Taslaklar } from './taslak';
 
 declare const __SUNUCU__: string;
 
@@ -95,6 +96,9 @@ gunlukKur(join(app.getPath('userData'), 'hata.log'), app.getVersion());
 process.on('uncaughtException', (e) => gunluk(`ana süreç: ${e.stack ?? e}`));
 process.on('unhandledRejection', (e) => gunluk(`ana süreç (promise): ${e instanceof Error ? e.stack : String(e)}`));
 
+/** Gönderilmemiş yazı duran pencereler: varken boştaki bilgisayarda güncelleme kurulmaz (bkz. taslak.ts). */
+const taslaklar = new Taslaklar<Electron.WebContents>();
+
 /** goster: pencere hazır olunca nasıl gösterileceği (uyarı penceresi odağı almadan açılır). */
 function pencere(hash: string, secenek: Electron.BrowserWindowConstructorOptions, goster = (w: BrowserWindow) => w.show()) {
   const w = new BrowserWindow({
@@ -111,12 +115,15 @@ function pencere(hash: string, secenek: Electron.BrowserWindowConstructorOptions
       spellcheck: false,
     },
   });
+  const icerik = w.webContents;
+  w.on('closed', () => taslaklar.bildir(icerik, false, 0));
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   w.webContents.on('will-navigate', (e) => e.preventDefault());
   w.once('ready-to-show', () => goster(w));
   // Pencere süreci çökerse kaydedilir ve pencere kendiliğinden yeniden yüklenir.
   w.webContents.on('render-process-gone', (_e, d) => {
     gunluk(`pencere ${hash} süreci kapandı: ${d.reason} (${d.exitCode})`);
+    taslaklar.bildir(icerik, false, 0);
     if (!w.isDestroyed() && d.reason !== 'clean-exit') setTimeout(() => !w.isDestroyed() && w.reload(), 500);
   });
   w.on('unresponsive', () => gunluk(`pencere ${hash} yanıt vermiyor`));
@@ -243,8 +250,8 @@ function fotografAc(sohbetId: number, mesajId: string) {
 let hatirlaticiPenceresi: BrowserWindow | null = null;
 /**
  * Hatırlatıcıların kendi penceresi: listeler, liste ve seçilenin ayrıntısı yan yana. Tek pencere vardır; açıksa öne gelir.
- * Sohbet penceresinin ilk boyutunda, imlecin bulunduğu ekranın ortasında açılır. Köprü kilitlenince kapatılır
- * (değişiklikler yazıldıkları anda kaydedildiği için pencerede bekleyen iş kalmaz).
+ * Sohbet penceresinin ilk boyutunda, imlecin bulunduğu ekranın ortasında açılır. Köprü kilitlenince sohbet pencereleri
+ * gibi gizlenir: henüz eklenmemiş hatırlatıcıya yazılanlar durur.
  */
 function hatirlaticilariAc() {
   if (hatirlaticiPenceresi) return oneGetir(hatirlaticiPenceresi);
@@ -532,14 +539,15 @@ async function durumGocu() {
 powerMonitor.on('suspend', () => cekirdek.kilitle('ekran'));
 
 /**
- * Köprü kilitlenince sohbet pencereleri gizlenir (görev çubuğundan da kalkar; küçültülmüş olan oradan açılamasın).
- * Pencereler kapatılmaz: yarım yazılmış mesaj durur. Değer: pencere gizlenirken küçültülmüş müydü.
+ * Köprü kilitlenince sohbet pencereleri ve hatırlatıcıların penceresi gizlenir (görev çubuğundan da kalkar; küçültülmüş
+ * olan oradan açılamasın). Kapatılmazlar: yarım yazılmış mesaj ve hatırlatıcı durur. Değer: pencere gizlenirken
+ * küçültülmüş müydü.
  */
-const gizlenenSohbetler = new Map<BrowserWindow, boolean>();
-function sohbetleriGizle() {
-  for (const w of sohbetler.values()) {
-    if (w.isDestroyed() || gizlenenSohbetler.has(w)) continue;
-    gizlenenSohbetler.set(w, w.isMinimized());
+const gizlenenler = new Map<BrowserWindow, boolean>();
+function pencereleriGizle() {
+  for (const w of [...sohbetler.values(), ...(hatirlaticiPenceresi ? [hatirlaticiPenceresi] : [])]) {
+    if (w.isDestroyed() || gizlenenler.has(w)) continue;
+    gizlenenler.set(w, w.isMinimized());
     w.hide();
   }
 }
@@ -548,12 +556,12 @@ function sohbetleriGizle() {
 let kilitSonrasiSohbet: number | null = null;
 
 function kilitAcildi() {
-  for (const [w, kucuk] of gizlenenSohbetler) {
+  for (const [w, kucuk] of gizlenenler) {
     if (w.isDestroyed()) continue;
     w.showInactive();
     if (kucuk) w.minimize();
   }
-  gizlenenSohbetler.clear();
+  gizlenenler.clear();
   bostaAyarla(false);
   durumGocu().catch(yutVeKaydet('durum göçü'));
   if (kilitSonrasiSohbet !== null) sohbetAc(kilitSonrasiSohbet);
@@ -581,13 +589,13 @@ cekirdek.on('olay', (o) => {
     bildirimleriKapat();
     // Kilitlenince ve hesap kaldırılınca: çözülmüş fotoğraf ekranda, Windows'ta açılmış fotoğrafların kopyaları diskte kalmaz.
     fotoPenceresi?.destroy();
-    hatirlaticiPenceresi?.destroy();
+    if (o.asama !== 'kilitli') hatirlaticiPenceresi?.destroy();
     void acilanlariSil();
   }
-  if (o.asama === 'kilitli') sohbetleriGizle();
+  if (o.asama === 'kilitli') pencereleriGizle();
   if (o.asama === 'hazir') kilitAcildi();
   if (o.asama === 'giris') {
-    gizlenenSohbetler.clear();
+    gizlenenler.clear();
     kilitSonrasiSohbet = null;
     for (const w of sohbetler.values()) w.destroy();
     anaPencereyiGoster();
@@ -938,6 +946,9 @@ ipcMain.on('hata', (e, metin: unknown) => {
 ipcMain.on('yaziyor', (e, id: unknown) => {
   if (bizimPencere(e.sender) && Number.isInteger(id) && cekirdek.asama === 'hazir') cekirdek.yaziyor(id as number);
 });
+ipcMain.on('taslak', (e, dolu: unknown) => {
+  if (bizimPencere(e.sender)) taslaklar.bildir(e.sender, dolu === true, Date.now());
+});
 tut('okundu', (id: unknown) => cekirdek.mesaj.okundu(sohbetNo(id)));
 tut('okunmamisSayisi', () => okunmamis);
 tut('kilitBilgisi', () => cekirdek.kilitBilgisi(Math.max(1, Math.round(KILIT_BOSTA_SN / 60))));
@@ -1025,7 +1036,7 @@ tut('hatirlaticilariAc', () => hatirlaticilariAc());
 tut('hatirlaticilar', () => cekirdek.hatirlatici.hepsi());
 tut('hatirlaticiKaydet', (girdi: unknown, id: unknown) => cekirdek.hatirlatici.kaydet(girdi, id ?? undefined));
 tut('hatirlaticiSil', (idler: unknown) => cekirdek.hatirlatici.sil(idler));
-tut('hatirlaticiTamamla', (id: unknown, geriAl: unknown) => cekirdek.hatirlatici.tamamla(id, geriAl));
+tut('hatirlaticiTamamla', (id: unknown, zaman: unknown, geriAl: unknown) => cekirdek.hatirlatici.tamamla(id, zaman, geriAl));
 tut('hatirlaticiErtele', (id: unknown, zaman: unknown) => cekirdek.hatirlatici.ertele(id, zaman));
 
 
@@ -1167,11 +1178,12 @@ void app.whenReady().then(async () => {
     denetim = false;
     if (guncelleyici.bilinen) yeniSurumBildir(guncelleyici.bilinen);
     // Açılışta indirilemeyen (ya da açılıştan sonra yarıda kalan) güncelleme beş dakika sonra yeniden denenir; sonra saatte
-    // bir denetlenir. İndirilen sürüm bilgisayar 2 dakika boştayken kurulur.
+    // bir denetlenir. İndirilen sürüm bilgisayar 2 dakika boştayken kurulur; bir pencerede gönderilmemiş yazı varsa beklenir
+    // (kullanıcı "Şimdi güncelle" diyebilir).
     setTimeout(() => sonGuncelleme?.durum === 'hata' && void arkaPlandaGuncelle(), 5 * 60 * 1000);
     setInterval(() => void arkaPlandaGuncelle(), 60 * 60 * 1000);
     setInterval(() => {
-      if (guncelleyici?.hazir && powerMonitor.getSystemIdleTime() >= 120) void guncelleyici.kur();
+      if (guncelleyici?.hazir && powerMonitor.getSystemIdleTime() >= 120 && !taslaklar.bekletir(Date.now())) void guncelleyici.kur();
     }, 60 * 1000);
   }
 

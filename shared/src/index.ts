@@ -304,7 +304,7 @@ export interface IlOzeti {
   /** Üyesi olan vakıflar. */
   katilan: number;
   uye: number;
-  /** Üyesi olup müdürü olmayan vakıflar: başvurularına Köprü yönetimi karar verir. */
+  /** Üyesi olup müdürü de vakıf sorumlusu da olmayan vakıflar: başvurularına Köprü yönetimi karar verir. */
   mudursuz: number;
   /** Bu yöneticinin kararını bekleyen başvurular. */
   bekleyen: number;
@@ -718,7 +718,10 @@ export interface Duyuru {
   onay: boolean;
   /** Yazan "önemli" olarak işaretledi. */
   onemli: boolean;
-  /** Bakan kişi duyuruyu yönetebilir (yazan ya da kapsamındaki yönetici): kaldırır, sabitler, okuma listesini görür. */
+  /**
+   * Bakan kişi duyuruyu yönetebilir (yetkisi süren yazan, kapsamındaki yönetici ya da yazanının yetkisi kalmamış vakıf
+   * duyurusunda vakfın müdürü): kaldırır, sabitler, okuma listesini görür.
+   */
   yonetir: boolean;
   anket: DuyuruAnketi | null;
   /** Okuyan ve hedefteki kişi sayısı: yalnızca yönetebilene. */

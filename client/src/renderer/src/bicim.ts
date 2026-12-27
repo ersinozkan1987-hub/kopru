@@ -11,7 +11,8 @@ export interface Parca {
 }
 export type Blok = { t: 'p'; satirlar: Parca[][] } | { t: 'ul' | 'ol'; maddeler: Parca[][] };
 
-const BAG = /https?:\/\/[^\s<>"']+/g;
+/** Yön karakterleri adrese girmez: adresin içindeki bir RLO, gerisini tersten (başka bir adres gibi) çizdirirdi. */
+const BAG = /https?:\/\/[^\s<>"'\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g;
 const SON_NOKTALAMA = /[.,;:!?)\]]+$/;
 
 function baglantilar(m: string, kalin: boolean): Parca[] {
@@ -27,6 +28,18 @@ function baglantilar(m: string, kalin: boolean): Parca[] {
   }
   ekle(m.slice(son));
   return p;
+}
+
+/**
+ * Adresin gideceği site: "https://turkiye.gov.tr@kotu.example/" için "kotu.example". Latin harfi olmayanlar "xn--" ile yazılır:
+ * benzer harfle kurulmuş ad gerçeğinden ayırt edilir. Geçersiz adreste null.
+ */
+export function adresSitesi(adres: string): string | null {
+  try {
+    return new URL(adres).host;
+  } catch {
+    return null;
+  }
 }
 
 /** Sohbet mesajındaki http(s) adreslerini ayırır. Mesajda duyurudaki öteki biçimler (kalın, liste) yoktur. */

@@ -51,6 +51,12 @@ async function kur(o: { dizin?: string; anahtar?: string; simdi?: number } = {})
   return { h, dizin, anahtar, yol, saat, uyarilar, durum, ilerle, tek, bekleyenMs: () => bekleyen?.ms ?? null };
 }
 
+/** Uyarı penceresindeki "Tamamla" gibi: kaydın o an görünen zamanıyla. */
+async function tamamla(s: Awaited<ReturnType<typeof kur>>, baslik: string, geriAl?: boolean) {
+  const h = await s.tek(baslik);
+  await s.h.tamamla(h.id, h.zaman, geriAl);
+}
+
 const girdi = (baslik: string, baslangic: number, ek: Partial<HatirlaticiGirdi> = {}): HatirlaticiGirdi => ({ baslik, onem: 'normal', baslangic, ...ek });
 const dosya = async (yol: string, anahtar: string) =>
   JSON.parse(yerelCoz((await readFile(yol, 'utf8')).trim(), anahtar)) as { kayitlar: Hatirlatici[]; silinenler: { id: string; zaman: number }[]; gonderilecek: string[] };
@@ -82,7 +88,7 @@ describe('hatırlatıcı servisi: uyarı', () => {
     expect(s.uyarilar.at(-1)).toEqual({ kim: ['İlaç'], israr: true, an: DK + ISRAR_MS });
     s.ilerle(ISRAR_MS);
     expect(s.uyarilar).toHaveLength(3);
-    await s.h.tamamla((await s.tek('İlaç')).id);
+    await tamamla(s, 'İlaç');
     s.ilerle(4 * ISRAR_MS);
     expect(s.uyarilar).toHaveLength(3);
   });
@@ -137,7 +143,7 @@ describe('hatırlatıcı servisi: tekrar', () => {
     s.ilerle(90 * DK);
     expect(s.uyarilar.map((u) => [u.an / DK, u.israr])).toEqual([[60, false], [120, false], [180, false]]);
     // Bekleyen tek uyarı vardır: kaçırılanlar birikmez.
-    await s.h.tamamla((await s.tek('Su iç')).id);
+    await tamamla(s, 'Su iç');
     expect((await s.tek('Su iç')).zaman).toBe(T0 + 240 * DK);
     expect(s.h.vadesiGelenSayisi()).toBe(0);
     s.ilerle(30 * DK);
@@ -158,25 +164,34 @@ describe('hatırlatıcı servisi: tekrar', () => {
   it('zamanından önce tamamlanan tekrar atlanır', async () => {
     const s = await kur();
     await s.h.kaydet(girdi('Günlük', T0 + 60 * DK, { tekrar: { t: 'gun', her: 1 } }));
-    await s.h.tamamla((await s.tek('Günlük')).id);
+    await tamamla(s, 'Günlük');
     const h = await s.tek('Günlük');
     expect(new Date(h.zaman).getDate()).toBe(11);
     expect(h.tamamlandi).toBeUndefined();
+  });
+
+  it('aynı tekrar için ikinci "Tamamla" (çift tıklama) bir sonraki tekrarı atlatmaz', async () => {
+    const s = await kur();
+    await s.h.kaydet(girdi('Haftalık rapor', T0 + 60 * DK, { tekrar: { t: 'gun', her: 7 } }));
+    const { id, zaman } = await s.tek('Haftalık rapor');
+    // İki istek de ekranda aynı zamanı gören düğmeden gelir.
+    await Promise.all([s.h.tamamla(id, zaman), s.h.tamamla(id, zaman)]);
+    expect(new Date((await s.tek('Haftalık rapor')).zaman).getDate()).toBe(17);
+    expect(() => s.h.tamamla(id, 'yarın')).toThrow();
   });
 
   it('serinin sonuncusu tamamlanınca hatırlatıcı tamamlanır; geri alınınca yeniden bekler ama bildirim çıkmaz', async () => {
     const s = await kur();
     await s.h.kaydet(girdi('İki kez', T0 + DK, { tekrar: { t: 'aralik', dk: 10 }, bitis: { kez: 2 } }));
     s.ilerle(DK);
-    const id = (await s.tek('İki kez')).id;
-    await s.h.tamamla(id);
+    await tamamla(s, 'İki kez');
     expect((await s.tek('İki kez')).zaman).toBe(T0 + 11 * DK);
     s.ilerle(10 * DK);
-    await s.h.tamamla(id);
+    await tamamla(s, 'İki kez');
     expect((await s.tek('İki kez')).tamamlandi).toBe(T0 + 11 * DK);
     expect(s.h.vadesiGelenSayisi()).toBe(0);
     const adet = s.uyarilar.length;
-    await s.h.tamamla(id, true);
+    await tamamla(s, 'İki kez', true);
     expect((await s.tek('İki kez')).tamamlandi).toBeUndefined();
     expect(s.h.vadesiGelenSayisi()).toBe(1);
     s.ilerle(60 * DK);
@@ -318,6 +333,29 @@ describe('hatırlatıcı servisi: bilgisayarlar arasında eşitleme', () => {
     expect(await b.h.hepsi()).toEqual([]);
   });
 
+  it('bilgisayarlardan birinin saati yanlış olsa da son düzenleme ve silme ikisinde de geçerli olur', async () => {
+    const YIL = 365 * 24 * 60 * DK;
+    // B'nin saati önce bir yıl ileri, sonra bir yıl geri.
+    for (const kayma of [YIL, -YIL]) {
+      const a = await kur();
+      const b = await kur({ simdi: T0 + kayma });
+      const id = await a.h.kaydet(girdi('İlk', T0 + 2 * YIL));
+      await aktar(a, b);
+      const basliklar = async () => [(await a.h.hepsi()).map((h) => h.baslik), (await b.h.hepsi()).map((h) => h.baslik)];
+      // Kullanıcı bir bilgisayarda düzenler, değişiklik ötekine geçer, orada yeniden düzenler.
+      await b.h.kaydet(girdi('B’de', T0 + 2 * YIL), id);
+      await a.h.birlestir(b.h.bekleyenDegisim()!);
+      expect(await basliklar()).toEqual([['B’de'], ['B’de']]);
+      a.saat.t += DK;
+      await a.h.kaydet(girdi('A’da', T0 + 2 * YIL), id);
+      await b.h.birlestir(a.h.bekleyenDegisim()!);
+      expect(await basliklar()).toEqual([['A’da'], ['A’da']]);
+      await b.h.sil([id]);
+      await a.h.birlestir(b.h.bekleyenDegisim()!);
+      expect(await basliklar()).toEqual([[], []]);
+    }
+  });
+
   it('silinme izleri 60 gün tutulur', async () => {
     const s = await kur();
     const id = await s.h.kaydet(girdi('Eski', T0 + DK));
@@ -366,7 +404,8 @@ describe('hatırlatıcı servisi: düzenleme', () => {
     const { id } = await s.tek('Eski');
     await s.h.ertele(id, T0 + 30 * DK);
     await s.h.kaydet(girdi('Yeni', T0 + DK, { onem: 'onemli' }), id);
-    expect(await s.tek('Yeni')).toEqual({ id, baslik: 'Yeni', onem: 'onemli', baslangic: T0 + DK, zaman: T0 + DK, ertelendi: T0 + 30 * DK, olusturma: T0, degisti: T0 + DK });
+    // Aynı anda yapılan ikinci değişiklik de öncekinden yeni sayılır.
+    expect(await s.tek('Yeni')).toEqual({ id, baslik: 'Yeni', onem: 'onemli', baslangic: T0 + DK, zaman: T0 + DK, ertelendi: T0 + 30 * DK, olusturma: T0, degisti: T0 + DK + 1 });
   });
 
   it('zaman değişirse erteleme ve tamamlanma kalkar, uyarı yeni zamanda gelir', async () => {
@@ -374,7 +413,7 @@ describe('hatırlatıcı servisi: düzenleme', () => {
     await s.h.kaydet(girdi('İş', T0 + DK));
     s.ilerle(DK);
     const { id } = await s.tek('İş');
-    await s.h.tamamla(id);
+    await tamamla(s, 'İş');
     await s.h.kaydet(girdi('İş', T0 + 20 * DK), id);
     const h = await s.tek('İş');
     expect([h.zaman, h.tamamlandi, h.ertelendi]).toEqual([T0 + 20 * DK, undefined, undefined]);

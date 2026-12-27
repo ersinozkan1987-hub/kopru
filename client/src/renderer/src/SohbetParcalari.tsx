@@ -666,6 +666,12 @@ export function DurumNotu({ kisi }: { kisi: ListeKisi }) {
 }
 
 /**
+ * Panodaki tek dosya, yanındaki yazının resmi mi: Excel ve Word kopyalanan hücreleri ya da metni bir de resim olarak
+ * koyar. Kullanıcı yazıyı yapıştırıyordur; resim dosya olarak eklenmez.
+ */
+const yazininResmi = (pano: DataTransfer) => pano.files.length === 1 && pano.files[0]!.name === 'image.png' && !!pano.getData('text/plain').trim();
+
+/**
  * Yazma satırı: dosya ve ifade düğmeleri, mesaj kutusu, gönder. Ataş düğmesi dosya seçtirir; seçilen ve kutuya
  * yapıştırılan dosyalar (ekran görüntüsü dahil) `dosyaEkle` ile bekleyenlere eklenir, hemen gönderilmez.
  */
@@ -743,7 +749,7 @@ export function Yazma({
           onKeyDown={tus}
           onPaste={(e) => {
             // Yapıştırılan dosya ya da ekran görüntüsü bekleyenlere eklenir; yazı olağan biçimde kutuya yapışır.
-            if (duzenleniyor || e.clipboardData.files.length === 0) return;
+            if (duzenleniyor || e.clipboardData.files.length === 0 || yazininResmi(e.clipboardData)) return;
             e.preventDefault();
             dosyaEkle(e.clipboardData.files, true);
           }}

@@ -886,7 +886,7 @@ export class Cekirdek extends EventEmitter<{
       const son = await this.gecmis.sonu(id).catch(yutVeKaydet(`geçmiş okunamadı (${id})`));
       if (son) this.kisiler.ozetAyarla(id, son);
     }
-    return sohbetler;
+    return this.kisiler.sohbetleriSirala();
   }
 
   /**
@@ -935,8 +935,11 @@ export class Cekirdek extends EventEmitter<{
     const ag = this.bagliAg;
     this.benAyarla(await ag.istek<Ben>('/api/ben'));
     const sohbetler = await this.listeyiKur(await ag.istek<ListeKisi[]>('/api/favoriler'));
-    // Favori olmayan son sohbetlerin ve listede ifadesi yazan grup üyelerinin kişi bilgileri (en çok 100).
-    const eksik = [...new Set([...sohbetler.slice(0, 100).filter((id) => id > 0 && !this.kisiler.has(id)), ...this.kisiler.adsizlar()])].slice(0, 100);
+    // Favori olmayan son sohbetlerin ve listede ifadesi yazan grup üyelerinin kişi bilgileri (en çok 100). Okunmamış
+    // mesajı olanlar önce: bilgisi gelmeyen kişinin satırı çizilemez, sayısı ise görev çubuğunda kalırdı.
+    const eksik = [...new Set([...this.kisiler.okunmamisOlanlar(), ...sohbetler.slice(0, 100), ...this.kisiler.adsizlar()])]
+      .filter((id) => id > 0 && !this.kisiler.has(id))
+      .slice(0, 100);
     if (eksik.length > 0)
       for (const kisi of await ag.istek<ListeKisi[]>(`/api/kisiler?id=${eksik.join(',')}`).catch(yutVeKaydet('sohbet kişileri')) ?? [])
         this.kisiler.ayarla(kisi);

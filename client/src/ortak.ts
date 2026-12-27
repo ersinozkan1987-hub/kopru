@@ -591,10 +591,16 @@ export interface Api {
    */
   hatirlaticiKaydet(girdi: HatirlaticiGirdi, id?: string): Promise<string>;
   hatirlaticiSil(idler: string[]): Promise<void>;
-  /** Tek seferliği tamamlar, tekrarlıyı sıradaki zamana ilerletir; `geriAl`: tamamlanmışı yeniden bekleyene çevirir. */
-  hatirlaticiTamamla(id: string, geriAl?: boolean): Promise<void>;
+  /**
+   * Tek seferliği tamamlar, tekrarlıyı sıradaki zamana ilerletir; `geriAl`: tamamlanmışı yeniden bekleyene çevirir.
+   * `zaman`: ekranda görülen kaydın zamanı; kayıt o arada ilerlediyse hiçbir şey yapılmaz (aynı istek iki kez gelse de
+   * tek tekrar tamamlanır).
+   */
+  hatirlaticiTamamla(id: string, zaman: number, geriAl?: boolean): Promise<void>;
   /** Bekleyen uyarıyı `zaman`a (epoch ms) erteler. */
   hatirlaticiErtele(id: string, zaman: number): Promise<void>;
+  /** Bu pencerede gönderilmemiş yazı var mı; varken boştaki bilgisayarda güncelleme kurulmaz (bkz. main/taslak.ts). */
+  taslakBildir(dolu: boolean): void;
   olay(dinleyici: (o: Olay) => void): () => void;
 }
 
@@ -618,7 +624,7 @@ export const KANALLAR = [
 ] as const satisfies readonly (keyof Api)[];
 
 /** Kanal olmayan, preload'da özel kurulan üyeler. */
-type OzelUyeler = 'giris' | 'bilgisayarEkle' | 'yaziyor' | 'hataBildir' | 'olay';
+type OzelUyeler = 'giris' | 'bilgisayarEkle' | 'yaziyor' | 'taslakBildir' | 'hataBildir' | 'olay';
 type Eksik = Exclude<keyof Api, (typeof KANALLAR)[number] | OzelUyeler>;
 const _KANALLAR_TAM: [Eksik] extends [never] ? true : Eksik = true;
 
@@ -664,6 +670,6 @@ export const HATIRLATMA_KANALLARI = [
 export const FOTO_KANALLARI = ['asama', 'gecmis', 'fotografOku', 'dosyaKaydet', 'dosyaAc'] as const satisfies readonly (typeof KANALLAR)[number][];
 
 export type FotoApi = Pick<Api, (typeof FOTO_KANALLARI)[number] | 'hataBildir' | 'olay'>;
-export type SohbetApi = Pick<Api, (typeof SOHBET_KANALLARI)[number] | 'yaziyor' | 'hataBildir' | 'olay'>;
+export type SohbetApi = Pick<Api, (typeof SOHBET_KANALLARI)[number] | 'yaziyor' | 'taslakBildir' | 'hataBildir' | 'olay'>;
 export type HatirlatmaApi = Pick<Api, (typeof HATIRLATMA_KANALLARI)[number] | 'hataBildir' | 'olay'>;
-export type HatirlaticiApi = Pick<Api, (typeof HATIRLATICI_KANALLARI)[number] | 'hataBildir' | 'olay'>;
+export type HatirlaticiApi = Pick<Api, (typeof HATIRLATICI_KANALLARI)[number] | 'taslakBildir' | 'hataBildir' | 'olay'>;

@@ -24,7 +24,7 @@ import {
 import { hatirlaticiApi as api, hataMetni } from './api';
 import { girdidenZaman, gunAnahtari, gunAyYilYaz, gunKisaAyYaz, haftaGunuYaz, saatGirdisi, saatYaz, tarihGirdisi, zamanEtiketi } from './bicim';
 import { Ikon, type IkonAdi } from './Ikon';
-import { HataKutusu, Onay, useDakika, useEsc, useGonderim } from './ortak';
+import { HataKutusu, Onay, tekTik, useDakika, useEsc, useGonderim, useTaslak } from './ortak';
 
 /*
  * Hatırlatıcıların kendi penceresi: solda listeler, ortada hatırlatıcılar (zamanına göre gruplu), sağda seçilenin
@@ -115,7 +115,8 @@ type Secici = { t: 'yeni' } | { t: 'zaman' | 'tekrar' | 'ertele'; id: string } |
 /** Yeni eklenen hatırlatıcının onay şeridi bu kadar görünür ("Geri al" bu sürede yapılır). */
 const EKLENDI_MS = 10_000;
 
-export function HatirlaticiPenceresi() {
+/** `tazele`: Köprü kilidi her açıldığında artar; kilitliyken gizli duran pencere listeyi yeniden okur (yazılanlar durur). */
+export function HatirlaticiPenceresi({ tazele }: { tazele: number }) {
   const [liste, setListe] = useState<Hatirlatici[] | null>(null);
   const [hata, setHata] = useState('');
   const [gorunum, setGorunum] = useState<Gorunum>('tumu');
@@ -137,9 +138,10 @@ export function HatirlaticiPenceresi() {
   useEffect(() => {
     document.title = 'Hatırlatıcılar';
     const yenile = () => void api.hatirlaticilar().then(setListe, (e) => setHata(hataMetni(e)));
+    setHata('');
     yenile();
     return api.olay((o) => o.t === 'hatirlaticilar' && yenile());
-  }, []);
+  }, [tazele]);
 
   const calistir = useCallback((p: Promise<unknown>) => (setHata(''), void p.catch((e) => setHata(hataMetni(e)))), []);
 
@@ -329,7 +331,16 @@ function YeniHatirlatici({ ekle, kapat }: { ekle: (g: HatirlaticiGirdi) => Promi
   const [ic, setIc] = useState<'takvim' | 'tekrar' | null>(null);
   const icKapat = useCallback(() => setIc(null), []);
   const { bekle, hata, gonder } = useGonderim(kapat);
-  useEsc(kapat, ic === null);
+  /**
+   * Yazı varken pencere yanlışlıkla kapanmaz: dışına tıklamak (metni seçerken fareyi dışarıda bırakmak da) bir şey yapmaz,
+   * Esc ve çarpı sorar. "Vazgeç" sormadan kapatır.
+   */
+  const dolu = !!(baslik.trim() || not?.trim());
+  const [birakilsin, setBirakilsin] = useState(false);
+  const birakmaKapat = useCallback(() => setBirakilsin(false), []);
+  const cik = () => (dolu ? setBirakilsin(true) : kapat());
+  useEsc(cik, ic === null && !birakilsin);
+  useTaslak(dolu, `${baslik}\n${not ?? ''}`);
 
   const cipa = zaman?.zaman ?? sonrakiSaatBasi(simdi);
   const s = new Date(simdi);
@@ -359,7 +370,7 @@ function YeniHatirlatici({ ekle, kapat }: { ekle: (g: HatirlaticiGirdi) => Promi
 
   return (
     <>
-      <div className="perde" onClick={kapat}>
+      <div className="perde" onClick={dolu ? undefined : kapat}>
         <form
           className="pencerecik hp-yeni"
           role="dialog"
@@ -369,7 +380,7 @@ function YeniHatirlatici({ ekle, kapat }: { ekle: (g: HatirlaticiGirdi) => Promi
         >
           <div className="hp-yeni-ust">
             <h3 id="hp-yeni-baslik">Yeni hatırlatıcı</h3>
-            <button type="button" className="ikon-dugme dolgu kucuk" aria-label="Kapat" title="Kapat" onClick={kapat}>
+            <button type="button" className="ikon-dugme dolgu kucuk" aria-label="Kapat" title="Kapat" onClick={cik}>
               <Ikon ad="kapat" boyut={16} />
             </button>
           </div>
@@ -512,6 +523,11 @@ function YeniHatirlatici({ ekle, kapat }: { ekle: (g: HatirlaticiGirdi) => Promi
         />
       )}
       {ic === 'tekrar' && <TekrarSecici h={taslak} uygula={(d) => (setTekrar(d.tekrar), setBitis(d.bitis), Promise.resolve())} kapat={icKapat} />}
+      {birakilsin && (
+        <Onay ikon="cop" tehlike baslik="Yazdıklarınız silinsin mi?" vazgecMetni="Yazmaya dön" onayMetni="Sil" onayla={kapat} kapat={birakmaKapat}>
+          Hatırlatıcı henüz eklenmedi. Pencere kapanınca yazdıklarınız silinir.
+        </Onay>
+      )}
     </>
   );
 }
@@ -541,7 +557,7 @@ function Satir({
         aria-checked={tamam}
         aria-label={`Tamamlandı: ${h.baslik}`}
         title={tamam ? 'Tamamlanmadı olarak işaretle' : h.tekrar ? 'Tamamlandı olarak işaretle (sıradaki tekrara geçer)' : 'Tamamlandı olarak işaretle'}
-        onClick={() => calistir(api.hatirlaticiTamamla(h.id, tamam))}
+        {...tekTik(() => calistir(api.hatirlaticiTamamla(h.id, h.zaman, tamam)))}
       >
         {/* İşaret üzerine gelince de görünür: halkanın bir onay kutusu olduğu anlaşılsın. */}
         <span className="hp-halka">
@@ -610,6 +626,8 @@ function Ayrinti({
   const [not, setNot] = useState(h.not ?? '');
   /** Yazılan ama henüz kaydedilmemiş başlık ve not; kayıt her zaman hatırlatıcının en güncel haliyle birleştirilir. */
   const taslak = useRef({ baslik: h.baslik, not: h.not ?? '' });
+  /** Yazıldı ama henüz kaydedilmedi. Yazılmadıysa alanlar kaydı izler: öteki bilgisayarda değişen başlık geri çevrilmez. */
+  const kirli = useRef(false);
   const guncel = useRef(h);
   guncel.current = h;
   const zamanlayici = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -636,11 +654,25 @@ function Ayrinti({
   /** Başlık ya da not değiştiyse kaydeder. Boş başlık kaydedilmez (alan uyarı gösterir). */
   const yaz = useCallback(() => {
     clearTimeout(zamanlayici.current);
-    const g = guncel.current;
-    const [b, n] = [taslak.current.baslik.trim(), taslak.current.not.trim()];
-    if (!b || (b === g.baslik && n === (g.not ?? ''))) return;
-    void kayitIzle(api.hatirlaticiKaydet(girdiYap(g, { baslik: b, not: n || undefined }), g.id)).catch((e) => hata(hataMetni(e)));
+    const [g, t] = [guncel.current, taslak.current];
+    const [b, n] = [t.baslik.trim(), t.not.trim()];
+    if (!kirli.current || !b) return;
+    if (b === g.baslik && n === (g.not ?? '')) return void (kirli.current = false);
+    void kayitIzle(api.hatirlaticiKaydet(girdiYap(g, { baslik: b, not: n || undefined }), g.id)).then(
+      () => void (taslak.current === t && (kirli.current = false)),
+      (e) => hata(hataMetni(e)),
+    );
   }, [hata, kayitIzle]);
+  // Kaydın yeni hâli okundu. Yazılan, Köprü kilitlendiği için kaydedilemediyse kilit açılınca bu hâlin üstüne kaydedilir;
+  // bekleyen yazı yoksa alanlar yeni hâli gösterir (yalnızca sonundaki boşluğu farklı olan yazıya dokunulmaz).
+  useEffect(() => {
+    if (kirli.current) return yaz();
+    const [b, n] = [h.baslik, h.not ?? ''];
+    if (taslak.current.baslik.trim() === b && taslak.current.not.trim() === n) return;
+    taslak.current = { baslik: b, not: n };
+    setBaslik(b);
+    setNot(n);
+  }, [h, yaz]);
   // Her çizimde: liste görünümü değişip aynı hatırlatıcı ilk sırada kalsa da seçim sabitlenir.
   useEffect(() => sabitle?.(h.id));
   // Başka hatırlatıcı seçilince ya da pencere kapanırken bekleyen yazı kaydedilir.
@@ -651,6 +683,7 @@ function Ayrinti({
 
   const yaziDegisti = (d: Partial<{ baslik: string; not: string }>) => {
     taslak.current = { ...taslak.current, ...d };
+    kirli.current = true;
     if (d.baslik !== undefined) setBaslik(d.baslik);
     if (d.not !== undefined) setNot(d.not);
     clearTimeout(zamanlayici.current);
@@ -659,8 +692,11 @@ function Ayrinti({
   /** Önem gibi anında kaydedilen değişiklik: yazılmış başlık ve not da birlikte gider. */
   const kaydet = (d: Partial<HatirlaticiGirdi>) => {
     clearTimeout(zamanlayici.current);
-    const [b, n] = [taslak.current.baslik.trim(), taslak.current.not.trim()];
-    calistir(kayitIzle(api.hatirlaticiKaydet(girdiYap(h, { baslik: b || h.baslik, not: n || undefined, ...d }), h.id)));
+    const t = taslak.current;
+    const [b, n] = [t.baslik.trim(), t.not.trim()];
+    calistir(
+      kayitIzle(api.hatirlaticiKaydet(girdiYap(h, { baslik: b || h.baslik, not: n || undefined, ...d }), h.id)).then(() => void (taslak.current === t && (kirli.current = false))),
+    );
   };
 
   const tamam = h.tamamlandi !== undefined;
@@ -758,7 +794,7 @@ function Ayrinti({
         {!tamam && <span className="not">İş bitince “Tamamlandı”ya tıklayın.</span>}
         <div className="hp-ayrinti-dugmeler">
           {tamam ? (
-            <button className="dugme kucuk ikincil" onClick={() => calistir(api.hatirlaticiTamamla(h.id, true))}>
+            <button className="dugme kucuk ikincil" {...tekTik(() => calistir(api.hatirlaticiTamamla(h.id, h.zaman, true)))}>
               Geri al
             </button>
           ) : (
@@ -766,7 +802,7 @@ function Ayrinti({
               <button
                 className="dugme kucuk ikincil hp-tamamlandi"
                 title={h.tekrar ? 'Bu seferki tamamlanır, sıradaki tekrara geçer' : 'Tamamlanan listesine geçer'}
-                onClick={() => calistir(api.hatirlaticiTamamla(h.id))}
+                {...tekTik(() => calistir(api.hatirlaticiTamamla(h.id, h.zaman)))}
               >
                 <Ikon ad="onay" boyut={15} />
                 Tamamlandı

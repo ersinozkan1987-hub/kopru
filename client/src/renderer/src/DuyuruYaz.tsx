@@ -119,6 +119,8 @@ export function DuyuruYaz({
   const degis = (p: Partial<Taslak>) => setT((x) => ({ ...x, ...p }));
   useEffect(() => {
     taslakBellek = t === BOS_TASLAK ? null : { sahip: ben.id, t };
+    // Ekrandan çıkınca geri alınmaz: taslak bellekte durur, güncelleme onu silmesin (bkz. ortak.tsx → useTaslak).
+    api.taslakBildir(taslakDolu(t));
   }, [t, ben.id]);
   const adimNo = Math.min(t.adim, adimlar.length - 1);
   const adim = adimlar[adimNo]!;
@@ -307,6 +309,7 @@ export function DuyuruYaz({
         t.dosyalar.map((f) => f.yol),
       );
       taslakBellek = null;
+      api.taslakBildir(false);
       await yenile().catch(() => {});
       yayinlandi(yayinAni !== null ? `Duyuru zamanlandı: ${zamanEtiketi(new Date(yayinAni), new Date())}.` : 'Duyuru yayınlandı.');
     } catch (e) {
@@ -317,11 +320,11 @@ export function DuyuruYaz({
 
   const ustCubuk = (
     <div className="duyuru-ust-cubuk">
-      <button className="duyuru-geri" onClick={onizle ? () => setOnizle(false) : geri} title={onizle ? undefined : 'Taslak saklanır'}>
+      <button className="duyuru-geri" onClick={onizle ? () => setOnizle(false) : geri} title={onizle ? undefined : 'Taslak, Köprü kapanana kadar saklanır'}>
         <Ikon ad="geri" boyut={18} />
         {onizle ? 'Düzenlemeye dön' : 'Duyurular'}
       </button>
-      <button className="ikon-dugme kucuk dolgu" aria-label="Kapat" title="Kapat (taslak saklanır)" onClick={kapat}>
+      <button className="ikon-dugme kucuk dolgu" aria-label="Kapat" title="Kapat (taslak, Köprü kapanana kadar saklanır)" onClick={kapat}>
         <Ikon ad="kapat" boyut={16} />
       </button>
     </div>
@@ -366,7 +369,7 @@ export function DuyuruYaz({
       {ustCubuk}
       <div className="duyuru-yaz-baslik">
         <h2>Yeni duyuru</h2>
-        <span className="alt-yazi">{taslakDolu(t) ? 'Taslak saklanıyor' : yonetici ? '' : `Vakfınıza: ${sydv(ben.vakif.ad)}`}</span>
+        <span className="alt-yazi">{taslakDolu(t) ? 'Taslak, Köprü kapanana kadar saklanır' : yonetici ? '' : `Vakfınıza: ${sydv(ben.vakif.ad)}`}</span>
       </div>
       <ol className="yaz-adimlari">
         {adimlar.map((a, i) => (

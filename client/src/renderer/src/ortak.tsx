@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as TusOlayi, type MouseEvent as FareOlayi, type ReactNode } from 'react';
 import { AYDINLATMA_ADRESI, DURUM_ADI, KOSUL_ADRESI, ONAYCI_GUN, type Durum, type Grup, type Kisi, type ListeKisi, type Vakif } from '@sydv/shared';
 import { createPortal } from 'react-dom';
 import { kaldirmaBilgisi, type KaldirmaBilgisi } from '../../kaldirma';
 import { ALICI_BEKLEME_GUN, type Ben } from '../../ortak';
 import { api, hataMetni } from './api';
-import { gunAyYaz, gunKisaAyYaz, haftaGunuYaz, saatYaz } from './bicim';
+import { adresSitesi, gunAyYaz, gunKisaAyYaz, haftaGunuYaz, saatYaz } from './bicim';
 import { Ikon, type IkonAdi } from './Ikon';
 
 /** Kişiye göre sabit kalan yumuşak avatar renkleri (metin/zemin kontrastı yeterli). */
@@ -542,6 +542,25 @@ export function useEsc(kapat: () => void, etkin = true) {
   }, [kapat, etkin]);
 }
 
+/**
+ * Listeden satır kaldıran ya da ilerleten düğmenin olayları: çift tıklamanın ikincisi ve basılı kalan Enter sayılmaz. İlk
+ * tıklamayla satır kalkınca sıradakinin düğmesi imlecin altına gelir; ikinci tıklama onu da tamamlardı.
+ */
+export const tekTik = (f: () => void) => ({
+  onClick: (e: FareOlayi) => void (e.detail < 2 && f()),
+  onKeyDown: (e: TusOlayi) => void (e.repeat && e.key === 'Enter' && e.preventDefault()),
+});
+
+/**
+ * Bu pencerede gönderilmemiş yazı var: ana süreç, bilgisayar boştayken güncelleme kurup programı yeniden açmayı bekletir
+ * (bkz. main/taslak.ts). `yazi` değiştikçe bildirilir: uzun süredir dokunulmayan yazı güncellemeyi sonsuza dek bekletmez.
+ */
+export function useTaslak(dolu: boolean, ...yazi: unknown[]) {
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `yazi` yalnızca değiştiğini anlamak içindir
+  useEffect(() => void api.taslakBildir(dolu), [dolu, ...yazi]);
+  useEffect(() => () => api.taslakBildir(false), []);
+}
+
 /** Pencerecik formlarının gönderimi: işi yapar, başarılıysa kapatır; hata olursa gösterir ve düğmeyi yeniden açar. */
 export function useGonderim(kapat: () => void) {
   const [bekle, setBekle] = useState(false);
@@ -641,20 +660,24 @@ export function IlSecici({ iller, secili, setSecili, tumu }: { iller: string[]; 
 
 /**
  * Duyuru ya da mesaj metnindeki http(s) adresi: tıklanınca varsayılan tarayıcıda açılır. Yazısı adresin kendisidir
- * (arkasına başka adres gizlenemez); pencere kendi içinde hiçbir adrese gitmez.
+ * (arkasına başka adres gizlenemez); pencere kendi içinde hiçbir adrese gitmez. `bdi` adresi çevresindeki yön
+ * karakterlerinden ayırır: önüne konan bir RLO onu tersten, başka bir adres gibi çizdiremez. İpucu gidilecek siteyi yazar.
  */
 export function AdresBaglantisi({ adres, children }: { adres: string; children?: ReactNode }) {
+  const site = adresSitesi(adres);
   return (
-    <a
-      href={adres}
-      title="Tarayıcıda aç"
-      onClick={(e) => {
-        e.preventDefault();
-        void api.baglantiAc(adres).catch(() => {});
-      }}
-    >
-      {children ?? adres}
-    </a>
+    <bdi dir="ltr">
+      <a
+        href={adres}
+        title={site ? `Tarayıcıda aç: ${site}` : 'Tarayıcıda aç'}
+        onClick={(e) => {
+          e.preventDefault();
+          void api.baglantiAc(adres).catch(() => {});
+        }}
+      >
+        {children ?? adres}
+      </a>
+    </bdi>
   );
 }
 

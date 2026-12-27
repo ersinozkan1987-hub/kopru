@@ -28,6 +28,7 @@ const api: Api = {
     await cagir('dosyalariGonder')(id, tasinan, metin, yanitId);
   },
   yaziyor: (id) => ipcRenderer.send('yaziyor', id),
+  taslakBildir: (dolu) => ipcRenderer.send('taslak', dolu),
   hataBildir: (metin) => ipcRenderer.send('hata', metin),
   olay: (f) => {
     const d = (_: unknown, o: Olay) => f(o);

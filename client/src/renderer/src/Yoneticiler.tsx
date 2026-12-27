@@ -34,6 +34,7 @@ const ISLEM_ADI: Record<string, string> = {
   basvuru_onay: 'Başvuruyu onayladı',
   basvuru_ret: 'Başvuruyu reddetti',
   uye_cikarildi: 'Üyeyi çıkardı',
+  uye_duzeltildi: 'Üye bilgisini düzeltti',
   vakif_eklendi: 'Vakıf ekledi',
   duyuru_yazildi: 'Duyuru yazdı',
   duyuru_silindi: 'Duyuruyu kaldırdı',

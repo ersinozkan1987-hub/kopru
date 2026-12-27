@@ -585,7 +585,7 @@ export function PinPenceresi({
   }
 
   return (
-    <div className="perde" onClick={kapat}>
+    <div className="perde" onClick={(e) => (e.stopPropagation(), kapat())}>
       <div className="pencerecik pin-penceresi" role="dialog" aria-label="PIN" onClick={(e) => e.stopPropagation()}>
         <div className="ortala">
           <div className="pin-penceresi-ust">

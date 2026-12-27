@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  adresSitesi,
   baglantiParcalari,
   baslikAyir,
   baslikliMetin,
@@ -53,6 +54,20 @@ describe('mesajdaki bağlantılar', () => {
     ]);
     expect(baglantiParcalari('http://a.tr ve https://b.tr')).toEqual([{ m: 'http://a.tr', bag: true }, { m: ' ve ' }, { m: 'https://b.tr', bag: true }]);
     expect(baglantiParcalari('')).toEqual([]);
+  });
+
+  it('yön karakterleri adresin dışında kalır; ipucu için gidilecek site bulunur', () => {
+    const RLO = '\u202e';
+    expect(baglantiParcalari(`Belge: ${RLO}https://kotu.example/${RLO}rt.vog`)).toEqual([
+      { m: `Belge: ${RLO}` },
+      { m: 'https://kotu.example/', bag: true },
+      { m: `${RLO}rt.vog` },
+    ]);
+    expect(adresSitesi('https://www.turkiye.gov.tr/giris?x=1')).toBe('www.turkiye.gov.tr');
+    // "@" öncesi site değildir; Kiril "а" ile yazılmış ad "xn--" ile ayırt edilir.
+    expect(adresSitesi('https://www.turkiye.gov.tr@kotu.example/giris')).toBe('kotu.example');
+    expect(adresSitesi('https://b\u0430nka.com.tr')).toMatch(/^xn--/);
+    expect(adresSitesi('https://[')).toBeNull();
   });
 
   it('şemasız adres, başka şemalar ve duyuru biçimi bağlantıya ya da kalına dönmez', () => {

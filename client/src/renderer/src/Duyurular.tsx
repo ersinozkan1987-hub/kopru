@@ -163,7 +163,7 @@ export function Duyurular({ ben, liste, yenile, kapat }: { ben: Ben; liste: Duyu
             <Ikon ad="geri" boyut={18} />
             {d.benim ? 'Gönderdiklerim' : 'Duyurular'}
           </button>
-          {d.yonetir && islemDugmesi(d)}
+          {(d.yonetir || d.benim) && islemDugmesi(d)}
           {kapatDugmesi}
         </div>
         <div className="duyuru-ekran-govde">
@@ -367,7 +367,7 @@ export function Duyurular({ ben, liste, yenile, kapat }: { ben: Ben; liste: Duyu
       {menu && m && (
         <div onClick={(e) => e.stopPropagation()}>
           <BaglamMenusu x={menu.x} y={menu.y} kapat={menuKapat}>
-            {!m.yayin && (
+            {!m.yayin && m.yonetir && (
               <button role="menuitem" className="menu-oge" onClick={() => okumaAc(m, ekran.t === 'detay')}>
                 <Ikon ad="kisiler" boyut={17} />
                 {m.onay ? 'Kim onayladı' : 'Kim okudu'}
@@ -379,21 +379,25 @@ export function Duyurular({ ben, liste, yenile, kapat }: { ben: Ben; liste: Duyu
                 Okumayanlara hatırlat
               </button>
             )}
-            {m.benim && (
+            {m.benim && m.yonetir && (
               <button role="menuitem" className="menu-oge" onClick={() => duzenle(m)}>
                 <Ikon ad="kalem" boyut={17} />
                 Düzenle
               </button>
             )}
-            <button role="menuitem" className="menu-oge" onClick={() => setSuresi(m)}>
-              <Ikon ad="saat" boyut={17} />
-              Süreyi değiştir…
-            </button>
-            <button role="menuitem" className="menu-oge" onClick={() => void calistir(api.duyuruSabitle(m.id, !m.sabit))}>
-              <Ikon ad="raptiye" boyut={17} />
-              {m.sabit ? 'Sabitlemeyi kaldır' : 'Başa sabitle'}
-            </button>
-            <div className="menu-ayrac" />
+            {m.yonetir && (
+              <>
+                <button role="menuitem" className="menu-oge" onClick={() => setSuresi(m)}>
+                  <Ikon ad="saat" boyut={17} />
+                  Süreyi değiştir…
+                </button>
+                <button role="menuitem" className="menu-oge" onClick={() => void calistir(api.duyuruSabitle(m.id, !m.sabit))}>
+                  <Ikon ad="raptiye" boyut={17} />
+                  {m.sabit ? 'Sabitlemeyi kaldır' : 'Başa sabitle'}
+                </button>
+                <div className="menu-ayrac" />
+              </>
+            )}
             <button role="menuitem" className="menu-oge tehlike" onClick={() => setSilinecek(m)}>
               <Ikon ad="cop" boyut={17} />
               Kaldır
@@ -477,7 +481,7 @@ function OkumaCubugu({ d }: { d: Duyuru }) {
   );
 }
 
-/** Gönderdiklerim kartı: başlık, kime, okuma oranı ya da zamanlandığı an; okumayanlar ve işlemler. */
+/** Gönderdiklerim kartı: başlık, kime, okuma oranı ya da zamanlandığı an; okumayanlar ve işlemler. Yetkisi kalmamış yazan sayıları görmez. */
 function GidenKart({ d, ac, okuma, islem }: { d: Duyuru; ac: () => void; okuma: () => void; islem: ReactNode }) {
   const { baslik, govde } = baslikAyir(d.metin);
   const hedef = d.hedef_sayisi ?? 0;
@@ -496,8 +500,13 @@ function GidenKart({ d, ac, okuma, islem }: { d: Duyuru; ac: () => void; okuma: 
           {d.onemli && <span className="duyuru-onemli">Önemli</span>}
         </span>
         <span className={`duyuru-satir-baslik ${baslik ? '' : 'uzun'}`}>{baslik ?? duzMetin(govde)}</span>
-        <span className="satir-bilgi">{`${kimeYazi(d)} · ${sayiYaz(hedef)} kişi${d.yayin ? 'ye gidecek' : ''}`}</span>
-        {!d.yayin && <OkumaCubugu d={d} />}
+        <span className="satir-bilgi">{d.yonetir ? `${kimeYazi(d)} · ${sayiYaz(hedef)} kişi${d.yayin ? 'ye gidecek' : ''}` : kimeYazi(d)}</span>
+        {!d.yonetir && (
+          <span className="satir-bilgi sarili">
+            {`Bu kitleye duyuru yetkiniz kalmadı; ${d.yayin ? 'duyuru yayınlanmayacak' : 'duyuruyu yalnızca kaldırabilirsiniz'}.`}
+          </span>
+        )}
+        {!d.yayin && d.yonetir && <OkumaCubugu d={d} />}
       </button>
       <div className="duyuru-giden-alt">
         {!d.yayin && (

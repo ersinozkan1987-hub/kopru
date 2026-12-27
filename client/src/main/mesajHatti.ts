@@ -13,7 +13,8 @@ export interface HatBaglami {
   anahtarlar(kullaniciId: number): CihazAnahtari[] | undefined;
   anahtarGetir(kullaniciId: number): Promise<unknown>;
   paketAl(kullaniciId: number, cihazlar: number[]): Promise<CihazPaketi[]>;
-  gonder(m: IstemciMesaj): void;
+  /** Bağlantıya yazıldıysa true. */
+  gonder(m: IstemciMesaj): boolean;
   /** Signal durumuna dokunan işler bu kuyrukta sırayla çalışır; `ad` işin türüdür (uzayan iş günlüğe bu adla yazılır). */
   sirala<T>(ad: string, f: () => Promise<T>): Promise<T>;
   /** Geçmişteki mesajın durumunu değiştirir (yalnızca geçmişe yazılan içerikler için çağrılır). */
@@ -67,13 +68,13 @@ export class MesajHatti {
   }
 
   /**
-   * Kuyruğa ekleyip hemen göndermeyi dener. `hatayiDondur`: deneme beklenmedik bir hatayla yarıda kalırsa hata çağırana
-   * da döner (içerik yine kuyrukta kalır ve yeniden denenir). Gidip gitmediğini kullanıcıya söyleyen çağıran içindir
-   * (geçmiş aktarımı); mesajın durumu zaten balonda görünür.
+   * Kuyruğa ekleyip hemen göndermeyi dener; şimdi sunucuya yazıldıysa true (yazılmadıysa kuyrukta kalır ve yeniden
+   * denenir). Sonuç, gidip gitmediğini kullanıcıya söyleyen çağıran içindir (geçmiş aktarımı); mesajın durumu zaten
+   * balonda görünür.
    */
-  gonder(sohbetId: number, icerik: Icerik, s: { hatayiDondur?: boolean } = {}): Promise<void> {
+  gonder(sohbetId: number, icerik: Icerik): Promise<boolean> {
     this.ekle(sohbetId, icerik);
-    return this.dene(icerik.mesaj_id, undefined, s.hatayiDondur);
+    return this.dene(icerik.mesaj_id);
   }
 
   /** Bağlantı kurulunca: bekleyen her şey yeniden denenir. */
@@ -209,21 +210,25 @@ export class MesajHatti {
    * Bağlantı yoksa sessizce bekler (bağlanınca denenir); anahtar ya da oturum o an alınamadıysa bir süre sonra yeniden
    * denenir. Alıcının hiç cihazı yoksa mesaj alıcıyı bekler (bkz. aliciyiBekle); silme, ifade, okundu ve gitmiş mesajın
    * düzenlemesi beklemez, yalnızca kendi öteki cihazlarıma gider. Alıcı kendi hesabımsa mesaj "gönderilemedi" olur.
-   * `sorulan`: bu toplu denemede cihaz listesi yeniden sorulmuş sohbetler.
+   * `sorulan`: bu toplu denemede cihaz listesi yeniden sorulmuş sohbetler. Şimdi sunucuya yazıldıysa true döner.
    */
-  dene(mesajId: string, sorulan = new Set<number>(), hatayiDondur = false): Promise<void> {
+  dene(mesajId: string, sorulan = new Set<number>()): Promise<boolean> {
     return this.b.sirala('gönderim', () =>
-      this.gondermeyiDene(mesajId, sorulan).catch((e: unknown) => {
-        // Mesaj kaybolmadı, kuyrukta. Yeniden deneme planlanmazsa bağlantı yenilenene ya da program yeniden açılana dek
-        // "gönderiliyor"da kalırdı. Hata yalnızca isteyene döner (bkz. gonder).
-        yutVeKaydet('mesaj gönderilemedi, yeniden denenecek')(e);
-        this.sonraDene();
-        if (hatayiDondur) throw e;
-      }),
+      this.gondermeyiDene(mesajId, sorulan).then(
+        (yazildi) => yazildi === true,
+        (e: unknown) => {
+          // Mesaj kaybolmadı, kuyrukta. Yeniden deneme planlanmazsa bağlantı yenilenene ya da program yeniden açılana dek
+          // "gönderiliyor"da kalırdı.
+          yutVeKaydet('mesaj gönderilemedi, yeniden denenecek')(e);
+          this.sonraDene();
+          return false;
+        },
+      ),
     );
   }
 
-  private async gondermeyiDene(mesajId: string, sorulan: Set<number>): Promise<void> {
+  /** Sunucuya yazıldıysa true; beklediği ya da bırakıldığı her yolda değer dönmez. */
+  private async gondermeyiDene(mesajId: string, sorulan: Set<number>): Promise<boolean | void> {
     const b = this.bekleyen.get(mesajId);
     const ben = this.b.ben();
     const signal = this.b.signal();
@@ -295,7 +300,7 @@ export class MesajHatti {
     });
     if (kopyalar.length === 0) return this.sonraDene();
     b.deneme++;
-    this.b.gonder(
+    return this.b.gonder(
       grupMu(b.sohbetId)
         ? { t: 'grup_gonder', mesaj_id: mesajId, grup_id: sohbetGrubu(b.sohbetId), kopyalar: kopyalar.slice(0, GRUP_KOPYA_UST) }
         : { t: 'zarf_gonder', mesaj_id: mesajId, alici_kullanici_id: b.sohbetId, kopyalar },

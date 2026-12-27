@@ -19,7 +19,7 @@ export function Uygulama() {
   /** Sohbetteki fotoğrafın ayrı penceresi: sohbet ve mesaj kimliği. */
   const foto = /^#\/foto\/(-?\d+)\/([0-9a-f-]{36})$/i.exec(location.hash);
   const [asama, setAsama] = useState<Asama | null>(null);
-  /** Kilit her açıldığında artar: kilitliyken gizli duran sohbet penceresi kaçırdığı değişiklikleri yeniden okur. */
+  /** Kilit her açıldığında artar: kilitliyken gizli duran pencere (sohbet, hatırlatıcılar) kaçırdığı değişiklikleri yeniden okur. */
   const [acilis, setAcilis] = useState(0);
   const acildi = useRef(false);
 
@@ -35,14 +35,14 @@ export function Uygulama() {
 
   if (asama === null) return null;
   if (asama === 'denetleniyor') return sohbet || hatirlatma || hatirlaticilar || foto ? null : <Guncelleme />;
-  // Köprü kilitlenince ana süreç bu pencereyi kapatır; o ana dek de içerik göstermez.
+  // Köprü kilitlenince ana süreç bu pencereleri kapatır; o ana dek de içerik göstermez.
   if (hatirlatma) return asama === 'hazir' ? <HatirlatmaPenceresi /> : null;
-  if (hatirlaticilar) return asama === 'hazir' ? <HatirlaticiPenceresi /> : null;
   if (foto) return asama === 'hazir' ? <FotografPenceresi sohbetId={Number(foto[1])} mesajId={foto[2]!} /> : null;
-  if (sohbet) {
+  if (sohbet || hatirlaticilar) {
     if (asama === 'hazir') acildi.current = true;
-    // Kilitlenince ana süreç sohbet penceresini gizler; içerik yerinde kalır ki yarım yazılmış mesaj kaybolmasın.
-    return acildi.current && (asama === 'hazir' || asama === 'kilitli') ? <Sohbet sohbetId={Number(sohbet[1])} tazele={acilis} /> : null;
+    // Kilitlenince ana süreç bu pencereleri gizler; içerik yerinde kalır ki yarım yazılmış mesaj ve hatırlatıcı kaybolmasın.
+    if (!acildi.current || (asama !== 'hazir' && asama !== 'kilitli')) return null;
+    return sohbet ? <Sohbet sohbetId={Number(sohbet[1])} tazele={acilis} /> : <HatirlaticiPenceresi tazele={acilis} />;
   }
   if (asama === 'giris') return <Giris />;
   if (asama === 'onay_bekliyor') return <OnayBekleniyor />;

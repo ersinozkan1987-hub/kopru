@@ -74,7 +74,7 @@ const SON = 500;
  * Eskiden yeniye sıra. Zamanlar aynı biçimdedir (`toISOString`), harf harf karşılaştırma takvim sırasını verir;
  * `localeCompare` aynı sonucu onlarca kat yavaş bulur (100 bin kayıtta yarım saniyeden uzun).
  */
-const zamanSirasi = (a: { zaman: string }, b: { zaman: string }) => (a.zaman < b.zaman ? -1 : a.zaman > b.zaman ? 1 : 0);
+export const zamanSirasi = (a: { zaman: string }, b: { zaman: string }) => (a.zaman < b.zaman ? -1 : a.zaman > b.zaman ? 1 : 0);
 
 /**
  * Başka cihazıma aktarılan geçmiş paketi. Kendi cihazımdan gelir (Signal göndereni doğrular); yine de biçimi denetlenir.

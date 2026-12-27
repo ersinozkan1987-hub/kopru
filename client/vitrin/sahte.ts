@@ -487,6 +487,7 @@ export function sahteApi(q: URLSearchParams): Api {
     bilgisayarEkle: async () => ({ ok: true }),
     olay: (f) => (dinleyenler.add(f), () => void dinleyenler.delete(f)),
     yaziyor: () => {},
+    taslakBildir: () => {},
     hataBildir: (m) => console.error('[arayüz hatası]', m),
   };
   // Tanımlanmayan çağrılar (gönder, kaydet, sil...) sessizce başarılı döner: görüntü alınırken bir şey değişmez.

@@ -7,7 +7,7 @@ import { Ikon } from './Ikon';
 import { CokluSohbetAc, GrupAvatar, GrupUyeleri, MesajBilgisi } from './Grup';
 import { IletPenceresi, type IletHedefi } from './Ilet';
 import { onizlemeUret } from './onizleme';
-import { Avatar, BaglamMenusu, boyutYaz, Onay, useDakika, tamAd } from './ortak';
+import { Avatar, BaglamMenusu, boyutYaz, Onay, useDakika, useTaslak, tamAd } from './ortak';
 import {
   AramaCubugu,
   BekleyenDosyalar,
@@ -263,7 +263,10 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
       gecerli = false;
       birak();
     };
-  }, [sohbetId, grupta]);
+    // `tazele`: Köprü kilitliyken "bilgisayar" olayı pencereye gelmez, kilit açılınca yeniden sorulur.
+  }, [sohbetId, grupta, tazele]);
+
+  useTaslak(!!metin.trim() || bekleyen.length > 0, metin, bekleyen);
 
   // Silinen mesaj yanıtlanmaz ve düzenlenmez: ona açık yanıt ya da düzenleme kapanır.
   useEffect(() => {

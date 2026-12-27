@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { IlOzeti, KopruYonetimOzeti, YoneticiBasvuru, YoneticiVakif, YonetimOzeti } from '@sydv/shared';
 import { api, hataMetni } from './api';
 import { Ikon } from './Ikon';
@@ -27,6 +27,11 @@ export function Yonetici({ kapat, degisti }: { kapat: () => void; degisti: () =>
   /** Aramanın ya da ilin vakıfları; hangisi için alındığı (`anahtar`) ile: eski yanıt yeni görünümde gösterilmez. */
   const [liste, setListe] = useState<{ anahtar: string; vakiflar: YoneticiVakif[] } | null>(null);
   const [secili, setSecili] = useState<YonetimOzeti | null>(null);
+  /**
+   * Son tıklanan vakıf; panel kapanınca null. Yalnızca onun yanıtı gösterilir: geç gelen yanıt başka vakfın panelini öne
+   * getirse davet kodu yanlış vakıf için üretilebilirdi, kapatılan panel de kendiliğinden açılırdı.
+   */
+  const istenen = useRef<number | null>(null);
   const [hata, setHata] = useState('');
 
   const aranan = q.trim();
@@ -55,6 +60,7 @@ export function Yonetici({ kapat, degisti }: { kapat: () => void; degisti: () =>
     const z = setTimeout(() => void listeYukle(), aranan ? 200 : 0);
     return () => clearTimeout(z);
   }, [listeYukle, aranan]);
+  const vakifGetir = useCallback((id: number) => api.yonetim(id).then((o) => void (istenen.current === id && setSecili(o))), []);
   // Yeni başvuru ya da katılım: özet, liste ve açık vakıf tazelenir.
   const seciliId = secili?.vakif.id;
   useEffect(
@@ -63,26 +69,26 @@ export function Yonetici({ kapat, degisti }: { kapat: () => void; degisti: () =>
         if (o.t !== 'yonetim') return;
         void ozetYukle();
         void listeYukle();
-        if (seciliId !== undefined) void api.yonetim(seciliId).then(setSecili, () => {});
+        if (seciliId !== undefined) void vakifGetir(seciliId).catch(() => {});
       }),
-    [ozetYukle, listeYukle, seciliId],
+    [ozetYukle, listeYukle, vakifGetir, seciliId],
   );
 
-  const ac = (id: number) =>
-    api
-      .yonetim(id)
-      .then(setSecili)
-      .catch((e) => setHata(hataMetni(e)));
+  const ac = (id: number) => {
+    istenen.current = id;
+    return vakifGetir(id).catch((e) => void (istenen.current === id && setHata(hataMetni(e))));
+  };
 
   useEsc(kapat, !secili);
 
   if (secili)
     return (
       <Yonetim
+        key={secili.vakif.id}
         ozet={secili}
         vakifId={secili.vakif.id}
-        yenile={() => api.yonetim(secili.vakif.id).then(setSecili)}
-        kapat={() => (setSecili(null), void ozetYukle(), void listeYukle(), degisti())}
+        yenile={() => vakifGetir(secili.vakif.id)}
+        kapat={() => ((istenen.current = null), setSecili(null), void ozetYukle(), void listeYukle(), degisti())}
       />
     );
 
