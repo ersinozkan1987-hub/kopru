@@ -53,8 +53,9 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
   const [uyelerAcik, setUyelerAcik] = useState(false);
   /** Üst şeritteki "Kişi ekle": kişisel sohbette çoklu sohbet açma penceresi, çoklu sohbette kişi seçici açık üye penceresi. */
   const [ekleAcik, setEkleAcik] = useState(false);
-  /** Çoklu sohbetin son bilinen üyeleri: pencere açıkken eklenenleri ayırt etmek için. */
-  const uyeIdleri = useRef<Set<number> | null>(null);
+  /** Mesajı ya da ifadesi duran ama artık üye olmayanlar (sohbetten çıkanlar): adları yine görünsün diye tek tek sorulur. */
+  const [cikanlar, setCikanlar] = useState<ReadonlyMap<number, ListeKisi>>(new Map());
+  const sorulanlar = useRef(new Set<number>());
   const [benId, setBenId] = useState(0);
   const [mesajlar, setMesajlar] = useState<GecmisKayit[]>([]);
   const [metin, setMetin] = useState('');
@@ -147,18 +148,6 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
       api.grup(grupId).then(
         (g) => {
           if (!g) return void (setUyeDegil(true), setUyelerAcik(false), setEkleAcik(false), eskiYukle());
-          // Çoklu sohbete herkes kişi ekleyebilir. Yazanlar kimin okuduğunu bilsin diye pencere açıkken eklenenler
-          // mesajların arasında haber verilir; bu satır yalnızca pencerededir, geçmişe yazılmaz.
-          const onceki = uyeIdleri.current;
-          uyeIdleri.current = new Set(g.uyeler.map((u) => u.id));
-          const eklenen = g.coklu && onceki ? g.uyeler.filter((u) => !onceki.has(u.id)) : [];
-          if (eklenen.length > 0) {
-            const zaman = new Date().toISOString();
-            setMesajlar((m) => [
-              ...m,
-              ...eklenen.map((u): GecmisKayit => ({ mesaj_id: `eklendi-${u.id}-${zaman}`, yon: 'bilgi', zaman, durum: 'gonderildi', metin: `${tamAd(u)} sohbete eklendi` })),
-            ]);
-          }
           setGrup(g);
           setUyeDegil(false);
         },
@@ -202,6 +191,8 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
       }
       // Silinen mesaj geçmişten yeniden okunur (herkesten silinende yerinde "silindi" kaydı ve temizlenen alıntılar gelir).
       if (o.t === 'mesaj_silindi' && o.kisi_id === sohbetId) void api.gecmis(sohbetId).then(setMesajlar);
+      // Bağlantı yokken adı alınamayan kişi, bağlanınca yeniden sorulur.
+      if (o.t === 'baglanti' && o.bagli) sorulanlar.current.clear();
       if (grupta && ((o.t === 'grup' && o.grup_id === grupId) || (o.t === 'baglanti' && o.bagli))) void grupYukle();
       if (o.t === 'mesaj' && o.kisi_id === sohbetId) {
         setMesajlar((m) => (m.some((x) => x.mesaj_id === o.kayit.mesaj_id) ? m : [...m, o.kayit]));
@@ -527,7 +518,21 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
     }
   }
 
-  const uyeler = new Map((grup?.uyeler ?? []).map((u) => [u.id, u]));
+  useEffect(() => {
+    if (!grup) return;
+    const uyeIdleri = new Set(grup.uyeler.map((u) => u.id));
+    const gecenler = mesajlar.flatMap((m) => [m.gonderen, m.yanit?.kimden_id, ...Object.keys(m.ifadeler ?? {}).map(Number)]);
+    for (const id of new Set(gecenler)) {
+      if (!id || uyeIdleri.has(id) || sorulanlar.current.has(id)) continue;
+      sorulanlar.current.add(id);
+      void api.kisi(id).then(
+        (k) => k && setCikanlar((c) => new Map(c).set(id, k)),
+        () => {},
+      );
+    }
+  }, [grup, mesajlar]);
+
+  const uyeler = new Map<number, ListeKisi>([...cikanlar, ...(grup?.uyeler ?? []).map((u) => [u.id, u] as const)]);
   const uye = (id?: number): Adli => (id !== undefined && uyeler.get(id)) || ESKI_UYE;
   const baslik = grup ? grup.ad : kisi ? tamAd(kisi) : '';
   /** Bir mesajı yazanın adı: ben, kişisel sohbette karşı kişi, grupta o üye. */
@@ -714,7 +719,7 @@ export function Sohbet({ sohbetId, tazele = 0 }: { sohbetId: number; tazele?: nu
           </div>
         );
       }),
-    [mesajlar, vurgu, grup, kisi, ifadeKart, ifadeSecici, ifadeGenis, ifadeAsagi, kapali, grupta, sohbetId, duzenlenen, dakika, aranan, secili, cizgi, benVakif],
+    [mesajlar, vurgu, grup, cikanlar, kisi, ifadeKart, ifadeSecici, ifadeGenis, ifadeAsagi, kapali, grupta, sohbetId, duzenlenen, dakika, aranan, secili, cizgi, benVakif],
   );
 
   if (grupta ? !grup : !kisi)

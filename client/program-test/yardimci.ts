@@ -425,10 +425,14 @@ export async function grupSohbetiAc(p: Program, ad: string, eski = false): Promi
 
 /**
  * Pencereyi kullanıcının × düğmesiyle kapattığı gibi kapatır. Sayfayı Playwright'tan kapatmak pencereyi yok eder,
- * `close` olayını atlar: çoklu sohbetten çıkış o olaya bağlıdır.
+ * `close` olayını atlar: çoklu sohbetten çıkış sorusu o olaya bağlıdır.
  */
 export async function pencereyiKapat(p: Program, s: Page) {
-  await p.app.evaluate(({ BrowserWindow }, adres) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === adres)?.close(), s.url());
+  // Az önce kapanmış bir pencere, sayfası yok edilmiş olarak bir an daha listede durabilir.
+  await p.app.evaluate(
+    ({ BrowserWindow }, adres) => BrowserWindow.getAllWindows().find((w) => !w.webContents.isDestroyed() && w.webContents.getURL() === adres)?.close(),
+    s.url(),
+  );
 }
 
 /**

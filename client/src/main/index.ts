@@ -201,18 +201,15 @@ function sohbetAc(sohbetId: number) {
   w.on('blur', () => {
     if (cekirdek.ondekiSohbet === sohbetId) cekirdek.ondekiSohbet = null;
   });
-  // Çoklu sohbetin penceresini kullanıcı kapatınca sohbetten çıkılır. Program, Köprü oturumu ya da Windows
-  // kapanırken pencereler de kapanır; o durumda çıkılmaz. Windows'un kapanış haberi pencere kapandıktan hemen
-  // sonra da gelebildiği için çıkış bir saniye bekletilir.
+  // Çoklu sohbetin penceresini kapatan sohbetten çıkar: pencere önce sorar (CokluKapatOnayi), onaylanınca
+  // `cokluSohbettenCik` çıkar ve pencereyi kapatır. Program, Köprü oturumu ya da Windows kapanırken sorulmaz, çıkılmaz.
   w.on('query-session-end', windowsKapaniyor);
-  w.on('close', () => {
-    // Üyelik pencere kapanırken sorulur: çıkılmış sohbetin okunan penceresini kapatan kişi o bir saniye içinde
-    // yeniden eklenirse sohbetten çıkmış sayılmaz.
+  w.on('close', (e) => {
     if (cikiliyor || cekirdek.asama !== 'hazir' || !cekirdek.cokluSohbetUyesi(sohbetId)) return;
-    setTimeout(() => {
-      if (cikiliyor || cekirdek.asama !== 'hazir') return;
-      void cekirdek.cokluSohbetKapandi(sohbetId).catch((e) => console.error('çoklu sohbetten çıkılamadı', e));
-    }, 1000);
+    e.preventDefault();
+    // Küçültülmüş pencere görev çubuğundan da kapatılabilir: soru görünsün.
+    oneGetir(w);
+    w.webContents.send('olay', { t: 'sohbet_kapat_sor' } satisfies Olay);
   });
   w.on('closed', () => {
     sohbetler.delete(sohbetId);
@@ -1030,6 +1027,12 @@ tut('grupOlustur', (ad: unknown, uyeler: unknown, coklu: unknown) => {
 tut('grupAdDegistir', (id: unknown, ad: unknown) => cekirdek.sunucu.grupAdDegistir(sayi(id), metin(ad)));
 tut('grupUyeEkle', (id: unknown, kisi: unknown) => cekirdek.sunucu.grupUyeEkle(sayi(id), sayi(kisi)));
 tut('grupUyeCikar', (id: unknown, kisi: unknown) => cekirdek.sunucu.grupUyeCikar(sayi(id), sayi(kisi)));
+// Çıkılamazsa (bağlantı yok) pencere açık kalır ve nedenini gösterir.
+tut('cokluSohbettenCik', async (id: unknown) => {
+  const sohbetId = sohbetNo(id);
+  await cekirdek.cokluSohbettenCik(sohbetId);
+  sohbetler.get(sohbetId)?.destroy();
+});
 tut('guvenlikNumarasi', (id: unknown) => cekirdek.mesaj.guvenlikNumarasi(sayi(id)));
 // Hatırlatıcılar: isteğin biçimini servis denetler (bkz. hatirlatici.ts).
 tut('hatirlaticilariAc', () => hatirlaticilariAc());

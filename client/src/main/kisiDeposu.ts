@@ -8,6 +8,9 @@ const mesajYazisi = (m: GecmisKayit) =>
 /** Listedeki satırın kaynağı: son mesaj ve ondan sonra bırakılmış ifade. İfadeyi bırakanın adı liste verilirken yazılır. */
 type Ozet = SohbetOzeti & { ifade?: { kim: string; ifade: string; metin: string } };
 
+/** Çoklu sohbetlerin son bilinen üyeleri: [grup kimliği, [kişi kimliği, adı soyadı][]][]. */
+export type SakliUyeler = [number, [number, string][]][];
+
 /**
  * Ana penceredeki listenin durumu: bilinen kişiler (favoriler, sohbet edilenler, "Tüm kullanıcılar"),
  * sohbet sırası, son mesaj özetleri ve okunmamış sayıları. Ağa ve diske dokunmaz; değişiklikleri
@@ -18,6 +21,8 @@ export class KisiDeposu {
   private gruplar = new Map<number, Grup>();
   /** Bugüne dek görülen grupların son bilinen bilgisi: üyeliği biten grubun adı sunucudan alınamaz, buradan okunur. */
   private bilinenGruplar = new Map<number, Grup>();
+  /** Çoklu sohbetlerin son bilinen üyeleri (kişi kimliği → adı soyadı): kimin katıldığı ve ayrıldığı bununla anlaşılır. */
+  private cokluUyeler = new Map<number, Map<number, string>>();
   /** Grup listesi en az bir kez alındı (saklı listeden ya da sunucudan); alınmadan hiçbir grup "eski" sayılmaz. */
   private gruplarAlindi = false;
   /** Yerel geçmişi olan sohbetler, en yeni önce. */
@@ -54,6 +59,35 @@ export class KisiDeposu {
     for (const g of [...eski, ...liste]) this.bilinenGruplar.set(g.id, g);
     this.gruplar = new Map(liste.map((g) => [g.id, g]));
     this.gruplarAlindi = true;
+    // Çıkılan sohbete yeniden eklenen kişiye, yokken olan değişiklikler o an olmuş gibi yazılmaz.
+    for (const id of this.cokluUyeler.keys()) if (!this.gruplar.has(id)) this.cokluUyeler.delete(id);
+  }
+
+  /** Saklı listeye yazılan ve oradan okunan biçim. */
+  cokluUyeleriVer(): SakliUyeler {
+    return [...this.cokluUyeler].map(([id, uyeler]) => [id, [...uyeler]]);
+  }
+
+  cokluUyeleriAl(liste: SakliUyeler) {
+    this.cokluUyeler = new Map(liste.filter(([id]) => this.gruplar.has(id)).map(([id, uyeler]) => [id, new Map(uyeler)]));
+  }
+
+  /** Üyeleri henüz öğrenilmemiş ya da sayısı değişmiş çoklu sohbetler: bağlantı yokken katılan ya da ayrılan olmuştur. */
+  uyesiDegisenCoklular(): number[] {
+    return [...this.gruplar.values()].filter((g) => g.coklu && this.cokluUyeler.get(g.id)?.size !== g.uye_sayisi).map((g) => g.id);
+  }
+
+  /**
+   * Çoklu sohbetin güncel üyelerini işler; son bilinenlere göre katılanların ve ayrılanların adlarını döner. Üyeler ilk
+   * kez öğreniliyorsa (sohbet yeni açıldı, ben yeni eklendim) ikisi de boştur.
+   */
+  cokluUyeleriAyarla(grupId: number, uyeler: Pick<Kisi, 'id' | 'ad' | 'soyad'>[]): { katilan: string[]; ayrilan: string[] } {
+    const onceki = this.cokluUyeler.get(grupId);
+    const simdi = new Map(uyeler.map((u) => [u.id, `${u.ad} ${u.soyad}`]));
+    this.cokluUyeler.set(grupId, simdi);
+    if (!onceki) return { katilan: [], ayrilan: [] };
+    const olmayan = (a: Map<number, string>, b: Map<number, string>) => [...a].filter(([id]) => !b.has(id)).map(([, ad]) => ad);
+    return { katilan: olmayan(simdi, onceki), ayrilan: olmayan(onceki, simdi) };
   }
 
   grup(id: number) {
@@ -190,6 +224,7 @@ export class KisiDeposu {
     this.kisiler.clear();
     this.gruplar.clear();
     this.bilinenGruplar.clear();
+    this.cokluUyeler.clear();
     this.gruplarAlindi = false;
     this.sohbetler = [];
     this.tumu = [];

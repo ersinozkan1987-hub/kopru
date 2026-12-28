@@ -30,7 +30,7 @@ import { Hatirlaticilar } from './hatirlatici';
 import { hazir, yerelAnahtarUret, yerelCoz, yerelSifrele } from './kripto';
 import { gunluk, hataMetni, yutVeKaydet } from './gunluk';
 import { pinDene, pinOzeti, pinUygunsuz } from './pin';
-import { KisiDeposu } from './kisiDeposu';
+import { KisiDeposu, type SakliUyeler } from './kisiDeposu';
 import { DepoOkunamadi, SignalDepo } from './signal';
 import { IsSirasi } from './sira';
 import { Mesajlasma, SOHBETSIZ, type Bildirim, type Zarf } from './mesajlasma';
@@ -913,6 +913,7 @@ export class Cekirdek extends EventEmitter<{
     const tumu = new Set(s.tumu);
     this.kisiler.tumunuAyarla(kisiler.filter((k) => tumu.has(k.id)));
     this.kisiler.gruplariAyarla(s.gruplar, s.eskiGruplar ?? []);
+    this.kisiler.cokluUyeleriAl(s.cokluUyeler ?? []);
     this.benAyarla(s.ben);
     this.kisileriYay();
   }
@@ -926,7 +927,7 @@ export class Cekirdek extends EventEmitter<{
       .then(async () => {
         if (!this.ben || !this.kimlik) return;
         const { kisiler, gruplar, eskiGruplar, tumu } = this.kisiler.liste();
-        const s: SakliListe = { ben: this.ben, kisiler, gruplar, eskiGruplar, tumu };
+        const s: SakliListe = { ben: this.ben, kisiler, gruplar, eskiGruplar, tumu, cokluUyeler: this.kisiler.cokluUyeleriVer() };
         await atomikYaz(listeYolu(), yerelSifrele(JSON.stringify(s), this.kimlik.yerel_anahtar));
       }));
   }
@@ -948,6 +949,7 @@ export class Cekirdek extends EventEmitter<{
     this.kisileriYay();
     this.izle();
     this.listeyiSakla().catch(yutVeKaydet('liste saklama'));
+    this.cokluUyeleriTazele().catch(yutVeKaydet('çoklu sohbet üyeleri'));
     await this.istekleriYay().catch(yutVeKaydet('cihaz istekleri'));
     await this.mesaj.anahtarlar.getir(this.acikKimlik.kullanici_id);
   }
@@ -1083,6 +1085,7 @@ export class Cekirdek extends EventEmitter<{
         this.mesaj.anahtarlar.grupUnut(m.grup_id);
         await this.gruplariGetir();
         this.kisileriYay();
+        await this.cokluUyeleriIsle(m.grup_id).catch(yutVeKaydet('çoklu sohbet üyeleri'));
         // Çıkılan grubun adı yalnızca bu listede durur: program yeniden bağlanmadan kapanırsa da kaybolmasın.
         await this.listeyiSakla().catch(yutVeKaydet('liste saklama'));
         return this.yay({ t: 'grup', grup_id: m.grup_id });
@@ -1104,14 +1107,38 @@ export class Cekirdek extends EventEmitter<{
     this.kisiler.gruplariAyarla(await this.bagliAg.istek<Grup[]>('/api/gruplar'));
   }
 
+  /**
+   * Çoklu sohbetin üyelerini sunucudan alır; son bilinenlere göre katılan ve ayrılan, yazışmaya bilgi satırı olarak düşer.
+   * Sunucu kimin ne zaman ayrıldığını tutmaz: bu bilgisayar kapalıyken olan değişiklik, bağlanınca öğrenildiği anla yazılır.
+   */
+  private async cokluUyeleriIsle(grupId: number) {
+    if (!this.kisiler.grup(grupId)?.coklu) return;
+    const g = await this.sunucu.grup(grupId);
+    if (!g) return;
+    const { katilan, ayrilan } = this.kisiler.cokluUyeleriAyarla(grupId, g.uyeler);
+    for (const ad of katilan) await this.mesaj.bilgi(grupSohbeti(grupId), `${ad} sohbete katıldı`);
+    for (const ad of ayrilan) await this.mesaj.bilgi(grupSohbeti(grupId), `${ad} sohbetten ayrıldı`);
+  }
+
+  /** Bağlanınca: bu bilgisayar kapalıyken ya da bağlantı yokken değişen çoklu sohbetler. Grup haberleriyle aynı sırada işlenir. */
+  private async cokluUyeleriTazele() {
+    const degisen = this.kisiler.uyesiDegisenCoklular();
+    if (degisen.length === 0) return;
+    await this.sirala('çoklu sohbet üyeleri', async () => {
+      for (const id of degisen) await this.cokluUyeleriIsle(id);
+    });
+    await this.listeyiSakla();
+  }
+
   /** Sohbet, şu an üyesi olduğum bir çoklu sohbet mi. */
   cokluSohbetUyesi(sohbetId: number): boolean {
     return grupMu(sohbetId) && !!this.kisiler.grup(sohbetGrubu(sohbetId))?.coklu;
   }
 
-  /** Penceresi kapatılan sohbet çoklu sohbetse kullanıcı ondan çıkar; değilse hiçbir şey olmaz. */
-  async cokluSohbetKapandi(sohbetId: number) {
+  /** Kullanıcı çoklu sohbetten çıkar; üyesi değilse (bu arada sohbet kapandıysa) hiçbir şey olmaz. */
+  async cokluSohbettenCik(sohbetId: number) {
     if (!this.ben || !this.cokluSohbetUyesi(sohbetId)) return;
+    if (!this.bagliAg.bagli) throw new Error('Sohbetten çıkmak için sunucuya bağlı olmalısınız');
     await this.sunucu.grupUyeCikar(sohbetGrubu(sohbetId), this.ben.id);
   }
 
@@ -1212,6 +1239,8 @@ interface SakliListe {
   /** Üyeliği biten, yazışması duran grupların son bilinen bilgisi; bu alanı bilmeyen eski kayıtlı listede yoktur. */
   eskiGruplar?: Grup[];
   tumu: number[];
+  /** Çoklu sohbetlerin son bilinen üyeleri; 0.1.105 ve öncesinin kaydettiği listede yoktur. */
+  cokluUyeler?: SakliUyeler;
 }
 
 /** Geçici "Tüm kullanıcılar" bölümü; kullanıcı sayısı artınca false yapılır. */

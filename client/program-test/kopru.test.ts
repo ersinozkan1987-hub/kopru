@@ -93,6 +93,26 @@ async function taslakIzle(p: Program): Promise<() => Promise<boolean | undefined
   return () => p.app.evaluate(() => (globalThis as unknown as Izlenen).__taslak.at(-1));
 }
 
+/**
+ * Yazan kişi yazmaya başlayınca okuyanın penceresinde "yazıyor" işareti çıkar ve mesaj az olsa da yazma alanının hemen
+ * üstünde durur (mesaj kutusunun en altında; kutunun iç boşluğu 14 piksel). Yazılan metin gönderilmeden silinir.
+ */
+async function yaziyorIsaretiAltta(yazan: Page, okuyan: Page, isaret: '.yaziyor' | '.yaziyor-ad') {
+  await yazan.locator('.yazma textarea').fill('Bakıyorum');
+  const satir = okuyan.locator(isaret);
+  await satir.waitFor();
+  const [altta, ustte] = await satir.evaluate((e) => {
+    const kutu = e.closest('.mesajlar')!;
+    const r = e.getBoundingClientRect();
+    return [kutu.getBoundingClientRect().bottom - r.bottom, r.top - [...kutu.querySelectorAll('.balon')].at(-1)!.getBoundingClientRect().bottom];
+  });
+  await deneGorseli(okuyan, `isaret${isaret.replace('.', '-')}`);
+  expect(altta).toBeLessThan(20);
+  // Mesajlar kutuyu doldurmuyor: işaretle son mesaj arasında boşluk var (yoksa denetim bir şey kanıtlamaz).
+  expect(ustte).toBeGreaterThan(40);
+  await yazan.locator('.yazma textarea').fill('');
+}
+
 describe('ayarlar', () => {
   it('Ayarlar başlıklı gruplarla açılır; bildirim sesi anahtarı kapatılıp açılır', async () => {
     await ayse.ana.getByRole('button', { name: 'Ayarlar', exact: true }).click();
@@ -166,6 +186,7 @@ describe('mesajlaşma', () => {
 
     burakinSohbeti = await sohbetAc(burak, 'Ayşe DENEME');
     await burakinSohbeti.locator('.balon.gelen', { hasText: 'Dosya hazır mı?' }).waitFor();
+    await yaziyorIsaretiAltta(burakinSohbeti, ayseninSohbeti, '.yaziyor');
     await mesajYaz(burakinSohbeti, 'Hazır, gönderiyorum');
     await ayseninSohbeti.locator('.balon.gelen', { hasText: 'Hazır, gönderiyorum' }).waitFor();
   });
@@ -978,8 +999,8 @@ describe('hatırlatıcılar', () => {
 });
 
 describe('kişi ekleme', () => {
-  /** Konu yazılmayan çoklu sohbetin adı katılanların adlarından kurulur. */
-  const COKLU = 'Ayşe, Burak, Cem';
+  /** Konusu yazılmayan çoklu sohbetin adı: açıldığı tarih ve saat. Sohbet açılınca başlığından okunur. */
+  let COKLU = '';
   const uyeSayisi = (s: Page, n: number) => s.locator('.sohbet-ust .alt-yazi', { hasText: `Çoklu sohbet · ${n} üye` }).waitFor();
   /** Pencerecikte kişiyi arayıp seçer. */
   const kisiSec = async (pencerecik: Locator, adSoyad: string) => {
@@ -988,6 +1009,14 @@ describe('kişi ekleme', () => {
   };
   let cem: Program;
   let ayseninCoklusu: Page;
+  let ceminCoklusu: Page;
+  /** Çoklu sohbetin penceresini × ile kapatınca çıkan soru. */
+  const cikisSorusu = (s: Page) => s.getByRole('alertdialog', { name: 'Sohbetten çıkılsın mı?' });
+  /** Pencereyi kapatır, soruyu onaylar: sohbetten çıkılır ve pencere kapanır. */
+  const kapatipCik = async (p: Program, s: Page) => {
+    await pencereyiKapat(p, s);
+    await Promise.all([s.waitForEvent('close'), cikisSorusu(s).getByRole('button', { name: 'Sohbetten çık' }).click()]);
+  };
 
   beforeAll(async () => {
     cem = await programAc(sunucu);
@@ -1001,7 +1030,8 @@ describe('kişi ekleme', () => {
     await kisiSec(ekle, 'Cem DENEME');
     await ekle.getByRole('button', { name: 'Sohbeti aç' }).click();
     ayseninCoklusu = await pencere;
-    await ayseninCoklusu.locator('.profil-ad', { hasText: COKLU }).waitFor();
+    COKLU = await ayseninCoklusu.locator('.profil-ad').innerText();
+    expect(COKLU).toMatch(/^Sohbet · \d{1,2} \p{L}+ \d{2}:\d{2}$/u);
     await uyeSayisi(ayseninCoklusu, 3);
     await mesajYaz(ayseninCoklusu, 'Üçümüz bakalım');
 
@@ -1021,9 +1051,9 @@ describe('kişi ekleme', () => {
     // kalırdı (pencere önde sayılmaz); çıkılan sohbet yeniden açılınca "Yeni mesajlar" çizgisi araya girer, yazanın adı
     // çizgiden sonra yinelenir ve aşağıdaki tek ad beklentisi yavaş makinede tutmazdı.
     await kisiSatiri(cem, COKLU).locator('.alt-yazi', { hasText: 'İkinci mesaj' }).waitFor();
-    const ceminCoklusu = await grupSohbetiAc(cem, COKLU);
+    ceminCoklusu = await grupSohbetiAc(cem, COKLU);
     await ceminCoklusu.locator('.balon.gelen', { hasText: 'Üçümüz bakalım' }).waitFor();
-    await pencereyiKapat(cem, ceminCoklusu);
+    await kapatipCik(cem, ceminCoklusu);
     await uyeSayisi(ayseninCoklusu, 2);
 
     // Çıkılan sohbet listeden düşmez: yazışma, yazanın adıyla okunur; yazma alanı yoktur.
@@ -1051,10 +1081,25 @@ describe('kişi ekleme', () => {
     await kart.getByRole('button', { name: 'Mesaj yaz' }).waitFor();
     await burakinCoklusu.keyboard.press('Escape');
     await kart.waitFor({ state: 'detached' });
+    await yaziyorIsaretiAltta(burakinCoklusu, ayseninCoklusu, '.yaziyor-ad');
 
     await burakinCoklusu.getByRole('button', { name: 'Kişi ekle', exact: true }).click();
-    await kisiSec(burakinCoklusu.getByRole('dialog', { name: 'Çoklu sohbet' }), 'Cem DENEME');
-    await ayseninCoklusu.locator('.cip.bilgi', { hasText: 'Cem DENEME sohbete eklendi' }).waitFor();
+    const ekle = burakinCoklusu.getByRole('dialog', { name: 'Kişi ekle' });
+    await ekle.getByPlaceholder('Ad, ünvan ya da vakıf yazın').fill('Ayşe DENEME');
+    await ekle.getByText('Aradığınız kişi zaten ekli.').waitFor();
+    // Listeden seçmek tek başına eklemez: seçilen kişi düğmeyle onaylanır, o ana dek vazgeçilebilir.
+    await kisiSec(ekle, 'Cem DENEME');
+    await ekle.locator('.grup-secilen', { hasText: 'Cem DENEME' }).waitFor();
+    await deneGorseli(burakinCoklusu, 'coklu-kisi-ekle');
+    await ekle.getByRole('button', { name: 'Vazgeç' }).click();
+    await ekle.waitFor({ state: 'detached' });
+    await uyeSayisi(burakinCoklusu, 2);
+
+    await burakinCoklusu.getByRole('button', { name: 'Kişi ekle', exact: true }).click();
+    await kisiSec(ekle, 'Cem DENEME');
+    await ekle.getByRole('button', { name: '1 kişiyi ekle' }).click();
+    await ekle.waitFor({ state: 'detached' });
+    await ayseninCoklusu.locator('.cip.bilgi', { hasText: 'Cem DENEME sohbete katıldı' }).waitFor();
     await uyeSayisi(ayseninCoklusu, 3);
 
     // Yeniden eklenen kişide aynı satır canlanır, sonraki mesajı alır.
@@ -1063,11 +1108,36 @@ describe('kişi ekleme', () => {
     await kisiSatiri(cem, COKLU).locator('.alt-yazi', { hasText: 'Cem geri geldi' }).waitFor();
   });
 
-  it('çıkılan sohbet kullanıcı silene dek listede durur; "Sohbeti sil" ile kalkar', async () => {
-    const ceminCoklusu = await grupSohbetiAc(cem, COKLU);
+  it('çoklu sohbetin penceresi kapatılırken sorar; Vazgeç’e basan sohbette kalır. Kişisel sohbetin penceresi sormadan kapanır', async () => {
+    ceminCoklusu = await grupSohbetiAc(cem, COKLU);
     await ceminCoklusu.locator('.balon.gelen', { hasText: 'Cem geri geldi' }).waitFor();
     await pencereyiKapat(cem, ceminCoklusu);
+    await cikisSorusu(ceminCoklusu).waitFor();
+    await deneGorseli(ceminCoklusu, 'coklu-kapat-sorusu');
+    // Odak Vazgeç'tedir: Enter'a yanlışlıkla basan sohbetten çıkmaz.
+    await ceminCoklusu.keyboard.press('Enter');
+    await cikisSorusu(ceminCoklusu).waitFor({ state: 'detached' });
+    await mesajYaz(ceminCoklusu, 'Hâlâ buradayım');
+    await ayseninCoklusu.locator('.balon.gelen', { hasText: 'Hâlâ buradayım' }).waitFor();
+    await uyeSayisi(ayseninCoklusu, 3);
+
+    await sohbetiKapat(cem, await sohbetAc(cem, 'Ayşe DENEME'));
+  });
+
+  it('çıkılan sohbet kullanıcı silene dek listede durur; "Sohbeti sil" ile kalkar', async () => {
+    await ifadeBirak(ceminCoklusu, 'Cem geri geldi', 'Beğen');
+    await ayseninCoklusu.locator('.ifade-rozet').waitFor();
+    await kapatipCik(cem, ceminCoklusu);
     await cikilanSatir(cem).waitFor();
+
+    // Kalanlar ayrıldığını yazışmada görür; yazdıklarında ve ifadesinde adı yine durur.
+    await uyeSayisi(ayseninCoklusu, 2);
+    await ayseninCoklusu.locator('.cip.bilgi', { hasText: 'Cem DENEME sohbetten ayrıldı' }).last().waitFor();
+    await ayseninCoklusu.locator('.yazan', { hasText: 'Cem DENEME' }).waitFor();
+    await ayseninCoklusu.locator('.ifade-rozet').click();
+    await ayseninCoklusu.locator('.ifade-kart', { hasText: 'Cem DENEME' }).waitFor();
+    await deneGorseli(ayseninCoklusu, 'coklu-ayrilan');
+    expect(await ayseninCoklusu.getByText('Eski üye').count()).toBe(0);
 
     // Çıkılan sohbette yalnızca açma ve silme vardır.
     await cikilanSatir(cem).click({ button: 'right' });

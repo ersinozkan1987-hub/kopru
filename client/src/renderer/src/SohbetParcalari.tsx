@@ -108,7 +108,7 @@ export function Isaret({ durum, grupta }: { durum: MesajDurumu; grupta: boolean 
 }
 
 export type Adli = Pick<ListeKisi, 'ad' | 'soyad'> & Partial<Pick<ListeKisi, 'id' | 'foto'>>;
-/** Gruptan ayrılmış birinin mesajı ya da ifadesi. */
+/** Adı öğrenilemeyen (hesabı silinmiş ya da bağlantı yokken sorulmuş) kişinin mesajı ya da ifadesi. */
 export const ESKI_UYE: Adli = { ad: 'Eski', soyad: 'üye' };
 
 /** Balonun sol altındaki ifade rozeti; tıklanınca kimin hangi ifadeyi bıraktığını gösteren kart açılır. */

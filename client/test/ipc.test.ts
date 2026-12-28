@@ -38,7 +38,9 @@ describe('IPC pencere izinleri', () => {
     expect([...FOTO_KANALLARI].sort()).toEqual(['asama', 'gecmis', 'fotografOku', 'dosyaKaydet', 'dosyaAc'].sort());
     // 35.: bilgisayariVar (2026-12-21). Sohbet, yazmadan önce kişinin Köprü'ye girmiş bilgisayarı olmadığını söyler;
     // kanal yalnızca evet / hayır döndürür, bilgisayarların adını ya da sayısını vermez.
-    expect(SOHBET_KANALLARI).toHaveLength(35);
+    // 36.: cokluSohbettenCik (2026-12-28). Çoklu sohbetin penceresi kapatılırken sorulan onayın işi: sohbetten çıkar ve
+    // o pencereyi kapatır. Yeni yetki vermez, pencere gruptan çıkmayı (grupUyeCikar) zaten yapabiliyor.
+    expect(SOHBET_KANALLARI).toHaveLength(36);
   });
 
   it('kilitliyken içerik okuyan hiçbir kanal çağrılamaz', () => {

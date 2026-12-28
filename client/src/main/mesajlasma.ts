@@ -808,12 +808,15 @@ export class Mesajlasma {
     }
   }
 
-  /** Kişiyle sohbete bilgi satırı düşer (anahtar değişti, yeni cihaz); sohbeti olmayan kişi için yazılmaz. */
-  private async bilgi(kisiId: number, metin: string) {
-    if (!this.kisiler.has(kisiId)) return;
+  /**
+   * Sohbete bilgi satırı düşer (anahtar değişti, yeni cihaz, çoklu sohbete katılan ve ayrılan); okunmamış sayılmaz,
+   * bildirimi çıkmaz. Sohbeti olmayan kişi için yazılmaz.
+   */
+  async bilgi(sohbetId: number, metin: string) {
+    if (!grupMu(sohbetId) && !this.kisiler.has(sohbetId)) return;
     const kayit: GecmisKayit = { mesaj_id: randomUUID(), yon: 'bilgi', zaman: new Date().toISOString(), durum: 'gonderildi', metin };
-    await this.g.kaydet(kisiId, kayit);
-    this.b.yay({ t: 'mesaj', kisi_id: kisiId, kayit });
+    await this.g.kaydet(sohbetId, kayit);
+    this.b.yay({ t: 'mesaj', kisi_id: sohbetId, kayit });
   }
 
   /* ---------- Geçmiş aktarımı ---------- */

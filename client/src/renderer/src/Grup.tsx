@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { COKLU_SOHBET_GUN, GRUP_AD_UST, GRUP_UYE_UST, grupSohbeti, type GrupAyrinti, type GrupUyesi, type ListeKisi } from '@sydv/shared';
 import type { UyeDurumlari } from '../../ortak';
 import { api, sohbetApi, hataMetni } from './api';
+import { konusuzSohbetAdi } from './bicim';
 import { Ikon } from './Ikon';
 import { Avatar, AvatarRozeti, Onay, Pencerecik, vakifSatiri, HataKutusu, tamAd, useGonderim } from './ortak';
 
@@ -76,9 +77,31 @@ export function KisiSec({
             <Ikon ad="arti" boyut={16} />
           </button>
         ))}
-        {liste.length === 0 && <p className="not">{bulunan ? 'Bu adla kimse bulunamadı.' : 'Eklemek istediğiniz kişinin adını yazın.'}</p>}
+        {liste.length === 0 && (
+          <p className="not">
+            {!bulunan
+              ? 'Eklemek istediğiniz kişinin adını yazın.'
+              : bulunan.some((k) => haric.has(k.id))
+                ? 'Aradığınız kişi zaten ekli.'
+                : 'Bu adla kimse bulunamadı.'}
+          </p>
+        )}
       </div>
     </>
+  );
+}
+
+/** Seçilen kişiler; adına basılan seçimden çıkar. */
+function Secilenler({ secilen, setSecilen, kilitli = false }: { secilen: ListeKisi[]; setSecilen: (l: ListeKisi[]) => void; kilitli?: boolean }) {
+  if (secilen.length === 0) return null;
+  return (
+    <div className="grup-secilen">
+      {secilen.map((k) => (
+        <button key={k.id} className="etiket" title="Çıkar" disabled={kilitli} onClick={() => setSecilen(secilen.filter((x) => x.id !== k.id))}>
+          {tamAd(k)} <Ikon ad="kapat" boyut={11} />
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -126,7 +149,7 @@ export function HepsineYaz({ vakif, unvan, kisiler, benId }: { vakif: string; un
 
 /**
  * Kişisel sohbetin "Kişi ekle" düğmesi: karşıdaki kişi ve seçilenlerle çoklu sohbet açar. Kişisel sohbet olduğu
- * gibi kalır; eklenenler oradaki yazışmayı görmez. Konu yazılmazsa ad, katılanların adlarından kurulur.
+ * gibi kalır; eklenenler oradaki yazışmayı görmez. Konu yazılmazsa ad, sohbetin açıldığı tarih ve saattir.
  */
 export function CokluSohbetAc({ benId, kisi, oneri, kapat }: { benId: number; kisi: ListeKisi; oneri: ListeKisi[]; kapat: () => void }) {
   const [konu, setKonu] = useState('');
@@ -137,10 +160,7 @@ export function CokluSohbetAc({ benId, kisi, oneri, kapat }: { benId: number; ki
 
   const ac = () =>
     gonder(async () => {
-      const ben = await sohbetApi.ben();
-      const adlar = [ben?.ad, kisi.ad, ...secilen.map((k) => k.ad)].filter(Boolean).join(', ');
-      const ad = konu.trim() || (adlar.length > GRUP_AD_UST ? `${adlar.slice(0, GRUP_AD_UST - 1)}…` : adlar);
-      const g = await sohbetApi.grupOlustur(ad, [kisi.id, ...secilen.map((k) => k.id)], true);
+      const g = await sohbetApi.grupOlustur(konu.trim() || konusuzSohbetAdi(new Date()), [kisi.id, ...secilen.map((k) => k.id)], true);
       await sohbetApi.sohbetAc(grupSohbeti(g.id));
     });
 
@@ -150,15 +170,7 @@ export function CokluSohbetAc({ benId, kisi, oneri, kapat }: { benId: number; ki
         Konu (isteğe bağlı)
         <input className="girdi" value={konu} maxLength={GRUP_AD_UST} placeholder="Örn. Yakacak yardımı listesi" onChange={(e) => setKonu(e.target.value)} />
       </label>
-      {secilen.length > 0 && (
-        <div className="grup-secilen">
-          {secilen.map((k) => (
-            <button key={k.id} className="etiket" title="Çıkar" onClick={() => setSecilen(secilen.filter((x) => x.id !== k.id))}>
-              {tamAd(k)} <Ikon ad="kapat" boyut={11} />
-            </button>
-          ))}
-        </div>
-      )}
+      <Secilenler secilen={secilen} setSecilen={setSecilen} />
       {dolu ? (
         <p className="not">Bir sohbette en çok {GRUP_UYE_UST} kişi olabilir.</p>
       ) : (
@@ -202,15 +214,7 @@ export function YeniGrup({ benId, oneri, kapat }: { benId: number; oneri: ListeK
         Grup adı
         <input className="girdi" value={ad} maxLength={60} placeholder="Örn. İl müdürleri" onChange={(e) => setAd(e.target.value)} autoFocus />
       </label>
-      {secilen.length > 0 && (
-        <div className="grup-secilen">
-          {secilen.map((k) => (
-            <button key={k.id} className="etiket" title="Çıkar" onClick={() => setSecilen(secilen.filter((x) => x.id !== k.id))}>
-              {tamAd(k)} <Ikon ad="kapat" boyut={11} />
-            </button>
-          ))}
-        </div>
-      )}
+      <Secilenler secilen={secilen} setSecilen={setSecilen} />
       {dolu ? (
         <p className="not">Bir grupta en çok {GRUP_UYE_UST} kişi olabilir.</p>
       ) : (
@@ -231,6 +235,48 @@ export function YeniGrup({ benId, oneri, kapat }: { benId: number; oneri: ListeK
 }
 
 /**
+ * Var olan gruba ya da çoklu sohbete kişi ekleme: önce seçilir, düğmeye basılınca eklenir. Listede bir ada basmak tek
+ * başına kimseyi eklemez; çoklu sohbete eklenen kişi geri çıkarılamaz.
+ */
+function UyeEkle({ grup, kapat }: { grup: GrupAyrinti; kapat: () => void }) {
+  const [secilen, setSecilen] = useState<ListeKisi[]>([]);
+  const { bekle, hata, gonder } = useGonderim(kapat);
+  const ekle = () =>
+    gonder(async () => {
+      for (const k of secilen) {
+        await sohbetApi.grupUyeEkle(grup.id, k.id);
+        // Eklenen seçimden düşer: biri eklenemezse yeniden deneme yalnızca kalanları ekler.
+        setSecilen((l) => l.filter((x) => x.id !== k.id));
+      }
+    });
+  return (
+    <Pencerecik baslik={grup.coklu ? 'Kişi ekle' : 'Üye ekle'} kapat={kapat}>
+      <Secilenler secilen={secilen} setSecilen={setSecilen} kilitli={bekle} />
+      {grup.uye_sayisi + secilen.length >= GRUP_UYE_UST ? (
+        <p className="not">Bir {grup.coklu ? 'sohbette' : 'grupta'} en çok {GRUP_UYE_UST} kişi olabilir.</p>
+      ) : (
+        <KisiSec
+          odak
+          haric={new Set([...grup.uyeler, ...secilen].map((k) => k.id))}
+          oneri={[]}
+          sec={(k) => !bekle && setSecilen([...secilen, k])}
+        />
+      )}
+      {hata && <HataKutusu metin={hata} />}
+      <p className="not">Eklenen kişi önceki mesajları göremez.{grup.coklu && ' Çoklu sohbetten geri çıkarılamaz.'}</p>
+      <div className="dugmeler">
+        <button className="dugme ikincil" onClick={kapat}>
+          Vazgeç
+        </button>
+        <button className="dugme" disabled={bekle || secilen.length === 0} onClick={() => void ekle()}>
+          {secilen.length > 0 ? `${secilen.length} kişiyi ekle` : 'Ekle'}
+        </button>
+      </div>
+    </Pencerecik>
+  );
+}
+
+/**
  * Grup penceresindeki üye listesi. Serbest grupta yönetici üye ekler, çıkarır, adı değiştirir; herkes
  * ayrılabilir. Çoklu sohbette her üye kişi ekler, kimse çıkarılamaz. Vakıf ve il grubunun üyeleri görevlerine
  * göre belirlenir, burada değiştirilemez. `ekleAcik`: pencere kişi seçici açık gelir (üst şeritteki "Kişi ekle").
@@ -241,10 +287,13 @@ export function GrupUyeleri({ grup, benId, ekleAcik = false, kapat }: { grup: Gr
   const [ekle, setEkle] = useState(ekleAcik);
   const yonetir = grup.yonetici && !grup.vakif;
   const ekleyebilir = yonetir || grup.coklu;
+  const dolu = grup.uye_sayisi >= GRUP_UYE_UST;
   const calistir = (p: Promise<unknown>) => {
     setHata('');
     return p.catch((e) => setHata(hataMetni(e)));
   };
+  // Üst şeritteki "Kişi ekle" ile açılan pencere iş bitince kapanır; üye listesinden açılan listeye döner.
+  if (ekleyebilir && ekle && !dolu) return <UyeEkle grup={grup} kapat={ekleAcik ? kapat : () => setEkle(false)} />;
   return (
     <Pencerecik baslik={grup.vakif ? grup.ad : grup.coklu ? 'Çoklu sohbet' : 'Grup bilgisi'} kapat={kapat}>
       {yonetir && (
@@ -295,22 +344,11 @@ export function GrupUyeleri({ grup, benId, ekleAcik = false, kapat }: { grup: Gr
           </div>
         ))}
       </div>
-      {ekleyebilir &&
-        (ekle && grup.uye_sayisi < GRUP_UYE_UST ? (
-          <>
-            <KisiSec
-              odak={ekleAcik}
-              haric={new Set(grup.uyeler.map((k) => k.id))}
-              oneri={[]}
-              sec={(k) => void calistir(sohbetApi.grupUyeEkle(grup.id, k.id))}
-            />
-            <p className="not">Eklenen kişi önceki mesajları göremez.</p>
-          </>
-        ) : (
-          <button className="dugme ikincil kucuk" disabled={grup.uye_sayisi >= GRUP_UYE_UST} onClick={() => setEkle(true)}>
-            <Ikon ad="arti" boyut={15} /> {grup.coklu ? 'Kişi ekle' : 'Üye ekle'}
-          </button>
-        ))}
+      {ekleyebilir && (
+        <button className="dugme ikincil kucuk" disabled={dolu} onClick={() => setEkle(true)}>
+          <Ikon ad="arti" boyut={15} /> {grup.coklu ? 'Kişi ekle' : 'Üye ekle'}
+        </button>
+      )}
       {hata && <HataKutusu metin={hata} />}
       <div className="dugmeler">
         {!grup.vakif && (
@@ -323,6 +361,31 @@ export function GrupUyeleri({ grup, benId, ekleAcik = false, kapat }: { grup: Gr
         </button>
       </div>
     </Pencerecik>
+  );
+}
+
+/**
+ * Çoklu sohbetin penceresi kapatılmak istenince sorar: kapatan sohbetten çıkar. Sohbetten ayrı durur, çünkü sohbet daha
+ * yüklenmemişken de sorulmalıdır (ana süreç yanıt gelene dek pencereyi kapatmaz). Onaylanınca pencereyi ana süreç kapatır.
+ */
+export function CokluKapatOnayi({ sohbetId }: { sohbetId: number }) {
+  const [sor, setSor] = useState(false);
+  const kapat = useCallback(() => setSor(false), []);
+  useEffect(() => sohbetApi.olay((o) => o.t === 'sohbet_kapat_sor' && setSor(true)), []);
+  if (!sor) return null;
+  return (
+    <Onay
+      ikon="cikis"
+      tehlike
+      baslik="Sohbetten çıkılsın mı?"
+      not="Sohbette kalmak için pencereyi kapatmayın, küçültün."
+      onayMetni="Sohbetten çık"
+      onayla={() => sohbetApi.cokluSohbettenCik(sohbetId)}
+      kapat={kapat}
+    >
+      Pencereyi kapatınca bu sohbetten çıkarsınız ve yeni mesajları almazsınız. Yazışma bu bilgisayarda okunur kalır. Geri dönmek için
+      sohbettekilerden birinin sizi yeniden eklemesi gerekir.
+    </Onay>
   );
 }
 

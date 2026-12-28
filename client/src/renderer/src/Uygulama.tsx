@@ -4,6 +4,7 @@ import { api } from './api';
 import { Ana } from './Ana';
 import { FotografPenceresi } from './Fotograf';
 import { Giris, OnayBekleniyor } from './Giris';
+import { CokluKapatOnayi } from './Grup';
 import { Guncelleme } from './Guncelleme';
 import { HatirlaticiPenceresi } from './Hatirlaticilar';
 import { HatirlatmaPenceresi } from './Hatirlatma';
@@ -42,7 +43,14 @@ export function Uygulama() {
     if (asama === 'hazir') acildi.current = true;
     // Kilitlenince ana süreç bu pencereleri gizler; içerik yerinde kalır ki yarım yazılmış mesaj ve hatırlatıcı kaybolmasın.
     if (!acildi.current || (asama !== 'hazir' && asama !== 'kilitli')) return null;
-    return sohbet ? <Sohbet sohbetId={Number(sohbet[1])} tazele={acilis} /> : <HatirlaticiPenceresi tazele={acilis} />;
+    if (!sohbet) return <HatirlaticiPenceresi tazele={acilis} />;
+    const sohbetId = Number(sohbet[1]);
+    return (
+      <>
+        <Sohbet sohbetId={sohbetId} tazele={acilis} />
+        <CokluKapatOnayi sohbetId={sohbetId} />
+      </>
+    );
   }
   if (asama === 'giris') return <Giris />;
   if (asama === 'onay_bekliyor') return <OnayBekleniyor />;

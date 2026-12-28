@@ -10,6 +10,7 @@ import {
   duzMetin,
   gunAnahtari,
   gunAyYaz,
+  konusuzSohbetAdi,
   gunEtiketi,
   gunFarki,
   gunKisaAyYaz,
@@ -159,6 +160,11 @@ describe('tarih ve saat', () => {
     expect(tarihten('2026-12-05')).toBe(new Date(2026, 11, 5).getTime());
     expect(tarihSaatten('')).toBeNull();
     expect(tarihten('5 Aralık')).toBeNull();
+  });
+
+  it('konusuz çoklu sohbetin adı açıldığı tarih ve saattir', () => {
+    expect(konusuzSohbetAdi(new Date(2026, 11, 28, 16, 30))).toBe('Sohbet · 28 Aralık 16:30');
+    expect(konusuzSohbetAdi(new Date(2027, 0, 5, 9, 5))).toBe('Sohbet · 5 Ocak 09:05');
   });
 
   it('gün anahtarı aynı takvim gününde eşit, komşu günlerde farklıdır', () => {

@@ -421,7 +421,8 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     await bekle(() => a.c.kisiListesi().ozetler[-g.id]?.metin === `${b.c.ben!.ad} 👍 bıraktı: ekibe duyuru`, 'grupta ifade satırı');
   });
 
-  it('çoklu sohbete her üye kişi ekler; eklenen yalnızca sonraki mesajları alır', async () => {
+  it('çoklu sohbete her üye kişi ekler; eklenen yalnızca sonraki mesajları alır; katılan ve ayrılan yazışmada kalıcı satır olur', async () => {
+    const bilgiler = async (i: Istemci, id: number) => (await i.c.mesaj.gecmis(id)).filter((m) => m.yon === 'bilgi').map((m) => m.metin);
     const [aId, bId] = [a.c.ben!.id, b.c.ben!.id];
     const e = await uye(9, 'Ece');
     const g = await a.c.sunucu.grupOlustur('Yakacak listesi', [bId], true);
@@ -434,11 +435,45 @@ describe('uçtan uca mesajlaşma', { timeout: 30_000 }, () => {
     await e.olay('grup', (o) => o.grup_id === g.id);
     // Ayşe'nin programı üye değişikliğini öğrenince sonraki mesajı Ece'ye de şifreler (ilk haber sohbet açılırken gelmişti).
     await bekle(() => a.olaylar.filter((o) => o.t === 'grup' && o.grup_id === g.id).length >= 2, 'üye eklendi haberi');
+    const ece = `${e.c.ben!.ad} ${e.c.ben!.soyad}`;
+    await bekle(async () => (await bilgiler(a, -g.id)).length > 0 && (await bilgiler(b, -g.id)).length > 0, 'katıldı satırı');
+    expect(await bilgiler(a, -g.id)).toEqual([`${ece} sohbete katıldı`]);
+    expect(await bilgiler(b, -g.id)).toEqual([`${ece} sohbete katıldı`]);
     await a.c.mesaj.mesajGonder(-g.id, 'üçümüze');
     const gelen = await e.olay('mesaj', (o) => o.kayit.metin === 'üçümüze');
     expect(gelen).toMatchObject({ kisi_id: -g.id, kayit: { yon: 'gelen', gonderen: aId } });
     expect((await e.c.mesaj.gecmis(-g.id)).map((m) => m.metin)).toEqual(['üçümüze']);
     expect(e.c.kisiListesi().gruplar.find((x) => x.id === g.id)).toMatchObject({ coklu: true, yonetici: false, uye_sayisi: 3 });
+
+    // Bağlantı yokken çıkılamaz ve nedeni söylenir: sessizce geçilseydi kişi çıktığını sanırdı, sohbet sürerdi.
+    e.durdur();
+    await bekle(() => !e.c.bagli, 'bağlantı kesildi');
+    await expect(e.c.cokluSohbettenCik(-g.id)).rejects.toThrow('sunucuya bağlı');
+    // Bağlıyken çıkar; yinelenen istek hata vermez.
+    const uyeSayisi = () => a.c.kisiListesi().gruplar.find((x) => x.id === g.id)?.uye_sayisi;
+    expect(uyeSayisi()).toBe(3);
+    await b.c.cokluSohbettenCik(-g.id);
+    await bekle(() => uyeSayisi() === 2, 'üye çıktı');
+    await bekle(() => !b.c.kisiListesi().gruplar.some((x) => x.id === g.id), 'çıkılan sohbet');
+    await b.c.cokluSohbettenCik(-g.id);
+    const burak = `${b.c.ben!.ad} ${b.c.ben!.soyad}`;
+    await bekle(async () => (await bilgiler(a, -g.id)).length === 2, 'ayrıldı satırı');
+    expect(await bilgiler(a, -g.id)).toEqual([`${ece} sohbete katıldı`, `${burak} sohbetten ayrıldı`]);
+
+    // Bu sırada programı kapalı olan Ece, açınca öğrenir; bir sonraki açılışta yinelenmez. Çıkanın adı sorulunca alınır.
+    let ece2 = await istemci(e.dizin);
+    for (let i = 0; i < 2; i++) {
+      await ece2.c.pinGir(PIN);
+      await hazir(ece2);
+      await bekle(async () => (await bilgiler(ece2, -g.id)).length > 0, 'kapalıyken ayrılan');
+      // Kuyruk ve saklama bitsin: ikinci açılış, birincinin öğrendiği üyelerle başlar.
+      await ic(ece2).sirala('test: bekleme', async () => {});
+      expect(await bilgiler(ece2, -g.id)).toEqual([`${burak} sohbetten ayrıldı`]);
+      expect(await ece2.c.kisiGetir(bId)).toMatchObject({ ad: b.c.ben!.ad, soyad: b.c.ben!.soyad });
+      await (ece2.c as unknown as { listeSaklama: Promise<void> }).listeSaklama;
+      ece2.durdur();
+      if (i === 0) ece2 = await istemci(e.dizin);
+    }
   });
 
   it('üyeliği biten grubun yazışması listede adıyla kalır, program yeniden açılınca da durur; silinince düşer', async () => {

@@ -343,6 +343,8 @@ export type Olay =
   | { t: 'kvkk' }
   /** Tepsiden "Programı kapat" seçildi: ana pencere onay sorar. */
   | { t: 'kapat_sor' }
+  /** Kullanıcı çoklu sohbetin penceresini kapatmak istedi; yalnızca o pencereye gider, sohbetten çıkma onayını sorar. */
+  | { t: 'sohbet_kapat_sor' }
   /** Yalnızca açık fotoğraf penceresine: başka bir fotoğrafa tıklandı, ona geç. */
   | { t: 'foto_ac'; kisi_id: number; mesaj_id: string }
   | { t: 'ben'; ben: Ben }
@@ -462,6 +464,8 @@ export interface Api {
   grupUyeEkle(grupId: number, kisiId: number): Promise<void>;
   /** Üyeyi çıkarır; kişi kendisiyse gruptan ayrılır. */
   grupUyeCikar(grupId: number, kisiId: number): Promise<void>;
+  /** Çoklu sohbetten çıkar ve sohbetin penceresini kapatır. */
+  cokluSohbettenCik(sohbetId: number): Promise<void>;
   /* Duyurular: şifresizdir, sunucuda saklanır. Müdür vakfına, Köprü yöneticisi herkese ya da müdürlere yazar. */
   duyurular(): Promise<Duyuru[]>;
   /**
@@ -616,7 +620,7 @@ export const KANALLAR = [
   'guvenlikNumarasi', 'bekleme', 'cihazIstekleri', 'cihazOnayla', 'cihazReddet', 'cihazlarim', 'yeniCihazlar', 'cihazlariTanidim', 'cihazKapat', 'gecmisAktar', 'ifadeBirak',
   'mesajDuzenle', 'mesajSil', 'herkestenSil', 'mesajIlet', 'sessizeAl', 'vakifAra', 'saklanan', 'kodKullan', 'vakifDegistir', 'basvurum', 'basvurudanVazgec', 'kvkkBasvurularim', 'kvkkBasvur', 'kvkkListe', 'kvkkCevapla', 'yonetim',
   'basvuruOnayla', 'basvuruReddet', 'davetUret', 'davetIptal', 'uyeDuzelt', 'uyeCikar',
-  'yoneticiVakiflar', 'yoneticiOzet', 'mudurAyarla', 'sorumluAyarla', 'grup', 'eskiGrup', 'grupOlustur', 'grupAdDegistir', 'grupUyeEkle', 'grupUyeCikar',
+  'yoneticiVakiflar', 'yoneticiOzet', 'mudurAyarla', 'sorumluAyarla', 'grup', 'eskiGrup', 'grupOlustur', 'grupAdDegistir', 'grupUyeEkle', 'grupUyeCikar', 'cokluSohbettenCik',
   'duyurular', 'duyuruYaz', 'duyuruOkundu', 'duyuruSil', 'duyuruDosyaSec', 'duyuruDosyaKaydet', 'duyuruOkudum', 'duyuruOy', 'duyuruSabitle', 'duyuruOkuma', 'duyuruDuzenle', 'baglantiAc',
   'duyuruIller', 'duyuruKitle', 'duyuruBitis', 'duyuruHatirlat',
   'yoneticiler', 'yoneticiAyarla',
@@ -638,7 +642,7 @@ export const SOHBET_KANALLARI = [
   'asama', 'kisi', 'kisiler', 'sohbetAc', 'bilgisayariVar', 'gecmis', 'mesajGonder', 'yenidenGonder', 'dosyalariGonder', 'yuklemeler', 'yuklemeIptal', 'dosyaKaydet',
   'fotografAc', 'okundu', 'foto',
   'guvenlikNumarasi', 'favoriEkle', 'favoriCikar', 'engelle', 'engelKaldir', 'ifadeBirak',
-  'mesajDuzenle', 'mesajSil', 'herkestenSil', 'mesajIlet', 'sessizeAl', 'ben', 'ara', 'grup', 'eskiGrup', 'grupOlustur', 'grupAdDegistir', 'grupUyeEkle', 'grupUyeCikar',
+  'mesajDuzenle', 'mesajSil', 'herkestenSil', 'mesajIlet', 'sessizeAl', 'ben', 'ara', 'grup', 'eskiGrup', 'grupOlustur', 'grupAdDegistir', 'grupUyeEkle', 'grupUyeCikar', 'cokluSohbettenCik',
   'baglantiAc',
 ] as const satisfies readonly (typeof KANALLAR)[number][];
 

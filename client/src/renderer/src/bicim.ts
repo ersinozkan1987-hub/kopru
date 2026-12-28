@@ -193,6 +193,9 @@ export function gunEtiketi(t: Date, simdi: Date): string {
   return t.getFullYear() === simdi.getFullYear() ? gunAyYaz(t) : gunAyYilYaz(t);
 }
 
+/** Konusu yazılmayan çoklu sohbetin adı, açıldığı anla: "Sohbet · 28 Aralık 16:30". Üyeler değişse de doğru kalır. */
+export const konusuzSohbetAdi = (t: Date) => `Sohbet · ${gunAyYaz(t)} ${saatYaz(t)}`;
+
 /** Hatırlatıcı zamanı: "Bugün 14:00", "Yarın 09:00", "Dün 16:30", "18 Aralık Cuma 09:00"; başka yıldaysa "5 Ocak 2028 09:00". */
 export function zamanEtiketi(t: Date, simdi: Date): string {
   const a = gunAnahtari(t);
